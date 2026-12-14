@@ -84,6 +84,9 @@ pub struct Nucleo {
     /// As distros ligadas cujos hooks saíram do `settings.json` de lá, pela última conferência do
     /// laço do WSL (0.6.1). Só em memória; a distro parada fica como estava.
     pub wsl_sem_hooks: BTreeSet<String>,
+    /// Os vigias dos hooks de cada lugar ligado (spec 036): desde quando estão fora, o problema,
+    /// a briga e os religados sozinhos há pouco. Só em memória.
+    pub hooks: nucleo::religar::Vigias,
     /// O diagnóstico da leitura no app do Claude (spec 001): contadores por hora e "falhando
     /// desde", sem títulos. Em memória e num arquivo pequeno (`laco::diagnosticar`).
     pub diag_leitura: nucleo::diagnostico_leitura::DiagnosticoLeitura,
@@ -417,6 +420,7 @@ impl Nucleo {
             offsets_wsl: std::collections::BTreeMap::new(),
             wsl_ultimo_evento: std::collections::BTreeMap::new(),
             wsl_sem_hooks: BTreeSet::new(),
+            hooks: Default::default(),
             diag_leitura: Default::default(),
         };
         // com o "Zerar sozinho na virada" ligado e o app fechado num corte: vale o mais recente
@@ -739,8 +743,13 @@ impl Nucleo {
         self.checar_banco()?;
         let mut s = snapshot::montar(&self.banco, &self.motor, agora).map_err(texto)?;
         // as distros ligadas sem os hooks (0.6.1), só as que seguem na config
-        let ligadas = self.banco.config_app().map(|c| c.wsl_distros).unwrap_or_default();
+        let cfg = self.banco.config_app().unwrap_or_default();
+        let ligadas = &cfg.wsl_distros;
         s.wsl_sem_hooks = self.wsl_sem_hooks.iter().filter(|d| ligadas.contains(d)).cloned().collect();
+        // os hooks fora e os religados (spec 036), só dos lugares que seguem ligados
+        let vale = |l: &str| if l == nucleo::religar::LUGAR_WINDOWS { cfg.hooks_windows_ligados } else { ligadas.iter().any(|d| d == l) };
+        s.hooks_fora = self.hooks.fora(cfg.religar_hooks).into_iter().filter(|f| vale(&f.lugar)).collect();
+        s.hooks_religados = self.hooks.religados(agora).into_iter().filter(|r| vale(&r.lugar)).collect();
         s.leitura_app = self.diag_leitura.estado();
         // o idioma do estado vale para o resto do app: a bandeja, os títulos e os erros (rodada 23)
         nucleo::idioma::usar(if s.idioma == nucleo::idioma::IDIOMA_EN { nucleo::idioma::Idioma::En } else { nucleo::idioma::Idioma::Pt });
@@ -1620,6 +1629,10 @@ impl Nucleo {
             atualizacao_ultima: atual.atualizacao_ultima,
             // só o "Ligar" e o "Desligar" de uma distro do WSL mudam isto (rodada 28)
             wsl_distros: atual.wsl_distros.clone(),
+            // os hooks ligados no Windows e a última vez que foram religados (spec 036)
+            hooks_windows_ligados: atual.hooks_windows_ligados,
+            hooks_religados_em: atual.hooks_religados_em,
+            hooks_religados_onde: atual.hooks_religados_onde.clone(),
             ..cfg.clone()
         }
         .normalizada();
@@ -1773,8 +1786,10 @@ impl Nucleo {
     }
 
     /// Os transcripts a ler agora (rodada 13), fora da trava (`LeitorDoTranscript::ler`), com o
-    /// leitor de cada um (até onde já leu e as tarefas pendentes):
-    /// - os das sessões trabalhando sem evento há `CONFERIR_INTERRUPCAO_MS` (o stop na conversa);
+    /// leitor de cada um (até onde já leu e as tarefas):
+    /// - os das sessões trabalhando sem evento há `CONFERIR_INTERRUPCAO_MS` (o stop na conversa) e,
+    ///   a cada ciclo, os das que uma tarefa segura (`por_tarefa`) ou que têm tarefa pendente (a
+    ///   notificação de fim chega logo; spec 035);
     /// - os das sessões esperando você que terminaram há menos de `TAREFA_MAX_MS` ou ainda têm
     ///   tarefa pendente (as tarefas em segundo plano e a notificação de fim delas).
     ///
@@ -1785,11 +1800,12 @@ impl Nucleo {
             // o transcript do WSL só com a distro rodando (revisão I4): ler ligaria uma parada
             let Some(tr) = s.transcript.as_deref().filter(|t| nucleo::wsl::pode_tocar(t)) else { continue };
             let leitor = self.leitores.get(&s.id);
+            let pendente = leitor.is_some_and(|l| l.tem_pendente(agora));
             let conferir = match s.estado {
-                EstadoSessao::Trabalhando => agora - s.ultimo_evento >= CONFERIR_INTERRUPCAO_MS,
-                EstadoSessao::EsperandoVoce => {
-                    s.terminou_em.is_some_and(|t| agora < t + TAREFA_MAX_MS) || leitor.is_some_and(|l| !l.pendentes.is_empty())
+                EstadoSessao::Trabalhando => {
+                    agora - s.ultimo_evento >= CONFERIR_INTERRUPCAO_MS || pendente || self.motor.por_tarefa.contains_key(&s.id)
                 }
+                EstadoSessao::EsperandoVoce => s.terminou_em.is_some_and(|t| agora < t + TAREFA_MAX_MS) || pendente,
                 EstadoSessao::Parada => false,
             };
             if !conferir {
@@ -1806,36 +1822,40 @@ impl Nucleo {
     }
 
     /// O que cada transcript lido diz (rodada 13): `lidos` traz o leitor depois da leitura e o
-    /// instante da interrupção nas linhas novas. A interrupção depois do último evento de uma
-    /// sessão trabalhando fecha o trecho dela (`Motor::interromper`). Depois, o "segundo plano" é
-    /// refeito (`atualizar_segundo_plano`).
+    /// instante da interrupção nas linhas novas. Primeiro as tarefas são refeitas no motor
+    /// (`atualizar_segundo_plano`; spec 035: o trecho que o `Stop` fechou com uma tarefa já
+    /// contando reabre); depois, a interrupção depois do último evento de uma sessão trabalhando
+    /// fecha o trecho dela (`Motor::interromper`), ou o deixa aberto pela tarefa.
     pub fn aplicar_fins(&mut self, lidos: Vec<(String, LeitorDoTranscript, Option<Option<Ms>>)>, agora: Ms) -> Vec<Mudanca> {
-        let mut mud = vec![];
+        let mut interrupcoes = vec![];
         for (id, leitor, interrupcao) in lidos {
             self.leitores.insert(id.clone(), leitor);
-            let trabalhando = self.motor.sessoes.get(&id).is_some_and(|s| s.estado == EstadoSessao::Trabalhando);
-            if let (true, Some(Some(em))) = (trabalhando, interrupcao) {
+            if let Some(Some(em)) = interrupcao {
+                interrupcoes.push((id, em));
+            }
+        }
+        let mut mud = self.atualizar_segundo_plano(agora);
+        for (id, em) in interrupcoes {
+            if self.motor.sessoes.get(&id).is_some_and(|s| s.estado == EstadoSessao::Trabalhando) {
                 mud.extend(self.motor.interromper(&id, em));
             }
         }
-        self.atualizar_segundo_plano(agora);
         mud
     }
 
-    /// Refaz o "segundo plano" pelo que foi lido (a cada ciclo, também sem leitura nova): cada
-    /// sessão com tarefa pendente ainda valendo, até quando a última vale. As tarefas lançadas há
-    /// 2 h ou mais são esquecidas de vez. Não depende do `Stop`: a marca volta a cada fim de turno
-    /// enquanto a tarefa valer.
-    pub fn atualizar_segundo_plano(&mut self, agora: Ms) {
+    /// Refaz as tarefas que contam de cada sessão pelo que foi lido (a cada ciclo, também sem
+    /// leitura nova; spec 035), e com elas o "segundo plano" (`Motor::definir_tarefas`). As tarefas
+    /// que pararam de contar há `GUARDA_MS` são esquecidas de vez.
+    pub fn atualizar_segundo_plano(&mut self, agora: Ms) -> Vec<Mudanca> {
         self.leitores.retain(|id, _| self.motor.sessoes.contains_key(id));
         let mut m = std::collections::BTreeMap::new();
         for (id, l) in self.leitores.iter_mut() {
             l.expirar(agora);
-            if let Some(ate) = l.segundo_plano_ate(agora) {
-                m.insert(id.clone(), ate);
+            if !l.tarefas.is_empty() {
+                m.insert(id.clone(), l.que_contam());
             }
         }
-        self.motor.segundo_plano = m;
+        self.motor.definir_tarefas(m, agora)
     }
 
     /// A conta lida do transcript (a linha `session-owner`, só o resumo; 0.6.1) das sessões que
@@ -1909,7 +1929,7 @@ pub(crate) mod testes {
         Nucleo::abrir(Banco::abrir_memoria().unwrap(), agora, F, dia()).unwrap()
     }
     pub fn ev(t: Ms, evento: &str, sessao: &str, cwd: &str) -> EventoHook {
-        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None }
+        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false }
     }
 
     #[test]
@@ -3572,11 +3592,6 @@ pub(crate) mod testes {
             .to_string()
             + "\n"
     }
-    fn linha_notificacao(id: &str) -> String {
-        serde_json::json!({ "type": "queue-operation", "operation": "enqueue", "content": format!("<task-notification>\n<task-id>{id}</task-id>\n</task-notification>") })
-            .to_string()
-            + "\n"
-    }
     fn acrescentar(p: &Path, texto: &str) {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
         f.write_all(texto.as_bytes()).unwrap();
@@ -3655,8 +3670,31 @@ pub(crate) mod testes {
         assert_eq!(conferir_fins(&mut n, h(9, 4)), 0);
     }
 
+    /// O pedido e o resultado de um comando em segundo plano (o comando só é olhado em memória).
+    fn linha_comando(id: &str, comando: &str, em: Ms) -> String {
+        let uso = format!("toolu_{id}");
+        serde_json::json!({ "type": "assistant", "message": { "role": "assistant", "content": [
+            { "type": "tool_use", "id": uso, "name": "Bash", "input": { "command": comando, "run_in_background": true } }
+        ] }, "timestamp": ts(em) })
+        .to_string()
+            + "\n"
+            + &serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": uso, "content": format!("Command running in background with ID: {id}. Output is being written to: x") }] }, "timestamp": ts(em) })
+                .to_string()
+            + "\n"
+    }
+    fn linha_notificacao_em(id: &str, em: Ms) -> String {
+        serde_json::json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": ts(em), "content": format!("<task-notification>\n<task-id>{id}</task-id>\n</task-notification>") })
+            .to_string()
+            + "\n"
+    }
+    /// O tempo do Claude no timer hoje (a soma dos trechos, o aberto até `agora`).
+    fn tempo_claude(n: &Nucleo, agora: Ms) -> Ms {
+        let s = n.snapshot(agora).unwrap();
+        s.grupos[0].timers[0].trechos.iter().filter(|x| x.origem == "claude").map(|x| x.fim.unwrap_or(agora) - x.inicio).sum()
+    }
+
     #[test]
-    fn segundo_plano_ate_a_tarefa_terminar_ou_vencer() {
+    fn tarefa_conta_ate_a_notificacao_e_o_turno_acordado_fecha() {
         let d = tempfile::tempdir().unwrap();
         let tr = d.path().join("s1.jsonl");
         let mut n = nucleo(h(9, 0));
@@ -3664,30 +3702,47 @@ pub(crate) mod testes {
         n.criar_regra("G:\\Projeto A", t).unwrap();
         let mud = n.motor.evento(&ev_tr(h(9, 0), "UserPromptSubmit", &tr));
         n.aplicar(&mud).unwrap();
-        acrescentar(&tr, &linha_resultado("Command running in background with ID: bw54hpb9u. Output is being written to: x", h(9, 1)));
+        acrescentar(&tr, &linha_comando("bw54hpb9u", "cargo test --workspace", h(9, 1)));
         acrescentar(&tr, &linha_resultado("Async agent launched successfully.\nagentId: a1b2c3 (internal ID)", h(9, 2)));
         // mais de 64 KB depois dos lançamentos (a cauda fixa da primeira versão os perdia)
         for _ in 0..80 {
             acrescentar(&tr, &linha_resultado(&"x".repeat(1000), h(9, 3)));
         }
+        // o `Stop` chega antes de o app ler o transcript: o trecho fecha e reabre no instante dele
         let mud = n.motor.evento(&ev_tr(h(9, 5), "Stop", &tr));
         n.aplicar(&mud).unwrap();
         conferir_fins(&mut n, h(9, 5) + 1_000);
-        assert_eq!(sit(&n, h(9, 6)).as_deref(), Some("segundo_plano"));
-        assert!(!n.snapshot(h(9, 6)).unwrap().grupos[0].timers[0].rodando, "o segundo plano não conta");
+        assert_eq!(sit(&n, h(9, 6)).as_deref(), Some("tarefa"));
+        assert!(n.snapshot(h(9, 6)).unwrap().grupos[0].timers[0].rodando, "a tarefa conta");
+        assert_eq!(tempo_claude(&n, h(9, 6)), 6 * 60_000, "sem buraco no `Stop`");
+        // do comando, nada fica no app
+        assert!(!format!("{:?}", n.leitores).contains("cargo"));
         // o comando terminou; o subagente segue
-        acrescentar(&tr, &linha_notificacao("bw54hpb9u"));
-        conferir_fins(&mut n, h(9, 21));
-        assert_eq!(sit(&n, h(9, 21)).as_deref(), Some("segundo_plano"));
-        // o subagente terminou: "esperando você"
-        acrescentar(&tr, &linha_notificacao("a1b2c3"));
-        conferir_fins(&mut n, h(9, 41));
-        assert_eq!(sit(&n, h(9, 41)).as_deref(), Some("esperando"));
+        acrescentar(&tr, &linha_notificacao_em("bw54hpb9u", h(9, 21)));
+        conferir_fins(&mut n, h(9, 21) + 1_000);
+        assert_eq!(sit(&n, h(9, 22)).as_deref(), Some("tarefa"));
+        // o subagente segue (as ferramentas dele chamam o hook da sessão-mãe às 9:30; sem nenhum
+        // evento por 20 min, o trecho fecharia no último: decisão 12), e a regra dos 10 min não corta
+        let mud = n.motor.evento(&ev_tr(h(9, 30), "PostToolUse", &tr));
+        n.aplicar(&mud).unwrap();
+        let mud = n.motor.tique(h(9, 40));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(sit(&n, h(9, 40)).as_deref(), Some("tarefa"));
+        // o subagente terminou às 9:41; a notificação acorda um turno, que acaba às 9:42
+        acrescentar(&tr, &linha_notificacao_em("a1b2c3", h(9, 41)));
+        let mud = n.motor.evento(&ev_tr(h(9, 41), "UserPromptSubmit", &tr));
+        n.aplicar(&mud).unwrap();
+        conferir_fins(&mut n, h(9, 41) + 1_000);
+        let mud = n.motor.evento(&ev_tr(h(9, 42), "Stop", &tr));
+        n.aplicar(&mud).unwrap();
+        conferir_fins(&mut n, h(9, 42) + 1_000);
+        assert_eq!(sit(&n, h(9, 43)).as_deref(), Some("esperando"));
+        assert_eq!(tempo_claude(&n, h(10, 0)), 42 * 60_000, "das 9:00 às 9:42, sem contar em dobro");
         assert!(n.motor.segundo_plano.is_empty());
     }
 
     #[test]
-    fn servidor_esquecido_vence_2_h_depois_do_lancamento_e_nao_volta() {
+    fn servidor_nao_conta_e_o_comando_para_no_teto_de_30_min() {
         let d = tempfile::tempdir().unwrap();
         let tr = d.path().join("s1.jsonl");
         let mut n = nucleo(h(9, 0));
@@ -3695,33 +3750,30 @@ pub(crate) mod testes {
         n.criar_regra("G:\\Projeto A", t).unwrap();
         let mud = n.motor.evento(&ev_tr(h(9, 0), "UserPromptSubmit", &tr));
         n.aplicar(&mud).unwrap();
-        acrescentar(&tr, &linha_resultado("Command running in background with ID: dev", h(9, 1)));
+        acrescentar(&tr, &linha_comando("dev", "npm run dev", h(9, 1)));
         // a linha do lançamento é lida ainda com a sessão trabalhando (10 s sem evento) ...
         assert_eq!(conferir_fins(&mut n, h(9, 2)), 1);
-        // ... e o `Stop` chega sem o arquivo mudar: o "segundo plano" vale mesmo assim
+        // ... e o servidor não conta nem vira etiqueta (US 035.2)
         let mud = n.motor.evento(&ev_tr(h(9, 5), "Stop", &tr));
         n.aplicar(&mud).unwrap();
-        assert_eq!(conferir_fins(&mut n, h(9, 5) + 1_000), 0);
-        assert_eq!(sit(&n, h(9, 6)).as_deref(), Some("segundo_plano"));
-        // um turno novo às 10:00 também acaba em "segundo plano" (o servidor ainda vale)
+        conferir_fins(&mut n, h(9, 5) + 1_000);
+        assert_eq!(sit(&n, h(9, 6)).as_deref(), Some("esperando"));
+        assert!(n.leitores["s1"].tarefas.is_empty());
+        // um comando de build às 10:01: conta até a notificação, no máximo 30 min
         let mud = n.motor.evento(&ev_tr(h(10, 0), "UserPromptSubmit", &tr));
         n.aplicar(&mud).unwrap();
+        acrescentar(&tr, &linha_comando("c1", "cargo build --release", h(10, 1)));
         let mud = n.motor.evento(&ev_tr(h(10, 5), "Stop", &tr));
         n.aplicar(&mud).unwrap();
-        conferir_fins(&mut n, h(10, 6));
-        assert_eq!(sit(&n, h(10, 6)).as_deref(), Some("segundo_plano"));
-        // às 11:01 (2 h do lançamento) a tarefa é esquecida de vez
-        conferir_fins(&mut n, h(11, 1));
-        assert_eq!(sit(&n, h(11, 1)).as_deref(), Some("esperando"));
-        assert!(n.leitores["s1"].pendentes.is_empty());
-        // o turno seguinte termina em "esperando você", não em "segundo plano"
-        let mud = n.motor.evento(&ev_tr(h(11, 30), "UserPromptSubmit", &tr));
+        conferir_fins(&mut n, h(10, 5) + 1_000);
+        assert_eq!(sit(&n, h(10, 6)).as_deref(), Some("tarefa"));
+        assert_eq!(n.snapshot(h(10, 6)).unwrap().grupos[0].timers[0].tarefa_ate, Some(h(10, 31)));
+        let mud = n.motor.tique(h(10, 32));
         n.aplicar(&mud).unwrap();
-        acrescentar(&tr, &linha_resultado("ok", h(11, 31)));
-        let mud = n.motor.evento(&ev_tr(h(11, 35), "Stop", &tr));
-        n.aplicar(&mud).unwrap();
-        conferir_fins(&mut n, h(11, 36));
-        assert_eq!(sit(&n, h(11, 36)).as_deref(), Some("esperando"));
+        conferir_fins(&mut n, h(10, 32));
+        assert_eq!(sit(&n, h(10, 32)).as_deref(), Some("esperando"));
+        assert_eq!(tempo_claude(&n, h(11, 0)), 5 * 60_000 + 31 * 60_000);
+        assert!(!format!("{:?}", n.leitores).contains("npm"));
     }
 
     #[test]

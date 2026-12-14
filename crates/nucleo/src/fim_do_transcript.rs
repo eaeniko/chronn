@@ -1,54 +1,157 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 //! O fim do transcript de uma sessão do Claude Code (rodada 13): a interrupção (o stop na
-//! conversa, que não chama o hook `Stop`) e as tarefas em segundo plano ainda rodando.
+//! conversa, que não chama o hook `Stop`) e as tarefas em segundo plano (spec 035: as que contam).
 //!
 //! A leitura é **para a frente** (revisão da rodada 13): cada sessão guarda em memória até onde já
-//! leu (`LeitorDoTranscript::offset`) e as tarefas pendentes, com o instante do lançamento. Na
-//! primeira vez, começa dos últimos `PRIMEIRA_LEITURA` bytes; depois, lê só o que foi
+//! leu (`LeitorDoTranscript::offset`) e as tarefas, com o instante do lançamento e o da notificação
+//! de fim. Na primeira vez, começa dos últimos `PRIMEIRA_LEITURA` bytes; depois, lê só o que foi
 //! acrescentado, e só quando o tamanho muda. A linha incompleta no fim fica para a próxima
 //! leitura; se o arquivo encolher, recomeça. Nada do texto sai daqui: só o instante da
-//! interrupção e os ids das tarefas (marcadores do próprio Claude Code), e só em memória.
+//! interrupção, os ids das tarefas (marcadores do próprio Claude Code) e os instantes, e só em
+//! memória.
 //!
 //! Os marcadores:
 //! - **interrupção:** uma mensagem do usuário (`type: "user"`) cujo texto começa com
 //!   `[Request interrupted by user` (`[Request interrupted by user]` ou `[Request interrupted by
 //!   user for tool use]`), com o `timestamp` da linha;
+//! - **comando em segundo plano pedido:** o `tool_use` de uma linha `type: "assistant"` com
+//!   `input.run_in_background: true` e o `input.command` em texto (`Bash` ou `PowerShell`). O
+//!   comando só é olhado para dizer se parece um servidor (`parece_servidor`) e é jogado fora na
+//!   hora: fica só o id do `tool_use` e essa resposta;
 //! - **tarefa lançada:** o resultado de uma ferramenta (numa linha `type: "user"`) que começa com
-//!   `Command running in background with ID: <id>` (comando de shell) ou com `Async agent
-//!   launched successfully`, com o `agentId: <id>` (subagente);
+//!   `Command running in background with ID: <id>` (comando de shell, ligado ao pedido pelo
+//!   `tool_use_id`) ou com `Async agent launched successfully`, com o `agentId: <id>` (subagente);
 //! - **tarefa terminada:** uma `<task-notification>` com `<task-id>…</task-id>` igual ao id, num
 //!   dos três formatos do Claude Code: `type: "queue-operation"` com `operation: "enqueue"` e o
 //!   `content`; `type: "user"` com o `message.content` em texto; ou `attachment.type:
 //!   "queued_command"` com o `prompt`. Em qualquer outra linha (`assistant`, `api-request-blob`…)
 //!   o mesmo texto não vale.
 //!
-//! Cada tarefa vale por `TAREFA_MAX_MS` a partir do lançamento; depois é esquecida de vez (um
-//! servidor esquecido rodando não marca "segundo plano" em todo fim de turno).
+//! Contam (spec 035, decisão 10, opção A): o subagente, por até `TAREFA_MAX_MS` do lançamento, e o
+//! comando de shell que não parece servidor, por até `COMANDO_MAX_MS`. O comando que parece
+//! servidor (ou cujo pedido não foi visto, antes dos 2 MB da primeira leitura) não é guardado: não
+//! conta nem vira etiqueta. A tarefa que parou de contar fica guardada por `GUARDA_MS` (o motor
+//! precisa do instante para fechar o trecho) e depois é esquecida de vez.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
 
+use crate::motor::TarefaQueConta;
 use crate::tempo::{Ms, MIN};
 
 /// Na primeira leitura de uma sessão, de onde começar: os últimos 2 MB.
 pub const PRIMEIRA_LEITURA: u64 = 2 * 1024 * 1024;
-/// Quanto uma tarefa em segundo plano vale a partir do lançamento.
+/// O teto do subagente em segundo plano: conta até 2 h do lançamento.
 pub const TAREFA_MAX_MS: Ms = 2 * 60 * MIN;
+/// O teto do comando de shell em segundo plano: conta até 30 min do lançamento.
+pub const COMANDO_MAX_MS: Ms = 30 * MIN;
+/// Quanto a tarefa que parou de contar fica guardada (cobre o `sessao_parada_s` de até 24 h do
+/// modo desenvolvedor, que o motor espera pelo turno acordado).
+pub const GUARDA_MS: Ms = 25 * 60 * MIN;
+/// Quantos pedidos de comando em segundo plano ficam esperando o resultado (só o id e a resposta).
+const PEDIDOS_MAX: usize = 64;
 
 const INTERRUPCAO: &str = "[Request interrupted by user";
 const COMANDO_EM_SEGUNDO_PLANO: &str = "Command running in background with ID:";
 const SUBAGENTE: &str = "Async agent launched successfully";
 const NOTIFICACAO: &str = "<task-notification>";
+const PEDIDO: &str = "run_in_background";
+
+/// Uma tarefa em segundo plano que conta, lançada numa sessão.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tarefa {
+    /// O id do Claude Code (o da notificação de fim).
+    pub id: String,
+    /// Subagente (teto de 2 h) ou comando de shell (teto de 30 min).
+    pub subagente: bool,
+    pub lancada: Ms,
+    /// O instante da notificação de fim, se já veio.
+    pub terminou: Option<Ms>,
+}
+
+impl Tarefa {
+    pub fn teto(&self) -> Ms {
+        self.lancada + if self.subagente { TAREFA_MAX_MS } else { COMANDO_MAX_MS }
+    }
+
+    pub fn que_conta(&self) -> TarefaQueConta {
+        TarefaQueConta { lancada: self.lancada, teto: self.teto(), terminou: self.terminou, subagente: self.subagente }
+    }
+}
 
 /// O que já foi lido do transcript de uma sessão (só em memória).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LeitorDoTranscript {
     /// Até onde já leu (o começo da próxima linha); `None` = ainda não leu.
     pub offset: Option<u64>,
-    /// As tarefas lançadas e ainda sem a notificação de fim: (id, instante do lançamento).
-    pub pendentes: Vec<(String, Ms)>,
+    /// As tarefas que contam, lançadas e ainda guardadas.
+    pub tarefas: Vec<Tarefa>,
+    /// Os pedidos de comando em segundo plano ainda sem o resultado: (id do `tool_use`, parece
+    /// servidor). Nada do comando.
+    pedidos: Vec<(String, bool)>,
+}
+
+/// O comando parece um servidor ou um vigia (spec 035, US 035.2): fica rodando até alguém parar,
+/// então não conta. Pelas palavras do comando (separadas por espaço, `;`, `&`, `|`, `:`, parênteses,
+/// aspas e crases), sem diferenciar maiúsculas; o script logo depois de um interpretador vale
+/// também pelo nome sem a pasta e sem a extensão (`node ./server.js` → `server`). Só em memória: a
+/// resposta é tudo o que fica.
+pub fn parece_servidor(comando: &str) -> bool {
+    let mut palavras: Vec<String> = comando
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | ':' | '(' | ')' | '"' | '\'' | '`'))
+        .filter(|p| !p.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    const SCRIPTS: &[&str] = &[".js", ".mjs", ".cjs", ".ts", ".mts", ".py", ".rb", ".php", ".go", ".sh", ".ps1"];
+    const INTERPRETADORES: &[&str] = &["node", "python", "python3", "py", "ruby", "php", "go", "bun", "deno", "tsx", "ts-node", "bash", "sh", "pwsh", "powershell"];
+    // o script é a primeira palavra depois do interpretador que não é opção nem `run`
+    // (`go run server.go`); o nome dele em outro lugar (`eslint src/server.ts`) não conta
+    let nomes: Vec<String> = palavras
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| INTERPRETADORES.contains(&p.trim_end_matches(".exe")))
+        .filter_map(|(i, _)| palavras[i + 1..].iter().find(|p| !p.starts_with('-') && p.as_str() != "run"))
+        .filter_map(|p| {
+            let nome = p.rsplit(['/', '\\']).next().unwrap_or(p);
+            SCRIPTS.iter().find_map(|e| nome.strip_suffix(e)).filter(|n| !n.is_empty()).map(str::to_string)
+        })
+        .collect();
+    palavras.extend(nomes);
+    let tem = |p: &str| palavras.iter().any(|x| x == p);
+    // os que vigiam com `-w` (o `-w` sozinho é comum: `grep -w`, `wc -w`; no `jest` é o número de
+    // processos)
+    const COM_W: &[&str] = &["tsc", "webpack", "rollup", "esbuild", "sass", "babel", "mocha", "tailwindcss", "postcss"];
+    const SOZINHAS: &[&str] = &[
+        "dev",
+        "serve",
+        "server",
+        "start",
+        "watch",
+        "preview",
+        "--watch",
+        "--serve",
+        "--hot",
+        "--watchall",
+        "runserver",
+        "http.server",
+        "http-server",
+        "live-server",
+        "nodemon",
+        "webpack-dev-server",
+        "jupyter",
+        "uvicorn",
+        "gunicorn",
+    ];
+    SOZINHAS.iter().any(|p| tem(p))
+        || ((tem("vite") || tem("storybook")) && !tem("build"))
+        || (tem("flask") && tem("run"))
+        || (tem("-w") && COM_W.iter().any(|p| tem(p)))
+        || (tem("php") && tem("-s"))
+        || (tem("compose") && tem("up") && !tem("-d") && !tem("--detach"))
+        || (tem("tail") && (tem("-f") || tem("--follow")))
+        || ((tem("get-content") || tem("gc")) && tem("-wait"))
 }
 
 /// Os textos de uma mensagem: `content` como texto, ou os `text` dos itens dela.
@@ -90,11 +193,16 @@ fn id_da_notificacao(texto: &str) -> Option<&str> {
 
 impl LeitorDoTranscript {
     /// Linhas inteiras novas. Devolve o instante da última interrupção nelas. `agora`: o
-    /// lançamento sem `timestamp` conta deste instante.
+    /// lançamento e a notificação sem `timestamp` contam deste instante.
     pub fn processar(&mut self, texto: &str, agora: Ms) -> Option<Ms> {
         let mut interrupcao = None;
         for l in texto.lines() {
-            if !l.contains(INTERRUPCAO) && !l.contains(COMANDO_EM_SEGUNDO_PLANO) && !l.contains(SUBAGENTE) && !l.contains(NOTIFICACAO) {
+            if !l.contains(INTERRUPCAO)
+                && !l.contains(COMANDO_EM_SEGUNDO_PLANO)
+                && !l.contains(SUBAGENTE)
+                && !l.contains(NOTIFICACAO)
+                && !l.contains(PEDIDO)
+            {
                 continue;
             }
             let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
@@ -103,49 +211,83 @@ impl LeitorDoTranscript {
                 .and_then(Value::as_str)
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
                 .map(|t| t.timestamp_millis());
-            // a tarefa terminou: só nos três formatos da notificação, com o id igual
+            // a tarefa terminou: só nos três formatos da notificação, com o id igual; a primeira
+            // vez vale (a mesma notificação vem na fila e depois como mensagem)
             if let Some(id) = notificacao(&v).and_then(id_da_notificacao) {
-                self.pendentes.retain(|(p, _)| p != id);
-                continue;
-            }
-            if v.get("type").and_then(Value::as_str) != Some("user") {
+                if let Some(t) = self.tarefas.iter_mut().find(|t| t.id == id && t.terminou.is_none()) {
+                    t.terminou = Some(em.unwrap_or(agora));
+                }
                 continue;
             }
             let Some(conteudo) = v.get("message").and_then(|m| m.get("content")) else { continue };
-            // o stop: o texto da própria mensagem do usuário
-            if em.is_some() && textos(conteudo).iter().any(|t| t.starts_with(INTERRUPCAO)) {
-                interrupcao = em;
-            }
-            // as tarefas: o resultado de uma ferramenta
-            if let Value::Array(itens) = conteudo {
-                for i in itens.iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("tool_result")) {
-                    for t in i.get("content").map(textos).unwrap_or_default() {
-                        let id = if t.starts_with(COMANDO_EM_SEGUNDO_PLANO) {
-                            id_depois(t, COMANDO_EM_SEGUNDO_PLANO)
-                        } else if t.starts_with(SUBAGENTE) {
-                            id_depois(t, "agentId")
-                        } else {
-                            None
+            match v.get("type").and_then(Value::as_str) {
+                // o pedido de um comando em segundo plano: só o id e se parece servidor
+                Some("assistant") => {
+                    let Value::Array(itens) = conteudo else { continue };
+                    for i in itens.iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("tool_use")) {
+                        let entrada = i.get("input");
+                        let em_segundo_plano = entrada.and_then(|e| e.get(PEDIDO)).and_then(Value::as_bool) == Some(true);
+                        let comando = entrada.and_then(|e| e.get("command")).and_then(Value::as_str);
+                        let (true, Some(comando), Some(id)) = (em_segundo_plano, comando, i.get("id").and_then(Value::as_str)) else {
+                            continue;
                         };
-                        if let Some(id) = id.filter(|id| !self.pendentes.iter().any(|(p, _)| p == id)) {
-                            self.pendentes.push((id, em.unwrap_or(agora)));
+                        let servidor = parece_servidor(comando);
+                        self.pedidos.retain(|(p, _)| p != id);
+                        self.pedidos.push((id.to_string(), servidor));
+                        if self.pedidos.len() > PEDIDOS_MAX {
+                            self.pedidos.remove(0);
                         }
                     }
                 }
+                Some("user") => {
+                    // o stop: o texto da própria mensagem do usuário
+                    if em.is_some() && textos(conteudo).iter().any(|t| t.starts_with(INTERRUPCAO)) {
+                        interrupcao = em;
+                    }
+                    // as tarefas: o resultado de uma ferramenta
+                    let Value::Array(itens) = conteudo else { continue };
+                    for i in itens.iter().filter(|i| i.get("type").and_then(Value::as_str) == Some("tool_result")) {
+                        let uso = i.get("tool_use_id").and_then(Value::as_str);
+                        for t in i.get("content").map(textos).unwrap_or_default() {
+                            let (id, subagente) = if t.starts_with(COMANDO_EM_SEGUNDO_PLANO) {
+                                // o comando conta só com o pedido visto e sem parecer servidor
+                                let pedido = uso.and_then(|u| self.pedidos.iter().position(|(p, _)| p == u));
+                                let Some(pos) = pedido else { continue };
+                                let (_, servidor) = self.pedidos.remove(pos);
+                                if servidor {
+                                    continue;
+                                }
+                                (id_depois(t, COMANDO_EM_SEGUNDO_PLANO), false)
+                            } else if t.starts_with(SUBAGENTE) {
+                                (id_depois(t, "agentId"), true)
+                            } else {
+                                continue;
+                            };
+                            if let Some(id) = id.filter(|id| !self.tarefas.iter().any(|t| t.id == *id)) {
+                                self.tarefas.push(Tarefa { id, subagente, lancada: em.unwrap_or(agora), terminou: None });
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         interrupcao
     }
 
-    /// Esquece de vez as tarefas lançadas há `TAREFA_MAX_MS` ou mais.
+    /// Esquece de vez as tarefas que pararam de contar há `GUARDA_MS` ou mais.
     pub fn expirar(&mut self, agora: Ms) {
-        self.pendentes.retain(|(_, em)| agora < em + TAREFA_MAX_MS);
+        self.tarefas.retain(|t| agora < t.que_conta().conta_ate() + GUARDA_MS);
     }
 
-    /// Até quando a sessão fica em "segundo plano": o vencimento da tarefa pendente que vence por
-    /// último (`None` sem nenhuma valendo em `agora`).
-    pub fn segundo_plano_ate(&self, agora: Ms) -> Option<Ms> {
-        self.pendentes.iter().map(|(_, em)| em + TAREFA_MAX_MS).filter(|v| *v > agora).max()
+    /// Alguma tarefa ainda sem a notificação e antes do teto: o app segue lendo o transcript.
+    pub fn tem_pendente(&self, agora: Ms) -> bool {
+        self.tarefas.iter().any(|t| t.que_conta().pendente(agora))
+    }
+
+    /// As tarefas, como o motor as quer.
+    pub fn que_contam(&self) -> Vec<TarefaQueConta> {
+        self.tarefas.iter().map(Tarefa::que_conta).collect()
     }
 
     /// Lê o que foi acrescentado ao transcript desde a última vez (na primeira, os últimos
@@ -197,18 +339,39 @@ mod testes {
             .to_string()
             + "\n"
     }
-    fn resultado(t: &str, em: Ms) -> String {
-        serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": t }] }, "timestamp": ts(em) })
+    /// O resultado da ferramenta `uso` com o texto `t`.
+    fn resultado_de(uso: &str, t: &str, em: Ms) -> String {
+        serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": uso, "content": t }] }, "timestamp": ts(em) })
             .to_string()
             + "\n"
+    }
+    fn resultado(t: &str, em: Ms) -> String {
+        resultado_de("toolu_1", t, em)
+    }
+    /// O pedido de um comando em segundo plano (o `tool_use` do assistente).
+    fn pedido(uso: &str, comando: &str, segundo_plano: bool) -> String {
+        serde_json::json!({ "type": "assistant", "message": { "role": "assistant", "content": [
+            { "type": "text", "text": "vou rodar" },
+            { "type": "tool_use", "id": uso, "name": "Bash", "input": { "command": comando, "description": "x", "run_in_background": segundo_plano } }
+        ] }, "timestamp": ts(h(9, 0)) })
+        .to_string()
+            + "\n"
+    }
+    /// O pedido e o resultado de um comando em segundo plano com o id `id`.
+    fn comando(id: &str, cmd: &str, em: Ms) -> String {
+        let uso = format!("toolu_{id}");
+        pedido(&uso, cmd, true) + &resultado_de(&uso, &format!("Command running in background with ID: {id}. Output is being written to: x"), em)
+    }
+    fn subagente(id: &str, em: Ms) -> String {
+        resultado(&format!("Async agent launched successfully.\nagentId: {id} (internal ID - do not mention to user)"), em)
     }
     fn assistente(t: &str) -> String {
         serde_json::json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": t }] }, "timestamp": ts(h(9, 0)) })
             .to_string()
             + "\n"
     }
-    fn notificacao_fila(id: &str) -> String {
-        serde_json::json!({ "type": "queue-operation", "operation": "enqueue", "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>") })
+    fn notificacao_fila(id: &str, em: Ms) -> String {
+        serde_json::json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": ts(em), "content": format!("<task-notification>\n<task-id>{id}</task-id>\n<status>completed</status>\n</task-notification>") })
             .to_string()
             + "\n"
     }
@@ -222,8 +385,9 @@ mod testes {
             .to_string()
             + "\n"
     }
+    /// As tarefas ainda sem a notificação.
     fn ids(l: &LeitorDoTranscript) -> Vec<&str> {
-        l.pendentes.iter().map(|(id, _)| id.as_str()).collect()
+        l.tarefas.iter().filter(|t| t.terminou.is_none()).map(|t| t.id.as_str()).collect()
     }
 
     #[test]
@@ -244,41 +408,144 @@ mod testes {
     #[test]
     fn tarefas_lancadas_e_terminadas_nos_tres_formatos_com_o_id_exato() {
         let mut l = LeitorDoTranscript::default();
-        let t = resultado("Command running in background with ID: bw54hpb9u. Output is being written to: C:\\x\\bw54hpb9u.output", h(10, 0))
-            + &resultado("Async agent launched successfully.\nagentId: a1b2c3 (internal ID - do not mention to user)", h(10, 1))
-            + &resultado("Command running in background with ID: srv1", h(10, 2))
+        let t = comando("bw54hpb9u", "cargo test --workspace", h(10, 0))
+            + &subagente("a1b2c3", h(10, 1))
+            + &comando("b2", "npm run build", h(10, 2))
             // um arquivo lido que só cita o marcador não é tarefa
             + &resultado("o texto \"Command running in background with ID: zzz\" aparece num teste", h(10, 3));
         l.processar(&t, h(10, 5));
-        assert_eq!(ids(&l), ["bw54hpb9u", "a1b2c3", "srv1"]);
-        assert_eq!(l.pendentes[0].1, h(10, 0), "o instante do lançamento");
+        assert_eq!(ids(&l), ["bw54hpb9u", "a1b2c3", "b2"]);
+        assert_eq!((l.tarefas[0].lancada, l.tarefas[0].subagente), (h(10, 0), false), "o instante do lançamento e o tipo");
+        assert!(l.tarefas[1].subagente);
+        assert_eq!(l.tarefas[0].teto(), h(10, 30), "o comando: 30 min");
+        assert_eq!(l.tarefas[1].teto(), h(12, 1), "o subagente: 2 h");
         // o texto da notificação numa linha do assistente ou num blob do pedido à API não termina
         let falsas = assistente("<task-notification><task-id>bw54hpb9u</task-id></task-notification>")
             + &serde_json::json!({ "type": "api-request-blob", "content": "<task-notification><task-id>bw54hpb9u</task-id></task-notification>" }).to_string()
             + "\n"
             // nem um id que só começa igual
-            + &notificacao_fila("bw54hpb9uXX");
+            + &notificacao_fila("bw54hpb9uXX", h(10, 6));
         l.processar(&falsas, h(10, 6));
-        assert_eq!(ids(&l), ["bw54hpb9u", "a1b2c3", "srv1"]);
-        l.processar(&notificacao_fila("bw54hpb9u"), h(10, 7));
-        assert_eq!(ids(&l), ["a1b2c3", "srv1"]);
+        assert_eq!(ids(&l), ["bw54hpb9u", "a1b2c3", "b2"]);
+        // a notificação dá o instante do fim (o `timestamp` da linha; sem ele, `agora`)
+        l.processar(&notificacao_fila("bw54hpb9u", h(10, 7)), h(10, 8));
+        assert_eq!(ids(&l), ["a1b2c3", "b2"]);
+        assert_eq!(l.tarefas[0].terminou, Some(h(10, 7)));
         l.processar(&notificacao_usuario("a1b2c3"), h(10, 8));
-        assert_eq!(ids(&l), ["srv1"]);
-        l.processar(&notificacao_anexo("srv1"), h(10, 9));
-        assert!(l.pendentes.is_empty());
+        assert_eq!(ids(&l), ["b2"]);
+        assert_eq!(l.tarefas[1].terminou, Some(h(10, 8)));
+        l.processar(&notificacao_anexo("b2"), h(10, 9));
+        assert!(ids(&l).is_empty());
+        // a mesma notificação de novo (a fila e depois a mensagem) não muda o instante
+        l.processar(&notificacao_usuario("bw54hpb9u"), h(10, 20));
+        assert_eq!(l.tarefas[0].terminou, Some(h(10, 7)));
+        assert!(!l.tem_pendente(h(10, 20)));
     }
 
     #[test]
-    fn tarefa_vale_2_h_do_lancamento_e_depois_e_esquecida() {
+    fn servidor_e_comando_sem_pedido_visto_nao_contam_e_o_comando_nao_fica() {
         let mut l = LeitorDoTranscript::default();
-        l.processar(&(resultado("Command running in background with ID: srv", h(10, 0)) + &resultado("Command running in background with ID: b2", h(11, 0))), h(11, 0));
-        assert_eq!(l.segundo_plano_ate(h(11, 30)), Some(h(13, 0)));
-        l.expirar(h(12, 0));
-        assert_eq!(ids(&l), ["b2"], "o servidor de 10:00 venceu");
-        assert_eq!(l.segundo_plano_ate(h(12, 59)), Some(h(13, 0)));
-        assert_eq!(l.segundo_plano_ate(h(13, 0)), None);
-        l.expirar(h(13, 0));
-        assert!(l.pendentes.is_empty());
+        let t = comando("srv", "npm run dev", h(10, 0))
+            + &comando("vig", "cargo watch -x test", h(10, 0))
+            + &comando("ok", "python -m pytest -q", h(10, 0))
+            // o resultado sem o pedido (antes dos 2 MB da primeira leitura): não se sabe o que é
+            + &resultado_de("toolu_outro", "Command running in background with ID: semPedido", h(10, 0))
+            // o pedido de um comando que não é em segundo plano não guarda nada
+            + &pedido("toolu_fg", "npm run dev", false);
+        l.processar(&t, h(10, 1));
+        assert_eq!(ids(&l), ["ok"]);
+        // do comando, nada fica: nem no leitor, nem no que vai ao motor
+        let tudo = format!("{l:?}{:?}", l.que_contam());
+        for trecho in ["npm", "pytest", "cargo", "watch"] {
+            assert!(!tudo.contains(trecho), "{trecho}: {tudo}");
+        }
+        assert!(l.pedidos.is_empty(), "o pedido sai ao ver o resultado");
+        // os pedidos sem resultado ficam no máximo `PEDIDOS_MAX`
+        let muitos: String = (0..100).map(|i| pedido(&format!("toolu_{i}"), "echo", true)).collect();
+        l.processar(&muitos, h(10, 2));
+        assert_eq!(l.pedidos.len(), PEDIDOS_MAX);
+    }
+
+    #[test]
+    fn o_que_parece_servidor_e_o_que_nao() {
+        for c in [
+            "npm run dev",
+            "pnpm dev",
+            "npm start",
+            "yarn start:dev",
+            "cargo tauri dev",
+            "npx vite",
+            "npx serve -p 3000",
+            "python -m http.server 8000",
+            "python manage.py runserver",
+            "uvicorn app:app --reload",
+            "flask run",
+            "jupyter lab",
+            "tsc --watch",
+            "cargo watch -x test",
+            "nodemon index.js",
+            "docker compose up",
+            "tail -f log.txt",
+            "Get-Content x.log -Wait",
+            "cd app && npm run preview",
+            "bun --hot index.ts",
+            "node server.js",
+            "node ./src/server.mjs",
+            "node --inspect server.js",
+            "go run server.go",
+            "python3 -u app/server.py",
+            "npx vitest --watch",
+            "jest --watchAll",
+            "tsc -w",
+            "php -S localhost:8000",
+        ] {
+            assert!(parece_servidor(c), "{c}");
+        }
+        for c in [
+            "cargo test --workspace --offline",
+            "npm test",
+            "npm run build",
+            "npx vite build",
+            "python -m pytest",
+            "sleep 600",
+            "ls /dev/null",
+            "npm install --save-dev x",
+            "docker compose up -d",
+            "git log --oneline",
+            "Start-Process notepad",
+            "npx vitest run",
+            "npx vitest",
+            "npx jest -w 4",
+            "npx eslint src/server.ts",
+            "go build server.go",
+            "php -l index.php",
+            "grep -w erro notas.txt",
+            "node build.js",
+            "cat dev.log",
+        ] {
+            assert!(!parece_servidor(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn tarefa_fica_guardada_25_h_depois_de_parar_de_contar() {
+        let mut l = LeitorDoTranscript::default();
+        l.processar(&(comando("c1", "cargo build", h(10, 0)) + &subagente("a1", h(10, 0))), h(10, 0));
+        assert!(l.tem_pendente(h(10, 29)));
+        // o comando passou do teto (30 min): parou de contar, mas fica guardado
+        l.expirar(h(11, 0));
+        assert_eq!(l.tarefas.len(), 2);
+        assert_eq!(l.que_contam()[0], TarefaQueConta { lancada: h(10, 0), teto: h(10, 30), terminou: None, subagente: false });
+        assert!(l.tem_pendente(h(11, 59)), "o subagente ainda conta");
+        assert!(!l.tem_pendente(h(12, 0)), "o subagente passou do teto (2 h)");
+        // 25 h depois de cada um parar de contar
+        let amanha = h(10, 30) + GUARDA_MS;
+        l.expirar(amanha - 1);
+        assert_eq!(l.tarefas.len(), 2);
+        l.expirar(amanha);
+        assert_eq!(l.tarefas.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a1"]);
+        l.expirar(h(12, 0) + GUARDA_MS);
+        assert!(l.tarefas.is_empty());
     }
 
     #[test]
@@ -287,7 +554,7 @@ mod testes {
         let p = d.path().join("s.jsonl");
         let mut l = LeitorDoTranscript::default();
         // o lançamento, e depois mais de 64 KB de linhas (a cauda fixa da primeira versão o perdia)
-        let mut s = resultado("Command running in background with ID: dev1", h(10, 0));
+        let mut s = comando("dev1", "cargo test", h(10, 0));
         for _ in 0..80 {
             s.push_str(&resultado(&"x".repeat(1000), h(10, 1)));
         }
@@ -312,7 +579,7 @@ mod testes {
         std::fs::write(&p, &s).unwrap();
         assert_eq!(l.ler(&p, h(10, 7)), Some(None));
         // encolheu: recomeça
-        let novo = notificacao_fila("outro") + &resultado("Command running in background with ID: dev2", h(11, 0));
+        let novo = notificacao_fila("outro", h(11, 0)) + &comando("dev2", "make", h(11, 0));
         std::fs::write(&p, &novo).unwrap();
         assert_eq!(l.ler(&p, h(11, 1)), Some(None));
         assert_eq!(ids(&l), ["dev2"]);
@@ -323,12 +590,12 @@ mod testes {
     fn a_primeira_leitura_comeca_dos_ultimos_2_mb_pulando_a_linha_cortada() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("grande.jsonl");
-        let mut s = resultado("Command running in background with ID: velho", h(8, 0));
+        let mut s = comando("velho", "cargo test", h(8, 0));
         let linha = assistente(&"y".repeat(2000));
         while s.len() < (PRIMEIRA_LEITURA as usize) + 10_000 {
             s.push_str(&linha);
         }
-        s.push_str(&resultado("Command running in background with ID: novo", h(10, 0)));
+        s.push_str(&comando("novo", "cargo test", h(10, 0)));
         std::fs::write(&p, &s).unwrap();
         let mut l = LeitorDoTranscript::default();
         assert_eq!(l.ler(&p, h(10, 1)), Some(None));

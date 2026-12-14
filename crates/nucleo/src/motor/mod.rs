@@ -21,6 +21,7 @@ mod claude;
 mod janela;
 mod leitura;
 mod manual;
+mod tarefa;
 
 /// A origem das sessões do app do Claude (o `CLAUDE_CODE_ENTRYPOINT` dele).
 pub const ORIGEM_APP_DO_CLAUDE: &str = "claude-desktop";
@@ -33,6 +34,7 @@ pub use leitura::{
 };
 pub use janela::{AMOSTRAS_GUARDADAS_MS, LIGACAO_JANELA_MAX_MS, LIGAR_JANELA_MS};
 pub use manual::{Amostra, DesfazerEncerrar, DESFAZER_ENCERRAR_MS};
+pub use tarefa::{PorTarefa, TarefaQueConta};
 
 pub struct Motor {
     pub cfg: ConfigMotor,
@@ -85,12 +87,27 @@ pub struct Motor {
     /// Sessoes que uma regra de pasta (ou a heranca) acabou de ligar sozinha: o dock avisa por
     /// `AVISO_LIGADA_MS` (so em memoria).
     pub ligadas_sozinhas: BTreeMap<String, LigadaSozinha>,
-    /// Sessões com uma tarefa em segundo plano pendente (um comando de shell ou um subagente
-    /// lançado e ainda sem a `<task-notification>`; rodada 13) e até quando ela vale (2 h do
-    /// lançamento; a que vence por último). Esperando você, a etiqueta é "segundo plano". O app
-    /// refaz a cada ciclo pelo que leu dos transcripts (`fim_do_transcript`). Só em memória; não
-    /// conta tempo.
+    /// Sessões com uma tarefa em segundo plano que conta ainda sem a `<task-notification>` (rodada
+    /// 13; spec 035) e até quando a última conta no máximo (o teto). Esperando você (o ⏸ soltou o
+    /// trecho), a etiqueta é "segundo plano", sem contar. Vem de `tarefas` (`definir_tarefas`).
     pub segundo_plano: BTreeMap<String, Ms>,
+    /// As tarefas em segundo plano que contam de cada sessão (spec 035): os subagentes e os
+    /// comandos de shell que não parecem servidor, lançados e ainda guardados pelo leitor do
+    /// transcript. O app refaz a cada ciclo (`definir_tarefas`). Só em memória.
+    pub tarefas: BTreeMap<String, Vec<TarefaQueConta>>,
+    /// As sessões cujo turno acabou com uma tarefa contando: o trecho do Claude segue aberto e a
+    /// sessão fica trabalhando (spec 035; `tarefa`). Só em memória.
+    pub por_tarefa: BTreeMap<String, PorTarefa>,
+    /// O instante do fim de turno que fechou o trecho de cada sessão (spec 035): se o app souber
+    /// depois (o transcript lido depois do `Stop`) que uma tarefa já contava nele, o trecho reabre
+    /// nesse instante, sem buraco. Sai no turno novo, no `SessionEnd` e ao ser usado.
+    pub fechou_no_stop: BTreeMap<String, Ms>,
+    /// As sessões cujo trecho fechou pelo silêncio do subagente (decisão 12): o próximo evento de
+    /// ferramenta com um subagente contando volta a ser dele (`voltar_pela_tarefa`). Só em memória.
+    pub calados: BTreeSet<String>,
+    /// O maior instante já visto pelo fim por tarefa (revisão C1 da spec 035): um evento ou uma
+    /// interrupção lidos com atraso nunca decidem o fim de outra sessão com o instante deles.
+    pub agora_tarefas: Ms,
     /// O instante da ação que pausou o play manual de cada timer (revisão da rodada 14): o clique
     /// do ⏸ e, na pausa por inatividade, a volta (quando você mexe de novo) ou a resposta "Deixar
     /// pausado". O tempo do pausado no dock recolhido conta dele. Sai no play, no ■ e na virada.
@@ -153,6 +170,11 @@ impl Motor {
             perguntadas: BTreeSet::new(),
             ligadas_sozinhas: BTreeMap::new(),
             segundo_plano: BTreeMap::new(),
+            tarefas: BTreeMap::new(),
+            por_tarefa: BTreeMap::new(),
+            fechou_no_stop: BTreeMap::new(),
+            calados: BTreeSet::new(),
+            agora_tarefas: 0,
             pausado_desde: BTreeMap::new(),
             chat_trabalhando: BTreeMap::new(),
             pasta_agora: BTreeMap::new(),
@@ -164,8 +186,8 @@ impl Motor {
         }
     }
 
-    /// A sessão espera você, mas com uma tarefa em segundo plano ainda valendo (menos de 2 h do
-    /// lançamento dela): "segundo plano".
+    /// A sessão espera você, mas com uma tarefa em segundo plano que conta ainda rodando (antes do
+    /// teto dela): "segundo plano" (o ⏸ soltou o trecho; sem o ⏸, a tarefa segura o trecho aberto).
     pub fn em_segundo_plano(&self, s: &Sessao, agora: Ms) -> bool {
         s.estado == EstadoSessao::EsperandoVoce && self.segundo_plano.get(&s.id).is_some_and(|ate| agora < *ate)
     }
@@ -330,6 +352,8 @@ impl Motor {
     }
 
     pub fn tique(&mut self, agora: Ms) -> Vec<Mudanca> {
+        // o relógio do app: o fim por tarefa anda até ele (spec 035, re-revisão N2)
+        self.agora_tarefas = self.agora_tarefas.max(agora);
         // Sessoes sem evento fecham no ultimo evento, antes do corte (que reabriria o trecho).
         let mut out = self.sessoes_sem_evento(agora);
         out.extend(self.corte_do_dia(agora));

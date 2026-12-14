@@ -114,6 +114,17 @@ pub struct ConfigApp {
     /// "Parar o ▶ quando o Claude termina e você sai da conversa" (Ajustes → O ▶, spec 009),
     /// desligado por padrão: o ▶ é seu e só para no ⏸, no ■ ou na inatividade (19/11).
     pub parar_play_claude: bool,
+    /// "Religar os hooks sozinho" (Ajustes → Claude Code, spec 036), desligada por padrão; o
+    /// "Religar sempre sozinho" do dock liga. Vale só nos lugares que a pessoa ligou.
+    pub religar_hooks: bool,
+    /// Os hooks do Windows foram ligados pela pessoa (spec 036): o "Ligar" do app, ou o laço viu
+    /// os hooks lá (quem ligou antes desta versão); o "Remover" dos Ajustes desliga. Só o Rust
+    /// muda isto.
+    pub hooks_windows_ligados: bool,
+    /// A última vez que os hooks foram religados (ms desde 1970; spec 036), sozinho ou pelo
+    /// "Religar" do dock, e onde (`"windows"` ou o nome da distro). Só o Rust muda isto.
+    pub hooks_religados_em: Option<i64>,
+    pub hooks_religados_onde: Option<String>,
 }
 
 impl ConfigApp {
@@ -188,6 +199,10 @@ impl Default for ConfigApp {
             total_topo: TOTAL_OS_DOIS.into(),
             varios_play: false,
             parar_play_claude: false,
+            religar_hooks: false,
+            hooks_windows_ligados: false,
+            hooks_religados_em: None,
+            hooks_religados_onde: None,
         }
     }
 }
@@ -569,6 +584,8 @@ mod testes {
     fn total_do_dia_e_o_play_vem_com_os_padroes() {
         let c = ConfigApp::de_json(r#"{"modo_dev":false}"#).unwrap();
         assert_eq!((c.total_topo.as_str(), c.varios_play, c.parar_play_claude), (TOTAL_OS_DOIS, false, false));
+        // spec 036: a config de antes fica sem religar sozinho e sem o Windows marcado como ligado
+        assert_eq!((c.religar_hooks, c.hooks_windows_ligados, c.hooks_religados_em), (false, false, None));
         let m = ConfigMotor::de(&c, 0);
         assert!(m.um_play_por_vez && !m.play_para_com_claude);
         assert_eq!(ConfigApp::de_json(r#"{"modo_dev":false,"total_topo":"x"}"#).unwrap().total_topo, TOTAL_OS_DOIS);

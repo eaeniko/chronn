@@ -25,12 +25,15 @@ pub const EVENTO_MUDOU: &str = "estado-mudou";
 /// A amostra do motor a partir da janela em uso. As janelas do próprio app (principal e dock)
 /// são neutras; no app do Claude, a conversa aberta e o "escrevendo" (o foco na caixa de mensagem
 /// dela) vêm da mesma consulta de UI Automation (`ler_conversa`, que só roda nesse caso). O
-/// título da conversa fica só em memória; o texto da caixa nunca é lido.
+/// título da conversa fica só em memória; o texto da caixa nunca é lido. Spec 034: a página do
+/// Code traz o id da sessão no app, e `sessao_do_app` dá o id da sessão do Claude Code dele (os
+/// metadados do app).
 pub fn amostra_de(
     agora: Ms,
     ocioso_ms: Ms,
     janela: Option<JanelaInfo>,
     ler_conversa: impl FnOnce(isize, bool) -> Option<ConversaLida>,
+    sessao_do_app: impl FnOnce(&str) -> Option<String>,
 ) -> Amostra {
     let Some(j) = janela else {
         return Amostra { t: agora, ocioso_ms, ..Default::default() };
@@ -43,7 +46,14 @@ pub fn amostra_de(
         let conversa = match lida {
             // a conversa do Chat: o id do endereço e o título (rodada 27)
             Some(ConversaLida { titulo, chat: Some(id), .. }) => Conversa::Chat { id, titulo },
-            lida => Conversa::App(lida.map(|c| c.titulo)),
+            // spec 034: a sessão pelo id da página; sem ele nos metadados, pelo título (vazio: o
+            // nome da página num formato que não conhecemos, "não sei")
+            Some(ConversaLida { titulo, pagina: Some(p), .. }) => match sessao_do_app(&p) {
+                Some(sessao) => Conversa::Code { sessao, titulo },
+                None if titulo.trim().is_empty() => Conversa::App(None),
+                None => Conversa::App(Some(titulo)),
+            },
+            lida => Conversa::App(lida.map(|c| c.titulo).filter(|t| !t.trim().is_empty())),
         };
         (conversa, escrevendo)
     } else {
@@ -158,10 +168,11 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
     let escrevia = n.motor.escrevendo_agora();
     let mut mud = n.aplicar_contas(contas);
     mud.extend(n.aplicar_titulos(lidos, agora));
-    let segundo_plano = n.motor.segundo_plano.clone();
+    let segundo_plano = (n.motor.segundo_plano.clone(), n.motor.tarefas.clone());
     mud.extend(n.aplicar_fins(fins, agora));
-    // entrar ou sair do "segundo plano" só muda a etiqueta: a tela precisa saber
-    let etiqueta_fim = n.motor.segundo_plano != segundo_plano;
+    // entrar ou sair do "segundo plano" (ou uma tarefa nova, que muda o "até quando" da etiqueta
+    // "tarefa rodando"; spec 035) só muda a etiqueta: a tela precisa saber
+    let etiqueta_fim = (&n.motor.segundo_plano, &n.motor.tarefas) != (&segundo_plano.0, &segundo_plano.1);
     mud.extend(n.motor.amostra(&amostra));
     mud.extend(n.motor.tique(agora));
     n.aplicar(&mud)?;
@@ -215,6 +226,8 @@ pub fn iniciar(app: AppHandle) {
         // os sinais do Chat (rodada 27): outra thread, o mesmo teto, a cada ciclo, com a janela do
         // app do Claude em uso ou não
         let mut chat = LeitorConversa::do_chat();
+        // spec 034: o id da sessão do Claude Code pelo id da página (os metadados do app)
+        let mut sessoes_do_app = nucleo::sessoes_do_app::SessoesDoApp::do_usuario();
         let fila = fila::caminhos::fila();
         let backups = fila::caminhos::backups();
         let mut hook_conferido = std::time::Instant::now();
@@ -226,6 +239,12 @@ pub fn iniciar(app: AppHandle) {
         let mut rotulos_em: Option<std::time::Instant> = None;
         let claude_json = fila::caminhos::pasta_do_usuario().join(".claude.json");
         let arquivo_diag = fila::caminhos::base().join("diagnostico-leitura.json");
+        // os hooks do Windows que voltam sozinhos (spec 036): o `settings.json` pela assinatura
+        let mut olhador = nucleo::religar::Olhador::default();
+        let settings = fila::caminhos::settings_claude();
+        let comando = crate::comandos::comando_hook();
+        // quem ligou os hooks antes desta versão (só ao abrir; revisão M3)
+        crate::religar_app::marcar_windows_ja_ligado(&app.state::<Estado>(), &settings, &comando);
         // as horas gravadas antes (revisão I3): o PC é religado quase todo dia
         if let Ok(texto) = std::fs::read_to_string(&arquivo_diag) {
             trava(&app.state::<Estado>()).diag_leitura.carregar(&texto, agora_ms());
@@ -245,8 +264,17 @@ pub fn iniciar(app: AppHandle) {
                 trava(&estado).atualizar_fuso(fuso, dia);
                 let agora = agora_ms();
                 let (ocioso, janela) = amostrador.amostrar(agora);
-                let (atrasadas, seguradas, recomecos) = (conversa.atrasadas, conversa.seguradas, conversa.recomecos);
-                let mut a = amostra_de(agora, ocioso, janela, |hwnd, em_foco| conversa.ler(hwnd, em_foco, LIMITE_CONSULTA));
+                let (atrasadas, seguradas, recomecos, refeitos) = (conversa.atrasadas, conversa.seguradas, conversa.recomecos, conversa.refeitos);
+                let mut a = amostra_de(
+                    agora,
+                    ocioso,
+                    janela,
+                    |hwnd, em_foco| conversa.ler(hwnd, em_foco, LIMITE_CONSULTA),
+                    |p| sessoes_do_app.cli_da_sessao(p),
+                );
+                if conversa.refeitos != refeitos {
+                    log_debug!("worktimer: o cliente da UI Automation foi refeito por respostas vazias ({} vezes até agora)", conversa.refeitos);
+                }
                 if conversa.atrasadas != atrasadas {
                     log_debug!("worktimer: a consulta da conversa passou de 300 ms ({} vezes até agora)", conversa.atrasadas);
                 }
@@ -254,6 +282,7 @@ pub fn iniciar(app: AppHandle) {
                     atrasadas: conversa.atrasadas.saturating_sub(atrasadas) as u32,
                     seguradas: conversa.seguradas.saturating_sub(seguradas) as u32,
                     recomecos: conversa.recomecos.saturating_sub(recomecos),
+                    refeitos: conversa.refeitos.saturating_sub(refeitos),
                 };
                 let atrasadas = chat.atrasadas;
                 a.chat = sinais::win::janela_do_app_do_claude()
@@ -266,6 +295,13 @@ pub fn iniciar(app: AppHandle) {
                 let r = ciclo_com_wsl(&estado, &fila, &[], a);
                 let diag = diagnosticar(&estado, &a_diag, lentas, &arquivo_diag);
                 let r = r.map(|x| x || diag);
+                let copiar = || {
+                    if let Err(e) = crate::comandos::copiar_hook() {
+                        log_debug!("worktimer: {e}");
+                    }
+                };
+                let hooks = crate::religar_app::passo_windows(&estado, &mut olhador, &settings, &comando, agora_ms(), copiar);
+                let r = r.map(|x| x || hooks);
                 // os rótulos das contas, fora da trava (o arquivo tem uns 200 KB; só relido quando
                 // muda; revisão M2)
                 let r = if rotulos_em.is_none_or(|u| u.elapsed() >= crate::wsl_app::ROTULOS_A_CADA) {
@@ -478,37 +514,66 @@ mod testes {
         Some(JanelaInfo { processo: processo.into(), titulo: "Claude".into(), classe: classe.into(), pid, hwnd: 42, em_foco: true })
     }
 
+    fn sem_metadados(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn amostra_acha_a_sessao_do_code_pelo_id_da_pagina() {
+        // spec 034: o id da página vira o da sessão do Claude Code pelos metadados do app
+        let outro_pid = std::process::id() + 1;
+        let app = || janela("claude", "Chrome_WidgetWin_1", outro_pid);
+        let lida = |titulo: &str| {
+            let titulo = titulo.to_string();
+            move |_: isize, _: bool| Some(ConversaLida { titulo, escrevendo: true, chat: None, pagina: Some("local_0a1b".into()) })
+        };
+        let metadados = |p: &str| (p == "local_0a1b").then(|| "c1d2".to_string());
+        let a = amostra_de(h(9, 0), 1_000, app(), lida("Receita"), metadados);
+        assert_eq!((a.conversa, a.escrevendo), (Conversa::Code { sessao: "c1d2".into(), titulo: "Receita".into() }, true));
+        let a = amostra_de(h(9, 0), 1_000, app(), lida(""), metadados);
+        assert_eq!(a.conversa, Conversa::Code { sessao: "c1d2".into(), titulo: String::new() });
+        // sem o arquivo da sessão: pelo título, como antes; sem título, "não sei"
+        let a = amostra_de(h(9, 0), 1_000, app(), lida("Receita"), sem_metadados);
+        assert_eq!(a.conversa, Conversa::App(Some("Receita".into())));
+        let a = amostra_de(h(9, 0), 1_000, app(), lida("  "), sem_metadados);
+        assert_eq!(a.conversa, Conversa::App(None));
+        // a do Chat nunca pergunta aos metadados
+        let chat = |_: isize, _: bool| Some(ConversaLida { titulo: "R".into(), escrevendo: false, chat: Some("0a1b".into()), pagina: Some("local_x".into()) });
+        let nunca = |_: &str| -> Option<String> { panic!("não devia procurar") };
+        assert_eq!(amostra_de(h(9, 0), 1_000, app(), chat, nunca).conversa, Conversa::Chat { id: "0a1b".into(), titulo: "R".into() });
+    }
+
     #[test]
     fn amostra_le_a_conversa_so_no_app_do_claude() {
         let outro_pid = std::process::id() + 1;
         let lida = |hwnd: isize, em_foco: bool| {
             assert!(em_foco, "a janela em foco vai junto");
-            Some(ConversaLida { titulo: format!("conversa da janela {hwnd}"), escrevendo: false, chat: None })
+            Some(ConversaLida { titulo: format!("conversa da janela {hwnd}"), escrevendo: false, chat: None, pagina: None })
         };
-        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), lida);
+        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), lida, sem_metadados);
         assert_eq!(a.conversa, Conversa::App(Some("conversa da janela 42".into())));
         assert!(!a.neutra && a.em_foco && !a.escrevendo);
         assert_eq!(a.janela, Some(42), "a janela vai junto (rodada 28)");
         // o foco na caixa de mensagem da conversa: a mesma consulta diz "escrevendo"
-        let escrevendo = |_: isize, _: bool| Some(ConversaLida { titulo: "x".into(), escrevendo: true, chat: None });
-        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), escrevendo);
+        let escrevendo = |_: isize, _: bool| Some(ConversaLida { titulo: "x".into(), escrevendo: true, chat: None, pagina: None });
+        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), escrevendo, sem_metadados);
         assert!(a.escrevendo);
-        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), |_, _| None);
+        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), |_, _| None, sem_metadados);
         assert_eq!((a.conversa, a.escrevendo), (Conversa::App(None), false));
         // a conversa do Chat: o id e o título
-        let chat = |_: isize, _: bool| Some(ConversaLida { titulo: "Receita".into(), escrevendo: true, chat: Some("0a1b".into()) });
-        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), chat);
+        let chat = |_: isize, _: bool| Some(ConversaLida { titulo: "Receita".into(), escrevendo: true, chat: Some("0a1b".into()), pagina: None });
+        let a = amostra_de(h(9, 0), 1_000, janela("claude", "Chrome_WidgetWin_1", outro_pid), chat, sem_metadados);
         assert_eq!((a.conversa, a.escrevendo), (Conversa::Chat { id: "0a1b".into(), titulo: "Receita".into() }, true));
         // terminal e VS Code: pelo título, sem UI Automation
         let nunca = |_: isize, _: bool| -> Option<ConversaLida> { panic!("não devia consultar") };
-        let a = amostra_de(h(9, 0), 1_000, janela("windowsterminal", "CASCADIA_HOSTING_WINDOW_CLASS", outro_pid), nunca);
+        let a = amostra_de(h(9, 0), 1_000, janela("windowsterminal", "CASCADIA_HOSTING_WINDOW_CLASS", outro_pid), nunca, sem_metadados);
         assert_eq!((a.conversa, a.processo.as_deref()), (Conversa::PeloTitulo, Some("windowsterminal")));
-        let a = amostra_de(h(9, 0), 1_000, janela("claude", "ConsoleWindowClass", outro_pid), nunca);
+        let a = amostra_de(h(9, 0), 1_000, janela("claude", "ConsoleWindowClass", outro_pid), nunca, sem_metadados);
         assert_eq!(a.conversa, Conversa::PeloTitulo);
         // janela do próprio app: neutra
-        let a = amostra_de(h(9, 0), 1_000, janela("work-timer", "Chrome_WidgetWin_1", std::process::id()), nunca);
+        let a = amostra_de(h(9, 0), 1_000, janela("work-timer", "Chrome_WidgetWin_1", std::process::id()), nunca, sem_metadados);
         assert!(a.neutra);
-        let a = amostra_de(h(9, 0), 1_000, None, nunca);
+        let a = amostra_de(h(9, 0), 1_000, None, nunca, sem_metadados);
         assert_eq!((a.processo, a.neutra), (None, false));
     }
 

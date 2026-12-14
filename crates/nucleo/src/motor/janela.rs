@@ -196,6 +196,7 @@ mod testes {
             notificacao: None,
             origem: origem.map(str::to_string),
             conta: None,
+            aviso_de_tarefa: false,
         }
     }
     /// O Windows Terminal em foco, na janela `janela`, com um título sem nome de sessão.

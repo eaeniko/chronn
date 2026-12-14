@@ -149,7 +149,7 @@ mod testes {
         m
     }
     fn ev(evento: &str, sessao: &str, cwd: &str, t: Ms) -> EventoHook {
-        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None }
+        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false }
     }
     fn trechos(v: &[Mudanca]) -> Vec<Mudanca> {
         v.iter().filter(|m| matches!(m, Mudanca::Abriu { .. } | Mudanca::Fechou { .. })).cloned().collect()

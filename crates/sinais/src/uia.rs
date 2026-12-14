@@ -44,9 +44,9 @@ use windows::Win32::UI::Accessibility::{
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 use crate::conversa::{
-    aba_do_chat, caminho_da_consulta, classes_dos_itens, conversa_acima, conversa_da_pagina, e_botao_de_enviar,
+    aba_do_chat, caminho_da_consulta, classes_dos_itens, conversa_acima, conversa_da_pagina, conversa_na_subida, e_botao_de_enviar,
     e_campo_de_texto, e_pagina_do_chat, escrevendo_na_caixa, ler_conversa, nomes_de_parar_resposta, sinais_do_chat,
-    Acima, Caminho, ConversaLida, Documento, PecaDoChat, SinaisChat, LIMITE_CONSULTA,
+    Acima, Caminho, ConversaLida, Documento, Pagina, PecaDoChat, SinaisChat, LIMITE_CONSULTA,
 };
 
 /// Subir do elemento com foco até a conversa dele: no app do Claude são ~8 níveis.
@@ -229,30 +229,29 @@ impl Uia {
             let campo = e_campo_de_texto(tipo);
             let o_campo = foco.clone();
             // o botão de enviar só é procurado com a conversa achada e o foco num campo
-            let lida = |(chat, t): (Option<String>, &str)| ConversaLida {
-                titulo: t.to_string(),
-                escrevendo: escrevendo_na_caixa(campo, if campo { self.enviar_ativo(&o_campo) } else { None }),
-                chat,
-            };
+            let lida = |p: Pagina<'_>| p.lida(escrevendo_na_caixa(campo, if campo { self.enviar_ativo(&o_campo) } else { None }));
             let subir = self.auto.ControlViewWalker().ok()?;
             let mut acima: Vec<Acima> = vec![];
             // o próprio foco pode ser o Document da conversa (o clique na lista de mensagens)
             if tipo == UIA_DocumentControlTypeId.0 {
                 let nome = foco.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-                let endereco = if e_pagina_do_chat(&nome) { endereco_atual(&foco, tipo) } else { String::new() };
-                acima.push((true, nome, endereco));
+                // spec 034: o endereço de todo `Document` (o do Code traz o id da sessão)
+                acima.push((true, nome, endereco_atual(&foco, tipo)));
             }
             let mut e = foco;
             for _ in 0..MAX_NIVEIS {
-                if let Some(c) = conversa_acima(&acima) {
+                // re-revisão R1: só uma conversa de nome para a subida; uma só pelo endereço (um
+                // painel com o endereço da página) deixa subir até a de nome, e vale no fim
+                if let Some(c) = conversa_na_subida(&acima) {
                     return Some(lida(c));
                 }
                 let Ok(pai) = subir.GetParentElementBuildCache(&e, &self.tipo_e_nome) else { break };
                 let tipo_pai = pai.CachedControlType().map(|t| t.0).unwrap_or(0);
                 let doc = tipo_pai == UIA_DocumentControlTypeId.0;
                 let nome = if doc { pai.CachedName().map(|b| b.to_string()).unwrap_or_default() } else { String::new() };
-                // o endereço só deste `Document` (página do Chat), pedido agora: nunca no cache
-                let endereco = if doc && e_pagina_do_chat(&nome) { endereco_atual(&pai, tipo_pai) } else { String::new() };
+                // o endereço só deste `Document`, pedido agora: nunca no cache (spec 034: também
+                // o do Code, que traz o id da sessão)
+                let endereco = if doc { endereco_atual(&pai, tipo_pai) } else { String::new() };
                 acima.push((doc, nome, endereco));
                 e = pai;
             }
@@ -348,7 +347,8 @@ fn documento(e: &IUIAutomationElement) -> Option<Documento> {
         if fora {
             return None;
         }
-        let endereco = if e_pagina_do_chat(&nome) { texto_do_variant(e.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok()) } else { String::new() };
+        // spec 034: o endereço de todo `Document` (o do Code traz o id da sessão)
+        let endereco = texto_do_variant(e.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok());
         conversa_da_pagina(&nome, &endereco).is_some().then_some(Documento { nome, endereco, ..Default::default() })
     }
 }
@@ -447,12 +447,11 @@ impl Uia {
 mod tests {
     use super::*;
     use crate::conversa::LeitorConversa;
-    use windows::core::w;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
+    /// A janela visível do app (spec 034: o app tem também uma escondida).
     fn janela_do_claude() -> isize {
-        // SAFETY: só procura a janela pelo nome da classe e o título.
-        unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), w!("Claude")) }.expect("app do Claude aberto").0 as isize
+        crate::win::janela_do_app_do_claude().expect("app do Claude aberto")
     }
 
     fn em_foco(hwnd: isize) -> bool {
@@ -601,12 +600,9 @@ mod tests {
         let inicio = Instant::now();
         let (mut anterior, mut tempos) = (String::new(), vec![]);
         while inicio.elapsed() < Duration::from_secs(segundos) {
-            // SAFETY: só procura a janela pela classe e o título.
-            let h = unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), w!("Claude")) }.ok().filter(|h| !h.0.is_null());
-            let linha = match h {
+            let linha = match crate::win::janela_do_app_do_claude() {
                 None => "janela do Claude não achada".to_string(),
-                Some(h) => {
-                    let hwnd = h.0 as isize;
+                Some(hwnd) => {
                     let t = Instant::now();
                     let s = uia.sinais_do_chat(hwnd);
                     tempos.push(t.elapsed().as_millis());

@@ -48,7 +48,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 /* o nome do espaço no "Espaço em texto": a cor do espaço com o mesmo ajuste de contraste do nome do
    timer (--ct), que escurece no tema claro (revisão da rodada 24) */
 .dk .sit .sesp { color: color-mix(in srgb, var(--e), #000 var(--texto-cor)); font-weight: 600; }
-.dk .sit.trabalhando, .dk .sit.lendo, .dk .sit.escrevendo { color: var(--ct); }
+.dk .sit.trabalhando, .dk .sit.tarefa, .dk .sit.lendo, .dk .sit.escrevendo { color: var(--ct); }
 .dk .sit.esperando { color: var(--acento); font-weight: 600; }
 /* parado (só o lembrete "esperando você"): bolinha apagada, sem anel */
 .dk.parado i { box-shadow: none; opacity: .55; }
@@ -243,7 +243,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 
 /* rodada 14: as partes da etiqueta ("manual + esperando você"), cada uma na cor dela; a segunda,
    sem espaço, vira um ponto na cor dela (a etiqueta inteira na dica) */
-.s-manual, .s-trabalhando, .s-lendo, .s-escrevendo { color: var(--ct); }
+.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--ct); }
 .s-reuniao { color: var(--at, var(--ct)); font-weight: 600; }
 .s-esperando { color: var(--acento); font-weight: 600; }
 .s-segundo_plano { color: var(--tx3); font-style: italic; }

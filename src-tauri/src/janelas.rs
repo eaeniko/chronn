@@ -618,6 +618,10 @@ pub fn criar_principal(app: &AppHandle, pelo_dock: bool) -> tauri::Result<()> {
     // o título vem do nome de exibição (no tauri.conf.json fica vazio)
     conf.title = crate::perfil::nome_na_tela();
     let j = WebviewWindowBuilder::from_config(app, &conf)?.build()?;
+    // os tamanhos do ícone desenhados à mão, e não o de 256 encolhido (spec 017)
+    if let Ok(h) = j.hwnd() {
+        crate::icone_janela::por(h.0);
+    }
     // ainda escondida: vai para o lugar dela antes de aparecer
     let (alvo, escala, maximizada) = lugar_ao_nascer(app, &j, pelo_dock);
     // título com a contagem de rodando, como a janela que foi fechada

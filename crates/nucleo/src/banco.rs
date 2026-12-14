@@ -1792,7 +1792,7 @@ mod testes {
         let mut m = Motor::novo(ConfigMotor::de(&app, F), h(8, 0));
         m.regras_pasta = vec![RegraPasta { id: 1, pasta: "G:\\A".into(), timer_id: t }];
         let terminal = |t: Ms| Amostra { t, ocioso_ms: 1_000, processo: Some("WindowsTerminal".into()), titulo: Some("claude".into()), janela: Some(HWND), em_foco: true, ..Default::default() };
-        let ev = |evento: &str, t: Ms| fila::EventoHook { t, evento: evento.into(), sessao: "s1".into(), cwd: "G:\\A".into(), transcript: None, notificacao: None, origem: Some("cli".into()), conta: None };
+        let ev = |evento: &str, t: Ms| fila::EventoHook { t, evento: evento.into(), sessao: "s1".into(), cwd: "G:\\A".into(), transcript: None, notificacao: None, origem: Some("cli".into()), conta: None, aviso_de_tarefa: false };
         let mut mud = m.amostra(&terminal(h(9, 0) - 1_000));
         mud.extend(m.evento(&ev("UserPromptSubmit", h(9, 0))));
         mud.extend(m.amostra(&terminal(h(9, 0) + 4_000)));

@@ -4,6 +4,10 @@
 //! o `log_debug!`, que some no release. Aqui ficam, em memória e num arquivo pequeno, contadores
 //! por hora das consultas da conversa aberta, e o estado "ok" ou "falhando desde".
 //!
+//! Spec 034: de 09 a 14/12 a leitura ficou zerada e o aviso não veio. O usuário manda a mensagem e
+//! sai da janela do app enquanto o Claude trabalha: poucas consultas por hora, e os 30 min de uso
+//! nunca chegavam. Agora bastam 5 min somados, e a conta (e a falha) continua depois de reabrir.
+//!
 //! Privacidade: só contagens e instantes. Nenhum título, id de sessão ou nome de janela.
 use std::collections::VecDeque;
 
@@ -12,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::tempo::{Ms, MIN};
 
 /// Uso da janela do app do Claude sem reconhecer nenhuma conversa, com o Claude trabalhando em
-/// sessões do app nesse tempo, para a leitura ser dada como falhando.
-pub const FALHA_APOS_MS: Ms = 30 * MIN;
+/// sessões do app nesse tempo, para a leitura ser dada como falhando (spec 034: era 30 min).
+pub const FALHA_APOS_MS: Ms = 5 * MIN;
 /// As horas guardadas (as últimas dois dias).
 pub const HORAS_GUARDADAS: usize = 48;
 /// Entre duas amostras em uso, no máximo isto conta como uso: o laço é de 5 s, e uma pausa maior
@@ -52,6 +56,10 @@ pub struct Hora {
     pub seguradas: u32,
     /// Trocas da thread da consulta (travou ou caiu).
     pub recomecos: u32,
+    /// Spec 034: clientes da UI Automation refeitos por muitas respostas "sem conversa" seguidas
+    /// (sem as trocas de higiene). Os arquivos de antes não têm.
+    #[serde(default)]
+    pub refeitos: u32,
 }
 
 /// O estado da leitura no app, para a tela.
@@ -69,6 +77,8 @@ pub struct Lentas {
     pub atrasadas: u32,
     pub seguradas: u32,
     pub recomecos: u32,
+    /// Spec 034: os clientes refeitos por respostas vazias.
+    pub refeitos: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,18 +98,33 @@ pub struct DiagnosticoLeitura {
     gravado_em: Option<Ms>,
 }
 
+/// A conta da falha (spec 034), no arquivo: continua depois de reabrir o Chronn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Conta {
+    #[serde(default)]
+    sem_reconhecer_desde: Option<Ms>,
+    #[serde(default)]
+    uso_sem_reconhecer_ms: Ms,
+    #[serde(default)]
+    falhando_desde: Option<Ms>,
+}
+
 /// O arquivo do diagnóstico.
 #[derive(Serialize)]
 struct Arquivo<'a> {
     estado: &'a LeituraApp,
+    conta: Conta,
     horas: &'a VecDeque<Hora>,
 }
 
-/// O arquivo lido na abertura: só as horas (o estado recomeça).
+/// O arquivo lido na abertura: as horas e a conta da falha (o arquivo de antes da spec 034 não
+/// tem a conta: recomeça).
 #[derive(Deserialize)]
 struct ArquivoLido {
     #[serde(default)]
     horas: Vec<Hora>,
+    #[serde(default)]
+    conta: Conta,
 }
 
 impl DiagnosticoLeitura {
@@ -122,7 +147,9 @@ impl DiagnosticoLeitura {
 
     /// As horas do arquivo gravado antes (revisão I3: o PC é religado quase todo dia, e o arquivo
     /// precisa guardar as falhas de ontem). Só as das últimas `HORAS_GUARDADAS` horas antes de
-    /// `agora`, em ordem e sem repetir; um arquivo estragado não carrega nada.
+    /// `agora`, em ordem e sem repetir; um arquivo estragado não carrega nada. Spec 034: a conta da
+    /// falha também volta (o uso somado sem reconhecer e o "falhando desde"), se é de antes de
+    /// `agora`.
     pub fn carregar(&mut self, texto: &str, agora: Ms) {
         let Ok(lido) = serde_json::from_str::<ArquivoLido>(texto) else { return };
         let mut horas: Vec<Hora> = lido.horas.into_iter().filter(|h| h.inicio <= agora && h.inicio.rem_euclid(HORA_MS) == 0).collect();
@@ -130,6 +157,19 @@ impl DiagnosticoLeitura {
         horas.dedup_by_key(|h| h.inicio);
         self.horas = horas.into();
         self.podar(agora);
+        // revisão M1: só uma conta das últimas `HORAS_GUARDADAS` horas (uso espalhado por dias não
+        // soma, e uma falha de quem parou de usar a janela do app não fica para sempre)
+        let c = lido.conta;
+        let mais_antiga = agora - HORAS_GUARDADAS as Ms * HORA_MS;
+        if let Some(desde) = c.sem_reconhecer_desde.filter(|d| (mais_antiga..=agora).contains(d)) {
+            self.sem_reconhecer_desde = Some(desde);
+            self.uso_sem_reconhecer_ms = c.uso_sem_reconhecer_ms.clamp(0, agora - desde);
+            self.falhando_desde = c.falhando_desde.filter(|f| (desde..=agora).contains(f));
+        }
+    }
+
+    fn conta(&self) -> Conta {
+        Conta { sem_reconhecer_desde: self.sem_reconhecer_desde, uso_sem_reconhecer_ms: self.uso_sem_reconhecer_ms, falhando_desde: self.falhando_desde }
     }
 
     /// Uma amostra da janela do app do Claude em que a conversa foi consultada. `em_uso`: a
@@ -152,6 +192,7 @@ impl DiagnosticoLeitura {
         h.atrasadas += lentas.atrasadas;
         h.seguradas += lentas.seguradas;
         h.recomecos += lentas.recomecos;
+        h.refeitos += lentas.refeitos;
         self.sujo = true;
         let antes = self.falhando_desde;
         let passo = self.ultima_em_uso.map_or(0, |u| (t - u).clamp(0, PASSO_MAX_MS));
@@ -170,7 +211,10 @@ impl DiagnosticoLeitura {
             }
             (_, false) => {
                 self.reconhecidas = 0;
-                if self.sem_reconhecer_desde.is_none() {
+                // re-revisão R5: sem falha, uma conta de mais de `HORAS_GUARDADAS` horas recomeça
+                // (o Chronn aberto por dias: o uso espalhado não soma)
+                let velha = self.sem_reconhecer_desde.is_some_and(|d| t - d > HORAS_GUARDADAS as Ms * HORA_MS);
+                if self.sem_reconhecer_desde.is_none() || (velha && self.falhando_desde.is_none()) {
                     self.sem_reconhecer_desde = Some(t);
                     self.uso_sem_reconhecer_ms = 0;
                 } else {
@@ -206,7 +250,7 @@ impl DiagnosticoLeitura {
         }
         self.sujo = false;
         self.gravado_em = Some(agora);
-        serde_json::to_string_pretty(&Arquivo { estado: &self.estado(), horas: &self.horas }).ok()
+        serde_json::to_string_pretty(&Arquivo { estado: &self.estado(), conta: self.conta(), horas: &self.horas }).ok()
     }
 }
 
@@ -216,7 +260,7 @@ mod testes {
 
     const S: Ms = 1_000;
     const T0: Ms = 1_795_700_000_000;
-    const NADA: Lentas = Lentas { atrasadas: 0, seguradas: 0, recomecos: 0 };
+    const NADA: Lentas = Lentas { atrasadas: 0, seguradas: 0, recomecos: 0, refeitos: 0 };
 
     /// Amostras a cada 5 s, de `de` por `ms`, todas com o mesmo resultado.
     fn uso(d: &mut DiagnosticoLeitura, de: Ms, ms: Ms, r: Resultado, evento: Option<Ms>) -> bool {
@@ -238,13 +282,13 @@ mod testes {
     }
 
     #[test]
-    fn falha_com_30_min_de_uso_sem_conversa_e_o_claude_trabalhando_no_app() {
+    fn falha_com_5_min_de_uso_sem_conversa_e_o_claude_trabalhando_no_app() {
         let mut d = DiagnosticoLeitura::default();
         uso(&mut d, T0, 60 * S, Resultado::Sessao, None);
         let desde = T0 + 65 * S;
-        assert!(!uso(&mut d, desde, 29 * MIN, Resultado::SemConversa, Some(desde + MIN)));
-        assert_eq!(d.estado().estado, "ok", "29 min ainda não");
-        assert!(uso(&mut d, desde + 29 * MIN + 5 * S, 2 * MIN, Resultado::SemConversa, Some(desde + MIN)));
+        assert!(!uso(&mut d, desde, 4 * MIN, Resultado::SemConversa, Some(desde + MIN)));
+        assert_eq!(d.estado().estado, "ok", "4 min ainda não");
+        assert!(uso(&mut d, desde + 4 * MIN + 5 * S, 2 * MIN, Resultado::SemConversa, Some(desde + MIN)));
         assert_eq!(d.estado(), LeituraApp { estado: "falhando".into(), desde: Some(desde) });
         // um acerto solto não esconde a falha; dois seguidos voltam a "ok"
         assert!(!d.registrar(desde + 40 * MIN, Resultado::Sessao, NADA, true, false, None));
@@ -272,9 +316,9 @@ mod testes {
     fn so_o_uso_soma_e_o_pc_dormindo_nao() {
         let mut d = DiagnosticoLeitura::default();
         let ev = Some(T0 + 5 * S);
-        // 20 min de uso, o PC dorme 2 h, mais 5 min: 25 min, ainda não
-        uso(&mut d, T0, 20 * MIN, Resultado::SemConversa, ev);
-        uso(&mut d, T0 + 140 * MIN, 5 * MIN, Resultado::SemConversa, ev);
+        // 3 min de uso, o PC dorme 2 h, mais 1 min: 4 min e uns segundos, ainda não
+        uso(&mut d, T0, 3 * MIN, Resultado::SemConversa, ev);
+        uso(&mut d, T0 + 140 * MIN, MIN, Resultado::SemConversa, ev);
         assert_eq!(d.estado().estado, "ok");
         // amostras fora de uso (a janela debaixo do mouse) não somam nem entram nas contagens
         let consultas = d.horas.iter().map(|h| h.consultas).sum::<u32>();
@@ -299,12 +343,13 @@ mod testes {
     #[test]
     fn contadores_por_hora_e_so_as_ultimas_48() {
         let mut d = DiagnosticoLeitura::default();
-        let lenta = Lentas { atrasadas: 1, seguradas: 1, recomecos: 0 };
+        let lenta = Lentas { atrasadas: 1, seguradas: 1, ..NADA };
         d.registrar(T0, Resultado::Sessao, NADA, true, false, None);
         d.registrar(T0 + S, Resultado::SemConversa, lenta, true, false, None);
-        d.registrar(T0 + 2 * S, Resultado::SemSessao, Lentas { recomecos: 1, ..NADA }, true, false, None);
+        d.registrar(T0 + 2 * S, Resultado::SemSessao, Lentas { recomecos: 1, refeitos: 2, ..NADA }, true, false, None);
         let h = d.horas.back().unwrap();
         assert_eq!((h.consultas, h.sessao, h.sem_conversa, h.sem_sessao, h.atrasadas, h.seguradas, h.recomecos), (3, 1, 1, 1, 1, 1, 1));
+        assert_eq!(h.refeitos, 2);
         assert_eq!(h.inicio % HORA_MS, 0);
         for i in 0..60 {
             d.registrar(T0 + i * HORA_MS, Resultado::Sessao, NADA, true, false, None);
@@ -337,6 +382,99 @@ mod testes {
         assert!(d.horas.is_empty());
     }
 
+    /// Amostras em uso, de 5 em 5 s, `n` a partir de `de`, todas sem conversa, com o Claude
+    /// trabalhando no app desde `de`.
+    fn rajada(d: &mut DiagnosticoLeitura, de: Ms, n: i64) -> bool {
+        (0..n).fold(false, |mudou, i| d.registrar(de + i * 5 * S, Resultado::SemConversa, NADA, true, false, Some(de)) | mudou)
+    }
+
+    fn reabrir(d: &mut DiagnosticoLeitura, agora: Ms) -> DiagnosticoLeitura {
+        let texto = d.para_gravar(agora, true).expect("algo a gravar");
+        let mut novo = DiagnosticoLeitura::default();
+        novo.carregar(&texto, agora);
+        novo
+    }
+
+    #[test]
+    fn o_uso_de_13_e_14_12_falha_no_mesmo_dia_mesmo_reabrindo() {
+        // spec 034: o usuário manda a mensagem e sai da janela enquanto o Claude trabalha; de 4 a
+        // 30 consultas por hora, horas separadas, e o Chronn reaberto no meio
+        let dia = T0 - T0.rem_euclid(HORA_MS);
+        let mut d = DiagnosticoLeitura::default();
+        assert!(!rajada(&mut d, dia + 15 * HORA_MS, 12));
+        assert!(!rajada(&mut d, dia + 16 * HORA_MS, 8));
+        let mut d = reabrir(&mut d, dia + 16 * HORA_MS + MIN);
+        assert_eq!(d.estado().estado, "sem_uso", "a conta voltou, sem falha ainda");
+        assert!(!rajada(&mut d, dia + 21 * HORA_MS, 20));
+        assert_eq!(d.estado().estado, "ok", "~3 min somados");
+        assert!(rajada(&mut d, dia + 22 * HORA_MS, 25), "passa dos 5 min");
+        let falha = LeituraApp { estado: "falhando".into(), desde: Some(dia + 15 * HORA_MS) };
+        assert_eq!(d.estado(), falha, "desde a primeira amostra sem conversa, antes de reabrir");
+        // reaberto de novo: o "falhando" continua, com o mesmo `desde` (o dock não avisa outra falha)
+        let mut d = reabrir(&mut d, dia + 23 * HORA_MS);
+        assert_eq!(d.estado(), falha);
+        assert!(!d.registrar(dia + 24 * HORA_MS, Resultado::Sessao, NADA, true, false, None));
+        assert!(d.registrar(dia + 24 * HORA_MS + 5 * S, Resultado::Sessao, NADA, true, false, None), "duas seguidas: ok");
+        assert_eq!(d.estado().estado, "ok");
+        // e o "ok" também volta ao reabrir, sem conta
+        let d = reabrir(&mut d, dia + 25 * HORA_MS);
+        assert_eq!(d.estado().estado, "sem_uso");
+        assert_eq!(d.conta(), Conta::default());
+    }
+
+    #[test]
+    fn o_arquivo_de_antes_da_spec_034_carrega_as_horas_sem_a_conta() {
+        let inicio = T0 - T0.rem_euclid(HORA_MS);
+        let antigo = format!(
+            r#"{{"estado":{{"estado":"ok","desde":null}},"horas":[{{"inicio":{inicio},"consultas":4,"sessao":0,"sem_sessao":0,"sem_conversa":4,"atrasadas":0,"seguradas":0,"recomecos":0}}]}}"#
+        );
+        let mut d = DiagnosticoLeitura::default();
+        d.carregar(&antigo, T0);
+        assert_eq!((d.horas.len(), d.horas[0].sem_conversa, d.horas[0].refeitos), (1, 4, 0));
+        assert_eq!(d.conta(), Conta::default());
+        // uma conta do futuro (o relógio voltou): não carrega
+        let futuro = r#"{"horas":[],"conta":{"sem_reconhecer_desde":9999999999999,"uso_sem_reconhecer_ms":600000,"falhando_desde":9999999999999}}"#;
+        let mut d = DiagnosticoLeitura::default();
+        d.carregar(futuro, T0);
+        assert_eq!(d.conta(), Conta::default());
+    }
+
+    #[test]
+    fn a_conta_aberta_tambem_recomeca_depois_de_48_horas() {
+        // re-revisão R5: o Chronn aberto por dias, 3 min de uso sem conversa num dia e 3 min três
+        // dias depois: não falha
+        let mut d = DiagnosticoLeitura::default();
+        assert!(!uso(&mut d, T0, 3 * MIN, Resultado::SemConversa, Some(T0 + 72 * HORA_MS)));
+        assert!(!uso(&mut d, T0 + 72 * HORA_MS, 3 * MIN, Resultado::SemConversa, Some(T0 + 72 * HORA_MS)));
+        assert_eq!(d.estado().estado, "ok");
+        assert_eq!(d.conta().sem_reconhecer_desde, Some(T0 + 72 * HORA_MS), "recomeçou");
+        // com a falha dada, a conta não recomeça (a falha só sai com duas reconhecidas)
+        uso(&mut d, T0 + 72 * HORA_MS + 3 * MIN + 5 * S, 3 * MIN, Resultado::SemConversa, Some(T0 + 72 * HORA_MS));
+        assert_eq!(d.estado().estado, "falhando");
+        uso(&mut d, T0 + 130 * HORA_MS, MIN, Resultado::SemConversa, None);
+        assert_eq!(d.estado(), LeituraApp { estado: "falhando".into(), desde: Some(T0 + 72 * HORA_MS) });
+    }
+
+    #[test]
+    fn a_conta_guardada_vale_so_por_48_horas() {
+        // revisão M1: uma falha de 3 dias atrás (a janela do app sem uso desde então) não volta
+        let conta = |desde: Ms, uso: Ms, falha: Option<Ms>| {
+            let falha = falha.map_or("null".to_string(), |f| f.to_string());
+            format!(r#"{{"horas":[],"conta":{{"sem_reconhecer_desde":{desde},"uso_sem_reconhecer_ms":{uso},"falhando_desde":{falha}}}}}"#)
+        };
+        let mut d = DiagnosticoLeitura::default();
+        d.carregar(&conta(T0 - 72 * HORA_MS, 10 * MIN, Some(T0 - 72 * HORA_MS)), T0);
+        assert_eq!((d.conta(), d.estado().estado.as_str()), (Conta::default(), "sem_uso"));
+        // de ontem: volta, com o uso no máximo o tempo desde então
+        let mut d = DiagnosticoLeitura::default();
+        d.carregar(&conta(T0 - 20 * HORA_MS, 3 * MIN, None), T0);
+        assert_eq!(d.conta(), Conta { sem_reconhecer_desde: Some(T0 - 20 * HORA_MS), uso_sem_reconhecer_ms: 3 * MIN, falhando_desde: None });
+        let mut d = DiagnosticoLeitura::default();
+        d.carregar(&conta(T0 - MIN, 99 * HORA_MS, Some(T0 - MIN)), T0);
+        assert_eq!(d.conta().uso_sem_reconhecer_ms, MIN);
+        assert_eq!(d.estado().estado, "falhando");
+    }
+
     #[test]
     fn grava_no_maximo_uma_vez_por_minuto_e_sem_titulos() {
         let mut d = DiagnosticoLeitura::default();
@@ -350,7 +488,10 @@ mod testes {
         d.registrar(T0 + 10 * S, Resultado::Sessao, NADA, true, false, None);
         assert!(d.para_gravar(T0 + 70 * S, false).is_some());
         // só números e os nomes dos campos
-        let campos = ["estado", "desde", "horas", "inicio", "consultas", "sessao", "sem_sessao", "sem_conversa", "atrasadas", "seguradas", "recomecos", "ok", "null"];
+        let campos = [
+            "estado", "desde", "horas", "inicio", "consultas", "sessao", "sem_sessao", "sem_conversa", "atrasadas", "seguradas", "recomecos",
+            "refeitos", "conta", "sem_reconhecer_desde", "uso_sem_reconhecer_ms", "falhando_desde", "ok", "null",
+        ];
         let v: serde_json::Value = serde_json::from_str(&texto).unwrap();
         fn textos(v: &serde_json::Value, out: &mut Vec<String>) {
             match v {

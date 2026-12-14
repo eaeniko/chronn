@@ -16,6 +16,8 @@ pub struct DesfazerEncerrar {
     pub fechados: Vec<TrechoAberto>,
     pub bloqueadas: Vec<(String, Option<Ms>)>,
     pub leitura: Vec<(String, Option<u32>)>,
+    /// As sessoes do timer cujo trecho uma tarefa em segundo plano segurava (spec 035).
+    pub por_tarefa: Vec<(String, super::PorTarefa)>,
 }
 
 /// Uma amostra do PC (a cada 5 s): ociosidade e a janela em uso.
@@ -129,11 +131,12 @@ impl Motor {
             self.sessoes.values().filter(|s| s.timer_id == Some(timer_id)).map(|s| s.id.clone()).collect();
         let bloqueadas = ids.iter().map(|id| (id.clone(), self.bloqueadas.get(id).copied())).collect();
         let leitura = ids.iter().map(|id| (id.clone(), self.leitura_bloqueada.get(id).copied())).collect();
+        let por_tarefa = ids.iter().filter_map(|id| Some((id.clone(), *self.por_tarefa.get(id)?))).collect();
         out.extend(self.pausar(timer_id, agora));
         // o ■ não deixa pausado no dock
         self.pausado_desde.remove(&timer_id);
         if self.encerrados.insert(timer_id) {
-            self.desfazer.insert(timer_id, DesfazerEncerrar { em: agora, fechados, bloqueadas, leitura });
+            self.desfazer.insert(timer_id, DesfazerEncerrar { em: agora, fechados, bloqueadas, leitura, por_tarefa });
             out.push(self.mudanca_encerrados());
         }
         out
@@ -178,7 +181,22 @@ impl Motor {
                         .sessoes
                         .get(&sessao)
                         .is_some_and(|s| s.estado == EstadoSessao::Trabalhando && s.timer_id == Some(timer_id));
-                    if trabalha {
+                    // a que uma tarefa segurava (spec 035): o ■ a soltou (espera você desde ele);
+                    // com a tarefa ainda contando no instante do ■, volta como estava
+                    let por = d.por_tarefa.iter().find(|(id, _)| *id == sessao).map(|(_, p)| *p).filter(|_| {
+                        self.sustentada(&sessao, d.em)
+                            && self.sessoes.get(&sessao).is_some_and(|s| {
+                                s.estado == EstadoSessao::EsperandoVoce && s.terminou_em == Some(d.em) && s.timer_id == Some(timer_id)
+                            })
+                    });
+                    if let Some(p) = por {
+                        self.por_tarefa.insert(sessao.clone(), p);
+                        if let Some(s) = self.sessoes.get_mut(&sessao) {
+                            s.estado = EstadoSessao::Trabalhando;
+                            out.push(Mudanca::Sessao(s.clone()));
+                        }
+                    }
+                    if trabalha || por.is_some() {
                         self.bloqueadas.remove(&sessao);
                         out.extend(self.abrir_claude(&sessao, Some(timer_id), d.em));
                     }
@@ -232,11 +250,16 @@ impl Motor {
     /// timer aberta agora, você está nela; sem (ou sem saber: no terminal, a janela diz "não sei"
     /// enquanto o Claude trabalha), a saída conta desde o fim do turno e a amostra seguinte decide:
     /// de volta numa conversa do timer, segue; fora dela, o ▶ fecha no instante do fim.
+    /// A sessão travada pelo ⏸ ou pelo ■ (o turno que a notificação de uma tarefa acordou, a
+    /// mensagem de antes do clique) não arma: o turno dela não contou (decisão 13, revisão M4).
     pub(crate) fn play_no_fim_do_turno(&mut self, sessao_id: &str, em: Ms) -> Vec<Mudanca> {
-        if !self.cfg.play_para_com_claude {
+        if !self.cfg.play_para_com_claude || self.bloqueadas.contains_key(sessao_id) {
             return vec![];
         }
         let Some(timer_id) = self.sessoes.get(sessao_id).and_then(|s| s.timer_id) else { return vec![] };
+        if self.encerrado(Some(timer_id)) {
+            return vec![];
+        }
         if self.manual_aberto(timer_id).is_none_or(|t| t.atividade_id == ATIVIDADE_REUNIAO) {
             return vec![];
         }
@@ -379,7 +402,7 @@ impl Motor {
         for id in lidas {
             self.leitura_bloqueada.insert(id, 0);
         }
-        let out = self.fechar_se(agora, MotivoFim::Pausa, |t| {
+        let mut out = self.fechar_se(agora, MotivoFim::Pausa, |t| {
             t.timer_id == Some(timer_id) && so_atividade.is_none_or(|a| t.atividade_id == a)
         });
         self.voltar_para.remove(&timer_id);
@@ -390,6 +413,8 @@ impl Motor {
             .map(|s| s.id.clone())
             .collect();
         self.bloqueadas.extend(ligadas.into_iter().map(|id| (id, agora)));
+        // a sessão cujo trecho uma tarefa segurava passa a esperar você (spec 035)
+        out.extend(self.soltar_por_tarefa(agora));
         out
     }
 
@@ -405,6 +430,7 @@ impl Motor {
             out.extend(self.pausar(id, agora));
         }
         out.extend(self.fechar_se(agora, MotivoFim::Pausa, |_| true));
+        out.extend(self.soltar_por_tarefa(agora));
         self.ausencia = None;
         // "Pausar tudo" vale tambem para quem esperava a resposta de "contar o tempo fora".
         out.extend(self.tirar_das_perguntas(None));
@@ -498,6 +524,9 @@ impl Motor {
             out.extend(self.fechar_se(fim, MotivoFim::SemUso, |t| t.origem == Origem::Leitura));
             self.troca = None;
             self.escrevendo_desde = None;
+            // o trecho que só uma tarefa em segundo plano segurava também não conta o buraco
+            // (spec 035, revisão I1)
+            out.extend(self.fechar_por_tarefa_no_buraco(p, a.t));
         }
         // Sono do PC: houve uso muito depois da ultima amostra, sem amostras no meio.
         // So os manuais que ja rodavam na amostra anterior: timer ligado logo depois de acordar fica.
@@ -788,7 +817,7 @@ mod testes {
         m.sessoes.insert("s1".into(), Sessao { id: "s1".into(), cwd: "G:\\Cliente A".into(), nome: None, transcript: None, timer_id: Some(timer), estado: EstadoSessao::EsperandoVoce, ultimo_evento: h(8, 0), terminou_em: Some(h(8, 0)), criada_em: h(8, 0), ligacao: None, desligada_em: None, origem: None, conta: None });
     }
     fn prompt(m: &mut Motor, t: Ms) -> Vec<Mudanca> {
-        m.evento(&EventoHook { t, evento: "UserPromptSubmit".into(), sessao: "s1".into(), cwd: "G:\\Cliente A".into(), transcript: None, notificacao: None, origem: None, conta: None })
+        m.evento(&EventoHook { t, evento: "UserPromptSubmit".into(), sessao: "s1".into(), cwd: "G:\\Cliente A".into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false })
     }
 
     #[test] fn play_usa_a_atividade_padrao_do_timer() {

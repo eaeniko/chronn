@@ -43,10 +43,11 @@ svg { display: block; fill: currentColor; }
   border-top: 1px solid var(--ln);
 }
 .logo { font-weight: 650; font-size: 15px; display: flex; align-items: center; gap: 9px; letter-spacing: -.01em; margin-right: 30px; }
+/* o sinal do Chronn (spec 017, US 017.3): o ícone G "Ilha", o mesmo da barra de tarefas, no desenho
+   de 20 px (`scripts/icones.py`; as bordas retas em pixel inteiro a 100%, e nítido como vetor nas outras escalas). Vale também na tela Sobre. */
 .logo b {
-  width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box;
-  background: conic-gradient(from 200deg, var(--acento) 0 30%, var(--acento2) 30% 32%, transparent 32%);
-  border: 2px solid var(--acento);
+  width: 20px; height: 20px; flex-shrink: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23303035'/%3E%3Cstop offset='1' stop-color='%23151517'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='20' height='20' rx='4.5' fill='url(%23g)'/%3E%3Crect x='2' y='6' width='16' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='6' cy='10' r='2.1' fill='%23ff6b4a'/%3E%3Crect x='10' y='9' width='5' height='2' rx='1' fill='%231c1c1f'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
 /* os botões de criar: a mesma altura, ícone + texto */
 .l1-criar { display: flex; align-items: center; gap: 10px; }
@@ -607,7 +608,7 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 .pergunta-topo .pg-mais { color: var(--mu); font-size: 11.5px; }
 /* a situação no cartão (rodada 13): "manual", "esperando você", "segundo plano"... */
 .ksit { font-size: 11px; line-height: 17px; color: var(--mu); white-space: nowrap; }
-.ksit.trabalhando, .ksit.lendo, .ksit.escrevendo, .ksit.manual { color: var(--ct); }
+.ksit.trabalhando, .ksit.tarefa, .ksit.lendo, .ksit.escrevendo, .ksit.manual { color: var(--ct); }
 .ksit.esperando { color: var(--acento); font-weight: 600; }
 .ksit.segundo_plano { color: var(--tx3); font-style: italic; }
 .kc .ds .ksit::after { content: ' · '; color: var(--mu); font-weight: 400; font-style: normal; }
@@ -707,7 +708,7 @@ body:has(> .dlg-fundo) .lat.on .pt { box-shadow: none; }
 
 /* rodada 14: as partes da etiqueta ("manual + esperando você"), cada uma na cor dela; a segunda,
    sem espaço, vira um ponto na cor dela (a etiqueta inteira na dica) */
-.s-manual, .s-trabalhando, .s-lendo, .s-escrevendo { color: var(--ct); }
+.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--ct); }
 .s-reuniao { color: var(--at, var(--ct)); font-weight: 600; }
 .s-esperando { color: var(--acento); font-weight: 600; }
 .s-segundo_plano { color: var(--tx3); font-style: italic; }

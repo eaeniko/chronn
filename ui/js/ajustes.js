@@ -6,7 +6,7 @@
 import { chamar, iniciarComWindows } from './api.js';
 import { esc, cor } from './componentes.js';
 import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco } from './editar.js';
-import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, horaDoDia } from './formato.js';
+import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
 import { podeApagarEspaco, textoAoApagar } from './espacos.js';
@@ -460,10 +460,26 @@ export function htmlLeituraApp(l, diaInicio) {
   const e = l?.estado === 'ok' || l?.estado === 'falhando' ? l.estado : 'sem_uso';
   const falhando = e === 'falhando' && l.desde !== null && l.desde !== undefined;
   const [rotulo, classe] =
-    e === 'ok' ? [TEXTOS.leituraAppOk, 'on'] : falhando ? [TEXTOS.leituraAppFalhando(horaDoDia(l.desde, diaInicio)), 'antigo'] : [TEXTOS.leituraAppSemUso, ''];
+    e === 'ok' ? [TEXTOS.leituraAppOk, 'on'] : falhando ? [TEXTOS.leituraAppFalhando(quandoDaFalha(l.desde, diaInicio)), 'antigo'] : [TEXTOS.leituraAppSemUso, ''];
   return `<div class="aj-linha" data-leitura-app="${e}"><b>${TEXTOS.leituraApp}</b><span class="aj-estado ${classe}"><i></i>${esc(rotulo)}</span></div>${
     falhando ? `<small class="aj-dica">${TEXTOS.leituraAppDica}</small>` : ''
   }`;
+}
+
+/**
+ * Ajustes → Claude Code (spec 036): "Religar os hooks sozinho" (desligada por padrão; o "Religar
+ * sempre sozinho" do dock liga) e a última vez que os hooks foram religados.
+ */
+export function htmlReligar(c, diaInicio) {
+  return `${caixa('religar_hooks', TEXTOS.religarHooks, TEXTOS.religarHooksDica, Boolean(c?.religar_hooks))}
+<small class="aj-dica" data-bloco="religados">${esc(ultimaVezDosHooks(c, diaInicio))}</small>`;
+}
+
+function desenharReligados(snap) {
+  const b = raiz?.querySelector('[data-bloco="religados"]');
+  if (!b) return;
+  const novo = ultimaVezDosHooks(snap.config, snap.dia_inicio);
+  if (b.textContent !== novo) b.textContent = novo;
 }
 
 function desenharLeituraApp() {
@@ -782,6 +798,7 @@ ${campoDockEspaco(c.dock_espaco)}`,
     `<div data-bloco="hooks">${htmlConexaoClaude(dados.hooks, dados.encontrado !== false, dados.info?.settings)}</div>
 <div data-bloco="leitura-app">${htmlLeituraApp(snap.leitura_app, snap.dia_inicio)}</div>
 <div data-bloco="wsl">${htmlWsl(dados.wsl)}</div>
+${htmlReligar(c, snap.dia_inicio)}
 <div data-bloco="contas">${htmlContas(snap.contas, snap.espacos)}</div>
 <label class="campo"><span>${TEXTOS.programasClaude}</span><textarea name="programas_claude" rows="4" spellcheck="false">${esc(c.programas_claude.join('\n'))}</textarea><small>${TEXTOS.programasClaudeDica}</small></label>`,
   )}
@@ -1158,6 +1175,11 @@ async function aoMudar(ev) {
     const v = el.checked;
     return chamar('dicas_ligar', { ligadas: v });
   }
+  // spec 036: "Religar os hooks sozinho"
+  if (nome === 'religar_hooks') {
+    const v = el.checked;
+    return salvar((c) => (c.religar_hooks = v));
+  }
   if (nome === 'dock_situacao' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'varios_play' || nome === 'parar_play_claude') {
     const v = el.checked;
     return salvar((c) => (c[nome] = v));
@@ -1470,6 +1492,7 @@ export function atualizarAjustes(snap) {
   desenharAtividades();
   desenharContas();
   desenharLeituraApp();
+  desenharReligados(snap);
   if (pendentes > 0) return;
   const c = snap.config;
   for (const [nome, valor] of [
@@ -1490,7 +1513,7 @@ export function atualizarAjustes(snap) {
     const r = raiz.querySelector(`input[name="${nome}"][value="${valor}"]`);
     if (r && !r.checked) r.checked = true;
   }
-  for (const nome of ['dock_situacao', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude']) {
+  for (const nome of ['dock_situacao', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude', 'religar_hooks']) {
     const cx = raiz.querySelector(`input[name="${nome}"]`);
     if (cx && cx !== document.activeElement) cx.checked = Boolean(c[nome]);
   }

@@ -2,9 +2,10 @@
 //! Conversa aberta no app do Claude. A UI Automation da janela do app tem um `Document` por
 //! conversa à vista, com o Name `"<título da sessão> - Claude Code"`; o título é o mesmo nome
 //! que o app guarda por sessão. No Chat (rodada 27), o Name é `"<título> - Claude"` e o endereço
-//! (o `Value` do `Document`) é `https://claude.ai/chat/<id>`. Privacidade: os títulos só vão para
-//! o chamador comparar, em memória; o `Value` só é pedido de um `Document` (num campo, seria o
-//! texto).
+//! (o `Value` do `Document`) é `https://claude.ai/chat/<id>`. No Code, o endereço termina no id
+//! da sessão no app (`local_<uuid>`, spec 034), o nome do arquivo de metadados dela. Privacidade:
+//! os títulos e os ids só vão para o chamador comparar, em memória; o `Value` só é pedido de um
+//! `Document` (num campo, seria o texto).
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -23,6 +24,8 @@ pub const ENDERECO_CHAT: &str = "https://claude.ai/chat/";
 pub const ENDERECO_CLAUDE: &str = "https://claude.ai/";
 /// Final exato do nome do item da barra lateral do Chat com o Claude respondendo nele.
 pub const RODANDO: &str = " Running";
+/// Começo do id de uma sessão do Code no app (o fim do endereço da página; spec 034).
+pub const PREFIXO_SESSAO_DO_APP: &str = "local_";
 /// Começo da classe do item da barra lateral (um `Button`) de uma conversa (medido na rodada 27).
 pub const CLASSE_DO_ITEM: &str = "w-full shrink-0 border-none";
 
@@ -34,12 +37,22 @@ pub const LIMITE_TRAVADA: Duration = Duration::from_secs(30);
 /// da mesma janela por até isto, em vez de "não sei" (numa conversa longa, a busca inteira pode
 /// passar dos 300 ms de vez em quando, e a leitura caía).
 pub const SEGURAR_ULTIMA: Duration = Duration::from_secs(15);
+/// Spec 034: respostas seguidas "sem conversa" (no prazo) que fazem o leitor trocar a thread e o
+/// cliente da UI Automation. Em 14/12, o cliente do Chronn aberto havia horas não achava conversa
+/// nenhuma, e um cliente novo achava na mesma hora. No laço de 5 s, ~1 min de uso.
+pub const REFAZER_APOS_VAZIAS: u32 = 12;
+/// No máximo uma troca por "sem conversa" a cada isto (numa tela sem conversa, como a de sessão
+/// nova, as respostas vazias são de verdade).
+pub const REFAZER_INTERVALO: Duration = Duration::from_secs(5 * 60);
+/// Spec 034: de higiene, o cliente é trocado também a cada isto, sem consulta pendente (o leitor
+/// do Chat não tem como saber que ficou cego).
+pub const REFAZER_A_CADA: Duration = Duration::from_secs(30 * 60);
 
 /// Um `Document` da janela e se o elemento com foco está dentro dele.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Documento {
     pub nome: String,
-    /// O endereço da página (o `Value` do `Document`), só lido nas páginas do Chat.
+    /// O endereço da página (o `Value` do `Document`; spec 034: de todo `Document`).
     pub endereco: String,
     pub tem_foco: bool,
     /// O foco do teclado está num campo de texto (`Edit`) dentro deste documento: no app do
@@ -56,6 +69,9 @@ pub struct ConversaLida {
     pub escrevendo: bool,
     /// O id da conversa do Chat (minúsculo); `None` numa conversa do Code.
     pub chat: Option<String>,
+    /// Spec 034: o id da sessão do Code no endereço da página (`local_…`), para achar a sessão
+    /// pelos metadados do app; `None` no Chat ou sem ele.
+    pub pagina: Option<String>,
 }
 
 /// `ControlType` da UI Automation de um campo de texto (`UIA_EditControlTypeId`). A caixa de
@@ -136,12 +152,50 @@ pub fn chat_da_pagina<'a>(nome: &'a str, endereco: &str) -> Option<(String, &'a 
     Some((id_do_chat(endereco)?, t))
 }
 
-/// A conversa de uma página: do Code (`(None, título)`) ou do Chat (`(Some(id), título)`).
-pub fn conversa_da_pagina<'a>(nome: &'a str, endereco: &str) -> Option<(Option<String>, &'a str)> {
-    if let Some(t) = titulo_da_conversa(nome) {
-        return Some((None, t));
+/// Spec 034: o id da sessão do Code no endereço da página: o último pedaço de
+/// `https://claude.ai/…/local_<id>` (host exato, sem a consulta e o fragmento), fora do `/chat/`,
+/// com só letras, números, `_` e `-`. É o nome do arquivo de metadados da sessão no app.
+pub fn sessao_do_endereco(endereco: &str) -> Option<String> {
+    let u = endereco.trim();
+    let u = &u[..u.find(['?', '#']).unwrap_or(u.len())];
+    let comeco = u.get(..ENDERECO_CLAUDE.len())?;
+    if !comeco.eq_ignore_ascii_case(ENDERECO_CLAUDE) || id_do_chat(u).is_some() {
+        return None;
     }
-    chat_da_pagina(nome, endereco).map(|(id, t)| (Some(id), t))
+    let caminho = u[ENDERECO_CLAUDE.len()..].trim_end_matches('/');
+    let id = caminho.rsplit('/').next()?;
+    let resto = id.strip_prefix(PREFIXO_SESSAO_DO_APP)?;
+    let valido = !resto.is_empty() && id.len() <= 80 && resto.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (valido && caminho.contains('/')).then(|| id.to_string())
+}
+
+/// Uma conversa reconhecida numa página: o id do Chat (`chat`) ou o da sessão do Code no endereço
+/// (`sessao`, spec 034), e o título (vazio se só o endereço a reconheceu).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pagina<'a> {
+    pub chat: Option<String>,
+    pub sessao: Option<String>,
+    pub titulo: &'a str,
+}
+
+impl Pagina<'_> {
+    pub fn lida(self, escrevendo: bool) -> ConversaLida {
+        ConversaLida { titulo: self.titulo.to_string(), escrevendo, chat: self.chat, pagina: self.sessao }
+    }
+}
+
+/// A conversa de uma página: do Code (pelo nome, com o id da sessão se o endereço tiver) ou do
+/// Chat (o id e o título). Spec 034: com o nome num formato que não conhecemos, o endereço de uma
+/// sessão do Code ainda reconhece a página (título vazio).
+pub fn conversa_da_pagina<'a>(nome: &'a str, endereco: &str) -> Option<Pagina<'a>> {
+    let sessao = sessao_do_endereco(endereco);
+    if let Some(t) = titulo_da_conversa(nome) {
+        return Some(Pagina { chat: None, sessao, titulo: t });
+    }
+    if let Some((id, t)) = chat_da_pagina(nome, endereco) {
+        return Some(Pagina { chat: Some(id), sessao: None, titulo: t });
+    }
+    sessao.map(|s| Pagina { chat: None, sessao: Some(s), titulo: "" })
 }
 
 /// O `Button` é um item (uma conversa) da barra lateral, pela classe.
@@ -299,14 +353,24 @@ pub fn sinais_do_chat(pecas: &[PecaDoChat]) -> SinaisChat {
 /// Índice (em `docs`) da conversa aberta: a única conversa à vista; com várias (vista dividida),
 /// a que contém o elemento com foco; sem foco dentro de nenhuma, nenhuma. Com duas que contêm o
 /// foco (um documento dentro do outro), a mais interna: a busca devolve a árvore em pré-ordem, e
-/// a de dentro vem depois da que a contém (spec 001).
+/// a de dentro vem depois da que a contém (spec 001). Spec 034 (revisão I1): uma página
+/// reconhecida só pelo endereço (sem o nome) só conta se nenhuma foi reconhecida pelo nome; um
+/// `Document` interno com o endereço da página não vira uma segunda conversa.
 fn indice_da_conversa(docs: &[Documento]) -> Option<usize> {
-    let conversas: Vec<(usize, bool)> = docs
+    let paginas: Vec<(usize, bool, bool, Option<String>)> = docs
         .iter()
         .enumerate()
-        .filter(|(_, d)| conversa_da_pagina(&d.nome, &d.endereco).is_some())
-        .map(|(i, d)| (i, d.tem_foco))
+        .filter_map(|(i, d)| conversa_da_pagina(&d.nome, &d.endereco).map(|p| (i, d.tem_foco, !p.titulo.is_empty(), p.sessao)))
         .collect();
+    let pelo_nome = paginas.iter().any(|(_, _, n, _)| *n);
+    let mut conversas: Vec<(usize, bool, Option<String>)> =
+        paginas.into_iter().filter(|(_, _, n, _)| *n == pelo_nome).map(|(i, f, _, s)| (i, f, s)).collect();
+    // re-revisão R2: só pelo endereço, as páginas da mesma sessão (a página e um painel com o
+    // endereço dela) são uma conversa só: a primeira (a de fora)
+    if !pelo_nome && conversas.windows(2).all(|w| w[0].2 == w[1].2) {
+        conversas.truncate(1);
+    }
+    let conversas: Vec<(usize, bool)> = conversas.into_iter().map(|(i, f, _)| (i, f)).collect();
     match conversas.as_slice() {
         [] => None,
         [(i, _)] => Some(*i),
@@ -317,27 +381,38 @@ fn indice_da_conversa(docs: &[Documento]) -> Option<usize> {
 /// Título da conversa aberta (`indice_da_conversa`).
 pub fn conversa_aberta(docs: &[Documento]) -> Option<String> {
     let i = indice_da_conversa(docs)?;
-    conversa_da_pagina(&docs[i].nome, &docs[i].endereco).map(|(_, t)| t.to_string())
+    conversa_da_pagina(&docs[i].nome, &docs[i].endereco).map(|p| p.titulo.to_string())
 }
 
 /// A conversa aberta e se o foco do teclado está num campo de texto dela ("escrevendo"). O campo
 /// de outro documento (outra conversa, um painel lateral) não conta.
 pub fn ler_conversa(docs: &[Documento]) -> Option<ConversaLida> {
     let i = indice_da_conversa(docs)?;
-    let (chat, titulo) = conversa_da_pagina(&docs[i].nome, &docs[i].endereco)?;
-    Some(ConversaLida { titulo: titulo.to_string(), escrevendo: docs[i].campo_com_foco, chat })
+    Some(conversa_da_pagina(&docs[i].nome, &docs[i].endereco)?.lida(docs[i].campo_com_foco))
 }
 
 /// Um elemento no caminho do foco para cima: `(é Document, nome, endereço)`. O endereço só é lido
-/// num `Document` que é página do Chat.
+/// num `Document`.
 pub type Acima = (bool, String, String);
 
 /// Subindo do foco (`acima`: do mais perto ao mais longe), o primeiro `Document` que é uma
-/// conversa, do Code ou do Chat: `(id do Chat, título)`. Um `Document` interno da conversa
-/// (prévia, diff) fica no caminho e não conta: o foco nele conta para a conversa que o contém
-/// (spec 5.5; até a rodada 5, com duas conversas à vista, dava "não sei").
-pub fn conversa_acima(acima: &[Acima]) -> Option<(Option<String>, &str)> {
-    acima.iter().find_map(|(doc, nome, endereco)| if *doc { conversa_da_pagina(nome, endereco) } else { None })
+/// conversa, do Code ou do Chat. Um `Document` interno da conversa (prévia, diff) fica no caminho
+/// e não conta: o foco nele conta para a conversa que o contém (spec 5.5; até a rodada 5, com duas
+/// conversas à vista, dava "não sei").
+///
+/// Spec 034 (revisão I1): a primeira reconhecida pelo nome; uma reconhecida só pelo endereço vale
+/// só se nenhuma do caminho tem o nome (um `Document` interno com o endereço da página não para a
+/// subida antes da conversa).
+pub fn conversa_acima(acima: &[Acima]) -> Option<Pagina<'_>> {
+    let paginas = || acima.iter().filter(|(doc, _, _)| *doc).filter_map(|(_, nome, endereco)| conversa_da_pagina(nome, endereco));
+    paginas().find(|p| !p.titulo.is_empty()).or_else(|| paginas().next())
+}
+
+/// Spec 034 (re-revisão R1): a subida do foco para no caminho já lido (`acima`) só com uma
+/// conversa de nome; uma reconhecida só pelo endereço não para (a de nome pode estar mais acima) e
+/// vale no fim, pela `conversa_acima` do caminho inteiro.
+pub fn conversa_na_subida(acima: &[Acima]) -> Option<Pagina<'_>> {
+    conversa_acima(acima).filter(|p| !p.titulo.is_empty())
 }
 
 /// Por onde a consulta acha a conversa aberta.
@@ -377,6 +452,11 @@ struct Canais<T> {
 /// máximo uma abandonada fica viva: enquanto ela não volta, não nasce outra e a amostra é "não sei".
 /// Atrasada ou pendente, a amostra devolve a última conversa lida da mesma janela (no mesmo estado
 /// de foco) por até `segurar` (spec 001); uma consulta que respondeu "sem conversa" não segura nada.
+///
+/// Spec 034: o cliente da UI Automation pode ficar cego sem travar (responde "sem conversa" no
+/// prazo, para sempre). O leitor troca a thread e o cliente depois de `refazer_apos_vazias`
+/// respostas vazias seguidas (no máximo a cada `refazer_intervalo`) e, de higiene, a cada
+/// `refazer_a_cada`. Com `refazer_apos_vazias` 0 ou `refazer_a_cada` `None`, não troca por isso.
 pub struct LeitorConversa<T = ConversaLida> {
     iniciar: Box<dyn Fn() -> Option<Canais<T>> + Send>,
     canais: Option<Canais<T>>,
@@ -394,6 +474,20 @@ pub struct LeitorConversa<T = ConversaLida> {
     pub segurar: Duration,
     /// Quantas amostras devolveram a última conversa no lugar de uma consulta lenta.
     pub seguradas: u64,
+    /// Respostas "sem conversa" seguidas, no prazo, desde a última com conversa ou a última troca.
+    vazias: u32,
+    pub refazer_apos_vazias: u32,
+    pub refazer_intervalo: Duration,
+    /// A última troca por respostas vazias.
+    refeito_em: Option<Instant>,
+    pub refazer_a_cada: Option<Duration>,
+    /// Desde quando a thread de agora responde.
+    thread_desde: Instant,
+    /// Quantas vezes o cliente foi refeito por respostas vazias (vai para o diagnóstico; revisão
+    /// M5: sem as de higiene, para a build mostrar se a troca curou).
+    pub refeitos: u32,
+    /// Quantas vezes o cliente foi refeito de higiene.
+    pub higienes: u32,
 }
 
 impl<T: Clone + Send + 'static> LeitorConversa<T> {
@@ -435,6 +529,43 @@ impl<T: Clone + Send + 'static> LeitorConversa<T> {
             ultima: None,
             segurar: SEGURAR_ULTIMA,
             seguradas: 0,
+            vazias: 0,
+            refazer_apos_vazias: 0,
+            refazer_intervalo: REFAZER_INTERVALO,
+            refeito_em: None,
+            refazer_a_cada: None,
+            thread_desde: Instant::now(),
+            refeitos: 0,
+            higienes: 0,
+        }
+    }
+
+    /// Troca a thread sã (sem consulta pendente) por uma nova, com um cliente novo. A antiga sai
+    /// sozinha quando o canal fecha. Nunca com uma abandonada viva (no máximo uma fica viva).
+    fn refazer(&mut self) -> bool {
+        if self.pendente.is_some() || self.abandonada_viva() {
+            return false;
+        }
+        if let Some(c) = self.canais.take() {
+            self.abandonada = Some(c.thread);
+        }
+        self.canais = (self.iniciar)();
+        self.thread_desde = Instant::now();
+        self.vazias = 0;
+        true
+    }
+
+    /// Conta a resposta (no prazo) e troca o cliente depois de muitas vazias seguidas.
+    fn contar_resposta(&mut self, com_conversa: bool) {
+        if com_conversa {
+            self.vazias = 0;
+            return;
+        }
+        self.vazias = self.vazias.saturating_add(1);
+        let pode = self.refeito_em.is_none_or(|t| t.elapsed() >= self.refazer_intervalo);
+        if self.refazer_apos_vazias > 0 && self.vazias >= self.refazer_apos_vazias && pode && self.refazer() {
+            self.refeito_em = Some(Instant::now());
+            self.refeitos += 1;
         }
     }
 
@@ -456,6 +587,7 @@ impl<T: Clone + Send + 'static> LeitorConversa<T> {
             self.abandonada = Some(c.thread);
         }
         self.canais = (self.iniciar)();
+        self.thread_desde = Instant::now();
         self.pendente = None;
         self.recomecos += 1;
     }
@@ -490,6 +622,10 @@ impl<T: Clone + Send + 'static> LeitorConversa<T> {
         if self.canais.is_none() {
             self.recomecar();
         }
+        // spec 034: de higiene, um cliente novo de tempos em tempos
+        if self.refazer_a_cada.is_some_and(|d| self.thread_desde.elapsed() >= d) && self.refazer() {
+            self.higienes += 1;
+        }
         let id = self.prox;
         self.prox += 1;
         let c = self.canais.as_ref()?;
@@ -500,6 +636,7 @@ impl<T: Clone + Send + 'static> LeitorConversa<T> {
         match c.respostas.recv_timeout(limite) {
             Ok((rid, r)) if rid == id => {
                 self.ultima = r.as_ref().map(|v| (hwnd, em_foco, v.clone(), Instant::now()));
+                self.contar_resposta(r.is_some());
                 r
             }
             Ok(_) => None,
@@ -519,11 +656,15 @@ impl<T: Clone + Send + 'static> LeitorConversa<T> {
 #[cfg(windows)]
 impl LeitorConversa<ConversaLida> {
     /// Leitor com a UI Automation do Windows.
+    /// Spec 034: troca o cliente depois de ~1 min de "sem conversa" e a cada 30 min.
     pub fn novo() -> LeitorConversa<ConversaLida> {
-        LeitorConversa::com(|| {
+        let mut l = LeitorConversa::com(|| {
             let mut uia = crate::uia::Uia::novo();
             move |hwnd: isize, em_foco: bool| uia.as_mut().and_then(|u| u.ler(hwnd, em_foco))
-        })
+        });
+        l.refazer_apos_vazias = REFAZER_APOS_VAZIAS;
+        l.refazer_a_cada = Some(REFAZER_A_CADA);
+        l
     }
 }
 
@@ -531,11 +672,14 @@ impl LeitorConversa<ConversaLida> {
 impl LeitorConversa<SinaisChat> {
     /// Leitor dos sinais do Chat (rodada 27), com a UI Automation numa thread própria: consultado
     /// a cada ciclo com a janela do app do Claude, mesmo fora de uso.
+    /// Spec 034: troca o cliente a cada 30 min (de higiene).
     pub fn do_chat() -> LeitorConversa<SinaisChat> {
-        LeitorConversa::com(|| {
+        let mut l = LeitorConversa::com(|| {
             let uia = crate::uia::Uia::novo();
             move |hwnd: isize, _: bool| uia.as_ref().and_then(|u| u.sinais_do_chat(hwnd))
-        })
+        });
+        l.refazer_a_cada = Some(REFAZER_A_CADA);
+        l
     }
 }
 
@@ -553,7 +697,7 @@ mod tests {
 
     #[test]
     fn escrevendo_so_com_o_foco_no_campo_da_conversa_aberta() {
-        let lida = |t: &str, e: bool| Some(ConversaLida { titulo: t.into(), escrevendo: e, chat: None });
+        let lida = |t: &str, e: bool| Some(ConversaLida { titulo: t.into(), escrevendo: e, chat: None, pagina: None });
         // uma conversa à vista, foco na caixa de mensagem dela
         let docs = [doc("", false), escrevendo("Flow: nomes - Claude Code")];
         assert_eq!(ler_conversa(&docs), lida("Flow: nomes", true));
@@ -661,9 +805,9 @@ mod tests {
         let a = |doc: bool, nome: &str| (doc, nome.to_string(), String::new());
         // do foco para cima: um grupo, um Document interno (prévia), outro grupo, a conversa B, a raiz
         let acima = [a(false, ""), a(true, "Prévia do diff"), a(false, ""), a(true, "B - Claude Code"), a(true, "")];
-        assert_eq!(conversa_acima(&acima), Some((None, "B")), "a prévia fica no caminho");
+        assert_eq!(conversa_acima(&acima), Some(Pagina { chat: None, sessao: None, titulo: "B" }), "a prévia fica no caminho");
         // o próprio foco é o Document da conversa
-        assert_eq!(conversa_acima(&[a(true, "A - Claude Code")]), Some((None, "A")));
+        assert_eq!(conversa_acima(&[a(true, "A - Claude Code")]), Some(Pagina { chat: None, sessao: None, titulo: "A" }));
         // um elemento que não é Document, com o nome de uma conversa, não conta
         assert_eq!(conversa_acima(&[a(false, "A - Claude Code"), a(true, "")]), None);
         assert_eq!(conversa_acima(&[]), None, "foco fora da janela");
@@ -694,18 +838,99 @@ mod tests {
         assert!(!e_pagina_do_chat("Sessão - Claude Code"));
         assert!(!e_pagina_do_chat("Claude"));
         // a conversa da página: do Code (sem id) ou do Chat
-        assert_eq!(conversa_da_pagina("A - Claude Code", URL), Some((None, "A")));
-        assert_eq!(conversa_da_pagina("A - Claude", URL), Some((Some(ID.into()), "A")));
+        let code = |t| Some(Pagina { chat: None, sessao: None, titulo: t });
+        assert_eq!(conversa_da_pagina("A - Claude Code", URL), code("A"));
+        assert_eq!(conversa_da_pagina("A - Claude", URL), Some(Pagina { chat: Some(ID.into()), sessao: None, titulo: "A" }));
         let a = |doc: bool, nome: &str, url: &str| (doc, nome.to_string(), url.to_string());
         let acima = [a(false, "", ""), a(true, "Inicial - Claude", "https://claude.ai/new"), a(true, "A - Claude", URL)];
-        assert_eq!(conversa_acima(&acima), Some((Some(ID.into()), "A")));
+        assert_eq!(conversa_acima(&acima), Some(Pagina { chat: Some(ID.into()), sessao: None, titulo: "A" }));
         assert_eq!(conversa_acima(&[a(false, "A - Claude", URL)]), None, "só um Document");
+    }
+
+    /// O endereço de uma sessão do Code medido em 14/12 (o pedaço do meio e o id são de exemplo).
+    const SESSAO: &str = "local_0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9";
+
+    #[test]
+    fn o_id_da_sessao_do_code_vem_do_endereco() {
+        let url = format!("https://claude.ai/abcdefg/{SESSAO}");
+        assert_eq!(sessao_do_endereco(&url), Some(SESSAO.into()));
+        assert_eq!(sessao_do_endereco(&format!("{url}/?x=1#y")), Some(SESSAO.into()), "sem a consulta e o fragmento");
+        assert_eq!(sessao_do_endereco(&format!("HTTPS://CLAUDE.AI/abcdefg/{SESSAO}")), Some(SESSAO.into()));
+        // o Chat, a tela inicial, outro host, sem o prefixo, sem o pedaço do meio ou com lixo: nada
+        assert_eq!(sessao_do_endereco(URL), None);
+        assert_eq!(sessao_do_endereco("https://claude.ai/new"), None);
+        assert_eq!(sessao_do_endereco("https://claude.ai/abcdefg"), None);
+        assert_eq!(sessao_do_endereco(&format!("https://claude.ai/{SESSAO}")), None);
+        assert_eq!(sessao_do_endereco(&format!("https://claude.ai.exemplo.com/abcdefg/{SESSAO}")), None);
+        assert_eq!(sessao_do_endereco(&format!("http://claude.ai/abcdefg/{SESSAO}")), None);
+        assert_eq!(sessao_do_endereco("https://claude.ai/abcdefg/0a1b2c3d"), None);
+        assert_eq!(sessao_do_endereco("https://claude.ai/abcdefg/local_"), None);
+        assert_eq!(sessao_do_endereco("https://claude.ai/abcdefg/local_..%2f..%2fx"), None);
+        assert_eq!(sessao_do_endereco(&format!("https://claude.ai/abcdefg/local_{}", "a".repeat(80))), None, "comprido demais");
+        assert_eq!(sessao_do_endereco(""), None);
+    }
+
+    #[test]
+    fn a_pagina_do_code_traz_o_id_e_o_endereco_basta_sem_o_nome() {
+        let url = format!("https://claude.ai/abcdefg/{SESSAO}");
+        // o formato de hoje: o nome e o endereço
+        let hoje = Documento { nome: "Receita - Claude Code".into(), endereco: url.clone(), tem_foco: true, campo_com_foco: true };
+        let lida = ConversaLida { titulo: "Receita".into(), escrevendo: true, chat: None, pagina: Some(SESSAO.into()) };
+        assert_eq!(ler_conversa(&[hoje]), Some(lida));
+        // o formato antigo (sem o endereço lido): como antes
+        let antigo = Documento { nome: "Receita - Claude Code".into(), ..Default::default() };
+        assert_eq!(ler_conversa(&[antigo]).map(|c| (c.titulo, c.pagina)), Some(("Receita".into(), None)));
+        // um nome que não conhecemos: só o endereço reconhece, com o título vazio
+        let outro = Documento { nome: "Receita · Claude".into(), endereco: url.clone(), ..Default::default() };
+        assert_eq!(ler_conversa(&[outro]).map(|c| (c.titulo, c.pagina)), Some((String::new(), Some(SESSAO.into()))));
+        let sem_nome = Documento { endereco: url.clone(), ..Default::default() };
+        assert!(ler_conversa(&[sem_nome]).is_some());
+        // nem nome nem endereço de sessão: nada
+        let nada = Documento { nome: "Receita · Claude".into(), endereco: "https://claude.ai/abcdefg".into(), ..Default::default() };
+        assert_eq!(ler_conversa(&[nada]), None);
+        // subindo do foco: o mesmo
+        let a = |doc: bool, nome: &str, url: &str| (doc, nome.to_string(), url.to_string());
+        let acima = [a(false, "", ""), a(true, "", &url)];
+        assert_eq!(conversa_acima(&acima), Some(Pagina { chat: None, sessao: Some(SESSAO.into()), titulo: "" }));
+    }
+
+    #[test]
+    fn um_document_interno_com_o_endereco_da_pagina_nao_vira_outra_conversa() {
+        // revisão I1: se um painel (terminal, prévia) viesse com o endereço da página, a conversa
+        // de nome continua sendo a única
+        let url = format!("https://claude.ai/abcdefg/{SESSAO}");
+        let pagina = Documento { nome: "Receita - Claude Code".into(), endereco: url.clone(), ..Default::default() };
+        let painel = Documento { nome: String::new(), endereco: url.clone(), tem_foco: true, campo_com_foco: true };
+        let lida = ler_conversa(&[pagina.clone(), painel.clone()]).expect("a de nome");
+        assert_eq!((lida.titulo.as_str(), lida.escrevendo), ("Receita", false), "o campo do painel não é a caixa da conversa");
+        // a vista dividida segue pelo foco, só entre as de nome
+        let outra = Documento { nome: "Outra - Claude Code".into(), tem_foco: true, ..Default::default() };
+        assert_eq!(conversa_aberta(&[pagina.clone(), painel.clone(), outra]), Some("Outra".into()));
+        // só páginas sem o nome: elas contam (o nome mudou de formato)
+        assert!(ler_conversa(&[painel.clone()]).is_some());
+        // subindo do foco: o painel fica no caminho e não para a subida
+        let a = |doc: bool, nome: &str, url: &str| (doc, nome.to_string(), url.to_string());
+        let acima = [a(false, "", ""), a(true, "", &url), a(true, "Receita - Claude Code", &url)];
+        assert_eq!(conversa_acima(&acima).map(|p| p.titulo), Some("Receita"));
+        // re-revisão R1: nível a nível, como a subida do `Uia::pelo_foco`: o painel não para, a
+        // página de nome para; sem ela, o painel vale no fim
+        assert_eq!(conversa_na_subida(&acima[..1]), None);
+        assert_eq!(conversa_na_subida(&acima[..2]), None, "o painel só pelo endereço não para a subida");
+        assert_eq!(conversa_na_subida(&acima).map(|p| p.titulo), Some("Receita"));
+        assert_eq!(conversa_acima(&acima[..2]).map(|p| p.sessao), Some(Some(SESSAO.into())), "no fim, sem a de nome, vale o endereço");
+        // re-revisão R2: só pelo endereço, a página e o painel da mesma sessão são uma conversa
+        let so_endereco = Documento { nome: "Receita · Claude".into(), endereco: url.clone(), ..Default::default() };
+        let lida = ler_conversa(&[so_endereco.clone(), painel.clone()]).expect("uma só");
+        assert_eq!((lida.pagina.as_deref(), lida.escrevendo), (Some(SESSAO), false), "a de fora");
+        // duas sessões diferentes, sem foco em nenhuma: nenhuma (como na vista dividida)
+        let outra = Documento { endereco: "https://claude.ai/abcdefg/local_outra".into(), ..Default::default() };
+        assert_eq!(ler_conversa(&[so_endereco, outra]), None);
     }
 
     #[test]
     fn ler_conversa_aceita_a_do_chat() {
         let chat = Documento { nome: "Receita - Claude".into(), endereco: URL.into(), tem_foco: true, campo_com_foco: true };
-        assert_eq!(ler_conversa(&[chat]), Some(ConversaLida { titulo: "Receita".into(), escrevendo: true, chat: Some(ID.into()) }));
+        assert_eq!(ler_conversa(&[chat]), Some(ConversaLida { titulo: "Receita".into(), escrevendo: true, chat: Some(ID.into()), pagina: None }));
         let inicial = Documento { nome: "Nova - Claude".into(), endereco: "https://claude.ai/new".into(), ..Default::default() };
         assert_eq!(ler_conversa(&[inicial]), None, "a tela inicial não é conversa");
     }
@@ -864,6 +1089,95 @@ mod tests {
         drop(tx);
     }
 
+    /// Leitor cujos clientes são numerados (1, 2, ...); `cego(n)` diz se o cliente n responde
+    /// "sem conversa" sempre.
+    fn leitor_numerado(cego: fn(usize) -> bool) -> LeitorConversa<String> {
+        let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        LeitorConversa::com(move || {
+            let eu = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            move |_: isize, _: bool| (!cego(eu)).then(|| format!("cliente {eu}"))
+        })
+    }
+
+    fn esperar_a_abandonada_sair<T: Clone + Send + 'static>(l: &LeitorConversa<T>) {
+        for _ in 0..500 {
+            if !l.abandonada_viva() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("a thread antiga não saiu");
+    }
+
+    #[test]
+    fn leitor_cego_troca_o_cliente_depois_de_muitas_vazias() {
+        // spec 034: o cliente 1 fica cego (responde no prazo, sempre "sem conversa"); o 2 enxerga
+        let mut l = leitor_numerado(|n| n == 1);
+        l.refazer_apos_vazias = 3;
+        let prazo = Duration::from_secs(5);
+        assert_eq!(l.ler(1, true, prazo), None);
+        assert_eq!(l.ler(1, true, prazo), None);
+        assert_eq!(l.refeitos, 0);
+        assert_eq!(l.ler(1, true, prazo), None);
+        assert_eq!(l.refeitos, 1, "a terceira vazia seguida troca o cliente");
+        assert_eq!(l.ler(1, true, prazo), Some("cliente 2".into()));
+        assert_eq!(l.recomecos, 0, "não é um recomeço por travar");
+        esperar_a_abandonada_sair(&l);
+    }
+
+    #[test]
+    fn leitor_sem_conversa_de_verdade_troca_no_maximo_uma_vez_por_intervalo() {
+        // a tela de sessão nova: todo cliente responde "sem conversa"
+        let mut l = leitor_numerado(|_| true);
+        l.refazer_apos_vazias = 2;
+        l.refazer_intervalo = Duration::from_secs(3600);
+        let prazo = Duration::from_secs(5);
+        for _ in 0..10 {
+            assert_eq!(l.ler(1, true, prazo), None);
+        }
+        assert_eq!(l.refeitos, 1);
+        // com o intervalo curto, troca de novo (com a thread antiga já fora)
+        l.refazer_intervalo = Duration::ZERO;
+        esperar_a_abandonada_sair(&l);
+        l.ler(1, true, prazo);
+        l.ler(1, true, prazo);
+        assert_eq!(l.refeitos, 2);
+        esperar_a_abandonada_sair(&l);
+    }
+
+    #[test]
+    fn leitor_uma_conversa_zera_a_conta_de_vazias() {
+        // vazias e conversas alternadas (o usuário vai e volta da tela de sessão nova): nada troca
+        let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut l = LeitorConversa::com(move || {
+            let n = Arc::clone(&n);
+            move |_: isize, _: bool| (n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 3 == 2).then(|| "ok".to_string())
+        });
+        l.refazer_apos_vazias = 3;
+        for _ in 0..12 {
+            l.ler(1, true, Duration::from_secs(5));
+        }
+        assert_eq!(l.refeitos, 0);
+    }
+
+    #[test]
+    fn leitor_troca_o_cliente_de_tempos_em_tempos() {
+        let mut l = leitor_numerado(|_| false);
+        l.refazer_a_cada = Some(Duration::from_millis(30));
+        let prazo = Duration::from_secs(5);
+        assert_eq!(l.ler(1, true, prazo), Some("cliente 1".into()));
+        assert_eq!(l.ler(1, true, prazo), Some("cliente 1".into()));
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(l.ler(1, true, prazo), Some("cliente 2".into()));
+        assert_eq!((l.higienes, l.refeitos, l.recomecos), (1, 0, 0), "a de higiene não conta como cura");
+        esperar_a_abandonada_sair(&l);
+        // sem `refazer_a_cada` (o padrão de `com`), nunca
+        let mut l = leitor_numerado(|_| false);
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(l.ler(1, true, prazo), Some("cliente 1".into()));
+        assert_eq!((l.higienes, l.refeitos), (0, 0));
+    }
+
     #[test]
     fn leitor_deixa_no_maximo_uma_consulta_abandonada_viva() {
         // toda consulta espera uma liberação; as liberações saem na ordem em que as threads pedem
@@ -916,9 +1230,9 @@ mod tests {
         // da sessão à vista); o terminal, o navegador e a prévia do lado ficam dentro dele
         let a = |doc: bool, nome: &str| (doc, nome.to_string(), String::new());
         let terminal = [a(false, ""), a(false, ""), a(true, "Saída do terminal"), a(false, ""), a(true, "Sessão aninhada - Claude Code")];
-        assert_eq!(conversa_acima(&terminal), Some((None, "Sessão aninhada")));
+        assert_eq!(conversa_acima(&terminal), Some(Pagina { chat: None, sessao: None, titulo: "Sessão aninhada" }));
         let previa = [a(true, "notas.md"), a(false, ""), a(true, "Plano - Claude Code")];
-        assert_eq!(conversa_acima(&previa), Some((None, "Plano")));
+        assert_eq!(conversa_acima(&previa), Some(Pagina { chat: None, sessao: None, titulo: "Plano" }));
     }
 
     #[test]

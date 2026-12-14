@@ -67,7 +67,7 @@ export function etiquetaSituacao(timer, agora, max = Infinity) {
   const reuniao = e.p1.k === 'reuniao';
   if (reuniao && !e.p2) return '';
   const k = e.p2 ? `${e.p1.k}_${e.p2.k}` : e.p1.k;
-  return `<small class="ksit ${k}" title="${esc(e.texto)}">${htmlEtiqueta(e, max, reuniao)}</small>`;
+  return `<small class="ksit ${k}" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e, max, reuniao)}</small>`;
 }
 
 /** O lembrete por extenso no lugar do motivo (painel do timer e Foco), com o timer parado. */
@@ -82,7 +82,9 @@ export function textoLembrete(timer, agora) {
  */
 export function motivoNaTela(timer, agora) {
   const e = etiquetaComposta(timer, agora, esperaAppMin, 'longa');
-  if (e?.p2) return `<span class="etq">${htmlEtiqueta(e)}</span>`;
+  if (e?.p2) return `<span class="etq"${e.dica ? ` title="${esc(e.dica)}"` : ''}>${htmlEtiqueta(e)}</span>`;
+  // spec 035: "Claude: tarefa rodando", com desde quando e até quando na dica
+  if (e?.p1.k === 'tarefa') return `<span class="etq" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e)}</span>`;
   return esc(TEXTOS.motivo(timer.motivo));
 }
 

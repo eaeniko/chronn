@@ -8,8 +8,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, WindowFromPoint,
+    FindWindowExW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, WindowFromPoint,
 };
 use windows::core::{PWSTR, w};
 
@@ -50,13 +50,47 @@ pub fn janela_sob_mouse() -> Option<JanelaInfo> {
     info_da_janela(if raiz.0.is_null() { filha } else { raiz })
 }
 
+/// Uma janela "Claude" do app: (hwnd, visível, em foco).
+pub type JanelaDoApp = (isize, bool, bool);
+
+/// Máximo de janelas "Claude" olhadas (o app tem duas; um teto contra um laço sem fim).
+const MAX_JANELAS_DO_APP: usize = 16;
+
 /// A janela principal do app do Claude (`Chrome_WidgetWin_1`, título "Claude", do processo
 /// `claude`), em uso ou não: os sinais do Chat a leem a cada ciclo (rodada 27).
+///
+/// Spec 034: o app tem agora duas janelas assim, a visível e uma escondida (sem a página); o
+/// `FindWindow` às vezes dava a escondida. Vale a em foco, senão a visível, senão a primeira.
 pub fn janela_do_app_do_claude() -> Option<isize> {
-    // SAFETY: só procura a janela pela classe e pelo título.
-    let hwnd = unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), w!("Claude")) }.ok()?;
-    let j = info_da_janela(hwnd)?;
-    crate::conversa::e_app_do_claude(&j).then_some(j.hwnd)
+    // SAFETY: GetForegroundWindow só lê.
+    let foco = unsafe { GetForegroundWindow() }.0 as isize;
+    let mut achadas: Vec<JanelaDoApp> = Vec::new();
+    let mut depois: Option<HWND> = None;
+    while achadas.len() < MAX_JANELAS_DO_APP {
+        // SAFETY: procura a próxima janela de topo pela classe e pelo título, depois de `depois`.
+        let Ok(hwnd) = (unsafe { FindWindowExW(None, depois, w!("Chrome_WidgetWin_1"), w!("Claude")) }) else { break };
+        if hwnd.0.is_null() {
+            break;
+        }
+        depois = Some(hwnd);
+        if info_da_janela(hwnd).is_some_and(|j| crate::conversa::e_app_do_claude(&j)) {
+            // SAFETY: só lê se a janela está visível.
+            let visivel = unsafe { IsWindowVisible(hwnd) }.as_bool();
+            achadas.push((hwnd.0 as isize, visivel, hwnd.0 as isize == foco));
+        }
+    }
+    escolher_janela_do_app(&achadas)
+}
+
+/// Entre as janelas "Claude" do app: a em foco (visível), senão a primeira visível, senão a
+/// primeira (o app fechado na bandeja, como antes).
+pub fn escolher_janela_do_app(janelas: &[JanelaDoApp]) -> Option<isize> {
+    janelas
+        .iter()
+        .find(|(_, v, f)| *v && *f)
+        .or_else(|| janelas.iter().find(|(_, v, _)| *v))
+        .or_else(|| janelas.first())
+        .map(|(h, _, _)| *h)
 }
 
 fn info_da_janela(hwnd: HWND) -> Option<JanelaInfo> {
@@ -97,6 +131,18 @@ fn caminho_do_processo(pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_janela_do_app_e_a_visivel_e_em_foco_se_der() {
+        // spec 034: a escondida vem primeiro no FindWindow
+        assert_eq!(escolher_janela_do_app(&[(1, false, false), (2, true, false)]), Some(2));
+        assert_eq!(escolher_janela_do_app(&[(1, false, false), (2, true, false), (3, true, true)]), Some(3));
+        // em foco e escondida não vale (não há janela escondida em foco de verdade)
+        assert_eq!(escolher_janela_do_app(&[(1, false, true), (2, true, false)]), Some(2));
+        // todas escondidas (o app na bandeja): a primeira, como antes
+        assert_eq!(escolher_janela_do_app(&[(1, false, false), (2, false, false)]), Some(1));
+        assert_eq!(escolher_janela_do_app(&[]), None);
+    }
 
     #[test]
     #[ignore]

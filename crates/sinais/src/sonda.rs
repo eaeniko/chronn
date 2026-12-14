@@ -160,6 +160,188 @@ pub fn id_da_url(url: &str) -> Option<String> {
     resto.split('/').filter(|p| parece_id(p)).last().map(str::to_lowercase)
 }
 
+/// Spec 034: a relação de um nome (de um `Document`) com os títulos das sessões do app, sem
+/// mostrar título: "= título", "título + <resto>", "<resto> + título", "contém título" ou "sem
+/// título". O resto sai inteiro só se é feito de palavras de tela (`TELAS`, como " - Claude
+/// Code"); senão, só o tamanho. Vale o título mais longo que bate (3 letras ou mais).
+pub fn relacao_com_titulos(nome: &str, titulos: &[String]) -> String {
+    let n = nome.trim();
+    if n.is_empty() {
+        return "sem nome".into();
+    }
+    let (mut melhor, mut tam) = (None, 0);
+    for t in titulos {
+        let t = t.trim();
+        let c = t.chars().count();
+        if c < 3 || c <= tam {
+            continue;
+        }
+        let r = if n == t {
+            "= título".to_string()
+        } else if let Some(resto) = n.strip_prefix(t) {
+            format!("título + {}", forma_do_resto(resto))
+        } else if let Some(resto) = n.strip_suffix(t) {
+            format!("{} + título", forma_do_resto(resto))
+        } else if n.contains(t) {
+            "contém título".to_string()
+        } else {
+            continue;
+        };
+        (melhor, tam) = (Some(r), c);
+    }
+    melhor.unwrap_or_else(|| "sem título".into())
+}
+
+/// O resto de um nome em volta do título: inteiro se é só pontuação e palavras de tela.
+fn forma_do_resto(resto: &str) -> String {
+    let ok = resto.chars().count() <= 24
+        && resto.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).all(|p| TELAS.contains(&p));
+    if ok { format!("{resto:?}") } else { format!("<{} car.>", resto.chars().count()) }
+}
+
+/// Os campos de texto e de número do nível de cima de um objeto JSON, sem dependência nenhuma
+/// (só para a sonda ler os metadados das sessões do app: `title`, `sessionId`, `cliSessionId`,
+/// `lastFocusedAt`). Os objetos e as listas de dentro são pulados. JSON inválido: o que deu.
+pub fn campos_de_cima(json: &str) -> Vec<(String, String)> {
+    let mut l = LeitorJson { b: json.as_bytes(), i: 0 };
+    let mut v = vec![];
+    l.espacos();
+    if l.b.get(l.i) != Some(&b'{') {
+        return v;
+    }
+    l.i += 1;
+    loop {
+        l.espacos();
+        if l.b.get(l.i) != Some(&b'"') {
+            return v;
+        }
+        let Some(chave) = l.texto() else { return v };
+        l.espacos();
+        if l.b.get(l.i) != Some(&b':') {
+            return v;
+        }
+        l.i += 1;
+        l.espacos();
+        match l.b.get(l.i) {
+            Some(b'"') => match l.texto() {
+                Some(t) => v.push((chave, t)),
+                None => return v,
+            },
+            Some(c) if c.is_ascii_digit() || *c == b'-' => {
+                let ini = l.i;
+                while l.b.get(l.i).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.' | b'e' | b'E')) {
+                    l.i += 1;
+                }
+                v.push((chave, String::from_utf8_lossy(&l.b[ini..l.i]).into_owned()));
+            }
+            Some(_) => {
+                if l.pular().is_none() {
+                    return v;
+                }
+            }
+            None => return v,
+        }
+        l.espacos();
+        match l.b.get(l.i) {
+            Some(b',') => l.i += 1,
+            _ => return v,
+        }
+    }
+}
+
+struct LeitorJson<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl LeitorJson<'_> {
+    fn espacos(&mut self) {
+        while self.b.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+            self.i += 1;
+        }
+    }
+
+    fn hex4(&self, i: usize) -> Option<u32> {
+        u32::from_str_radix(std::str::from_utf8(self.b.get(i..i + 4)?).ok()?, 16).ok()
+    }
+
+    /// Um texto JSON (o cursor nas aspas de abrir).
+    fn texto(&mut self) -> Option<String> {
+        self.i += 1;
+        let mut out: Vec<u8> = vec![];
+        loop {
+            let c = *self.b.get(self.i)?;
+            self.i += 1;
+            match c {
+                b'"' => break,
+                b'\\' => {
+                    let e = *self.b.get(self.i)?;
+                    self.i += 1;
+                    let ch = match e {
+                        b'n' => '\n',
+                        b't' => '\t',
+                        b'r' => '\r',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'u' => {
+                            let mut cp = self.hex4(self.i)?;
+                            self.i += 4;
+                            if (0xD800..0xDC00).contains(&cp) && self.b.get(self.i..self.i + 2) == Some(b"\\u") {
+                                let baixo = self.hex4(self.i + 2)?;
+                                self.i += 6;
+                                cp = 0x10000 + ((cp - 0xD800) << 10) + baixo.saturating_sub(0xDC00);
+                            }
+                            char::from_u32(cp).unwrap_or('\u{FFFD}')
+                        }
+                        outro => outro as char,
+                    };
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                }
+                c => out.push(c),
+            }
+        }
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Pula um valor que não é texto nem número (objeto, lista, true, false, null).
+    fn pular(&mut self) -> Option<()> {
+        let mut prof = 0i32;
+        loop {
+            let c = *self.b.get(self.i)?;
+            match c {
+                b'"' => {
+                    self.texto()?;
+                    if prof == 0 {
+                        return Some(());
+                    }
+                    continue;
+                }
+                b'{' | b'[' => prof += 1,
+                b'}' | b']' => {
+                    prof -= 1;
+                    if prof <= 0 {
+                        self.i += 1;
+                        return Some(());
+                    }
+                }
+                b',' if prof == 0 => return Some(()),
+                _ => {}
+            }
+            self.i += 1;
+        }
+    }
+}
+
+/// Um resumo curto (FNV-1a, 4 dígitos) de um id, para a sonda dizer "mudou" sem mostrar o id.
+pub fn resumo_curto(id: &str) -> String {
+    let mut h: u32 = 0x811c9dc5;
+    for b in id.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    format!("{:04x}", h & 0xffff)
+}
+
 /// A primeira letra de um título de janela, se não é letra nem número (o ícone de estado do
 /// Claude Code no terminal, por exemplo): o código dela. Letra ou número: "letra".
 pub fn primeiro_simbolo(titulo: &str) -> String {
@@ -874,6 +1056,383 @@ mod medir {
         let n = tempos.len();
         let _ = writeln!(saida, "=== {n} amostras; consulta: mediana {} ms, p90 {} ms, máx {} ms", tempos[n / 2], tempos[n * 9 / 10], tempos[n - 1]);
     }
+
+    /// Spec 034: uma sessão do app pelos metadados (`local_*.json`), só em memória.
+    struct Meta {
+        titulo: String,
+        ids: Vec<String>,
+        foco: i64,
+    }
+
+    /// Os `local_*.json` de `%LOCALAPPDATA%\Claude-Data\*\claude-code-sessions\**`.
+    fn metadados() -> Vec<Meta> {
+        fn andar(p: &std::path::Path, prof: u32, v: &mut Vec<Meta>) {
+            let Ok(rd) = std::fs::read_dir(p) else { return };
+            for e in rd.flatten() {
+                let caminho = e.path();
+                if caminho.is_dir() {
+                    if prof < 4 {
+                        andar(&caminho, prof + 1, v);
+                    }
+                    continue;
+                }
+                let nome = e.file_name().to_string_lossy().to_string();
+                if !(nome.starts_with("local_") && nome.ends_with(".json")) {
+                    continue;
+                }
+                let Ok(texto) = std::fs::read_to_string(&caminho) else { continue };
+                let campos = campos_de_cima(&texto);
+                let campo = |k: &str| campos.iter().find(|(c, _)| c == k).map(|(_, v)| v.clone());
+                let mut ids: Vec<String> = ["sessionId", "cliSessionId"].iter().map(|k| campo(k).unwrap_or_default()).collect();
+                ids.push(nome.trim_end_matches(".json").to_string());
+                v.push(Meta {
+                    titulo: campo("title").unwrap_or_default(),
+                    ids,
+                    foco: campo("lastFocusedAt").and_then(|s| s.parse().ok()).unwrap_or(0),
+                });
+            }
+        }
+        let mut v = vec![];
+        let base = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Claude-Data");
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for e in rd.flatten() {
+                andar(&e.path().join("claude-code-sessions"), 0, &mut v);
+            }
+        }
+        v
+    }
+
+    fn hora_local(ms: i64) -> String {
+        let s = ms.div_euclid(1000);
+        let l = (s - 3 * 3_600).rem_euclid(86_400);
+        format!("{:02}:{:02}:{:02}", l / 3_600, l / 60 % 60, l % 60)
+    }
+
+    /// As janelas de nível de cima `Chrome_WidgetWin_1` com o título "Claude" do processo `claude`:
+    /// o HWND e se está visível.
+    fn janelas_claude() -> Vec<(isize, bool)> {
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW, IsWindowVisible};
+        unsafe extern "system" fn cada(h: HWND, l: LPARAM) -> windows::core::BOOL {
+            // SAFETY: `l` é o endereço da lista desta chamada.
+            let v = unsafe { &mut *(l.0 as *mut Vec<(isize, bool)>) };
+            let mut cls = [0u16; 64];
+            let n = unsafe { GetClassNameW(h, &mut cls) };
+            let mut tit = [0u16; 16];
+            let m = unsafe { GetWindowTextW(h, &mut tit) };
+            if String::from_utf16_lossy(&cls[..n.max(0) as usize]) == "Chrome_WidgetWin_1" && String::from_utf16_lossy(&tit[..m.max(0) as usize]) == "Claude" {
+                v.push((h.0 as isize, unsafe { IsWindowVisible(h) }.as_bool()));
+            }
+            true.into()
+        }
+        let mut v: Vec<(isize, bool)> = vec![];
+        // SAFETY: o ponteiro vive até o fim da chamada.
+        let _ = unsafe { EnumWindows(Some(cada), LPARAM(&mut v as *mut _ as isize)) };
+        v
+    }
+
+    /// As janelas visíveis de nível de cima do processo `pid`: quantas e as classes.
+    fn janelas_do_processo(pid: u32) -> Vec<String> {
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible};
+        unsafe extern "system" fn cada(h: HWND, l: LPARAM) -> windows::core::BOOL {
+            // SAFETY: `l` é o endereço do par (pid, lista) desta chamada.
+            let (pid, v) = unsafe { &mut *(l.0 as *mut (u32, Vec<String>)) };
+            let mut p = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+            if p == *pid && unsafe { IsWindowVisible(h) }.as_bool() {
+                let mut cls = [0u16; 128];
+                let n = unsafe { GetClassNameW(h, &mut cls) };
+                v.push(String::from_utf16_lossy(&cls[..n.max(0) as usize]));
+            }
+            true.into()
+        }
+        let mut par: (u32, Vec<String>) = (pid, vec![]);
+        // SAFETY: o ponteiro vive até o fim da chamada.
+        let _ = unsafe { EnumWindows(Some(cada), LPARAM(&mut par as *mut _ as isize)) };
+        par.1
+    }
+
+    /// Spec 034, a medição ao vivo: a cada `WT_SONDA_PASSO_MS` (padrão 1000) por `WT_SONDA_S`
+    /// segundos (padrão 1200), o caminho do foco (com os `Document`s dele), todos os `Document`s
+    /// (o sufixo, a forma do endereço e a relação do nome com os títulos das sessões do app,
+    /// comparados só em memória), a sessão focada pelos metadados (`lastFocusedAt`), o que o
+    /// `Uia::ler` acha e os sinais do Chat (os botões " Running", os de parar e as abas). Escreve
+    /// em `WT_SONDA_SAIDA` (ou na tela) só quando algo muda. Nenhum título, id ou texto sai.
+    /// `cargo test -p sinais sonda_034 -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn sonda_034() {
+        let segundos: u64 = std::env::var("WT_SONDA_S").ok().and_then(|v| v.parse().ok()).unwrap_or(1200);
+        let passo: u64 = std::env::var("WT_SONDA_PASSO_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
+        let mut saida: Box<dyn Write> = match std::env::var("WT_SONDA_SAIDA") {
+            Ok(p) => Box::new(std::fs::File::create(p).unwrap()),
+            Err(_) => Box::new(std::io::stdout()),
+        };
+        let cl = Cliente::novo();
+        let mut uia = crate::uia::Uia::novo();
+        let inicio = Instant::now();
+        let mut anterior: Vec<String> = vec![];
+        let mut tempos = vec![];
+        let mut metas: Vec<Meta> = vec![];
+        let mut metas_em: Option<Instant> = None;
+        // a mesma escolha de janela e a mesma consulta do laço do Chronn
+        let mut amostrador = crate::Amostrador::novo();
+        let mut uia_chronn = crate::uia::Uia::novo();
+        let radios = unsafe {
+            cl.auto
+                .CreateOrCondition(
+                    &cl.auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i4(UIA_RadioButtonControlTypeId.0)).unwrap(),
+                    &cl.auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i4(UIA_TabItemControlTypeId.0)).unwrap(),
+                )
+                .unwrap()
+        };
+        while inicio.elapsed() < Duration::from_secs(segundos) {
+            let t = Instant::now();
+            if metas_em.is_none_or(|m| m.elapsed() >= Duration::from_secs(3)) {
+                metas = metadados();
+                metas_em = Some(Instant::now());
+            }
+            let titulos: Vec<String> = metas.iter().map(|m| m.titulo.clone()).filter(|t| !t.is_empty()).collect();
+            let focada = metas.iter().filter(|m| m.foco > 0).max_by_key(|m| m.foco);
+            let mut linhas = vec![];
+            let fg = crate::win::janela_em_foco();
+            // SAFETY: só procura a janela pela classe e o título.
+            let achada = unsafe { FindWindowW(w!("Chrome_WidgetWin_1"), w!("Claude")) }.ok().filter(|h| !h.0.is_null()).map(|h| h.0 as isize);
+            // o app agora tem uma janela "Claude" escondida: vale a visível
+            let todas = janelas_claude();
+            let app = todas.iter().find(|(_, v)| *v).map(|(h, _)| *h).or(achada);
+            linhas.push(format!(
+                "janelas \"Claude\": {} ({} visíveis); o FindWindow acha a {}",
+                todas.len(),
+                todas.iter().filter(|(_, v)| *v).count(),
+                match achada {
+                    Some(h) if todas.iter().any(|(x, v)| *x == h && *v) => "visível",
+                    Some(_) => "ESCONDIDA",
+                    None => "nenhuma",
+                }
+            ));
+            // como o Chronn: a janela em uso (debaixo do mouse, se ele mexeu nos últimos 30 s) e a consulta
+            let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            let (_, em_uso) = amostrador.amostrar(agora);
+            let sob = crate::win::janela_sob_mouse();
+            let qual = |j: &crate::JanelaInfo| -> String {
+                if Some(j.hwnd) == app {
+                    "a janela \"Claude\"".to_string()
+                } else if j.processo == "claude" {
+                    format!("OUTRA janela do app [{}] título com {} car.", j.classe, j.titulo.chars().count())
+                } else {
+                    format!("{} [{}]", j.processo, j.classe)
+                }
+            };
+            linhas.push(format!("sob o mouse: {}", sob.as_ref().map(&qual).unwrap_or_else(|| "nada".into())));
+            linhas.push(match &em_uso {
+                Some(j) if crate::conversa::e_app_do_claude(j) => {
+                    let r = uia_chronn.as_mut().and_then(|u| u.ler(j.hwnd, j.em_foco));
+                    format!(
+                        "como o Chronn: {} (em foco {}) -> {}",
+                        qual(j),
+                        j.em_foco,
+                        match &r {
+                            None => "SEM CONVERSA".to_string(),
+                            Some(c) => format!("{} {}", if c.chat.is_some() { "Chat" } else { "Code" }, if c.escrevendo { "ESCREVENDO" } else { "lendo" }),
+                        }
+                    )
+                }
+                Some(j) => format!("como o Chronn: em uso {} (não é o app)", qual(j)),
+                None => "como o Chronn: nada em uso".into(),
+            });
+            linhas.push(format!(
+                "em foco: {}{}",
+                fg.as_ref().map(|j| format!("{} [{}]", j.processo, j.classe)).unwrap_or_else(|| "nada".into()),
+                match (&fg, app) {
+                    (Some(j), Some(a)) if j.hwnd == a => " = a janela \"Claude\"".to_string(),
+                    (Some(j), _) if j.processo == "claude" => format!(" (outra janela do app, título com {} car.)", j.titulo.chars().count()),
+                    _ => String::new(),
+                }
+            ));
+            linhas.push(format!(
+                "metadados: {} sessões; a última focada: {}",
+                metas.len(),
+                focada
+                    .map(|m| format!("{} às {} (título com {} car.)", resumo_curto(m.ids.first().map(String::as_str).unwrap_or("")), hora_local(m.foco), m.titulo.chars().count()))
+                    .unwrap_or_else(|| "nenhuma".into())
+            ));
+            let Some(hwnd) = app else {
+                linhas.push("app do Claude: janela não achada".into());
+                if linhas != anterior {
+                    let _ = writeln!(saida, "--- {:>4} s", inicio.elapsed().as_secs());
+                    for l in &linhas {
+                        let _ = writeln!(saida, "{l}");
+                    }
+                    anterior = linhas;
+                }
+                std::thread::sleep(Duration::from_millis(passo));
+                continue;
+            };
+            // a relação de um Document com os títulos e os ids das sessões
+            let rel = |n: &str, url: &str| -> String {
+                let r = relacao_com_titulos(n, &titulos);
+                let r = match focada {
+                    Some(f) if !f.titulo.is_empty() && r != "sem título" && r != "sem nome" => {
+                        let da_focada = relacao_com_titulos(n, std::slice::from_ref(&f.titulo)) != "sem título";
+                        format!("{r}{}", if da_focada { " (da última focada)" } else { " (de outra sessão)" })
+                    }
+                    _ => r,
+                };
+                let u = url.to_lowercase();
+                let com_id = metas.iter().find_map(|m| {
+                    let k = m.ids.iter().position(|id| id.len() >= 8 && u.contains(&id.to_lowercase()))?;
+                    Some((m, ["sessionId", "cliSessionId", "nome do arquivo"].get(k).copied().unwrap_or("?")))
+                });
+                let id = match com_id {
+                    Some((m, qual)) => format!(
+                        "; url com o {qual} de uma sessão ({})",
+                        if focada.is_some_and(|f| f.ids == m.ids) { "a última focada" } else { "outra" }
+                    ),
+                    None => String::new(),
+                };
+                format!("{r}{id}")
+            };
+            // SAFETY: interfaces COM válidas; elementos que sumiram só fazem a chamada falhar.
+            unsafe {
+                let Ok(raiz) = cl.auto.ElementFromHandleBuildCache(HWND(hwnd as *mut c_void), &cl.cache) else {
+                    let _ = writeln!(saida, "--- {:>4} s: sem raiz", inicio.elapsed().as_secs());
+                    std::thread::sleep(Duration::from_millis(passo));
+                    continue;
+                };
+                let processo = raiz.CachedProcessId().unwrap_or(0);
+                let js = janelas_do_processo(processo as u32);
+                linhas.push(format!("janelas visíveis do app: {} {:?}", js.len(), js));
+                // 1. o caminho do foco, com os Documents dele
+                if let Ok(f) = cl.auto.GetFocusedElementBuildCache(&cl.cache) {
+                    let pf = f.CachedProcessId().unwrap_or(-1);
+                    if pf == processo {
+                        let subir = cl.auto.ControlViewWalker().unwrap();
+                        let (mut cadeia, mut docs_acima, mut e, mut niveis) = (vec![], vec![], f.clone(), 0);
+                        loop {
+                            let tp = tipo_de(&e);
+                            if tp == UIA_DocumentControlTypeId.0 {
+                                let n = nome(&e);
+                                let url = endereco(&e);
+                                docs_acima.push(format!("nível {niveis}: {} | {} | {}", sufixo_do_documento(&n), forma_da_url(&url), rel(&n, &url)));
+                            }
+                            if cadeia.len() < 16 {
+                                cadeia.push(format!("{}[{}]{}", tipo(tp), classe(&e), if auto_id(&e).is_empty() { String::new() } else { format!("#{}", auto_id(&e)) }));
+                            }
+                            niveis += 1;
+                            if niveis > 80 {
+                                break;
+                            }
+                            let Ok(p) = subir.GetParentElementBuildCache(&e, &cl.cache) else { break };
+                            e = p;
+                        }
+                        linhas.push(format!("foco: {} (níveis {niveis})", tipo(tipo_de(&f))));
+                        linhas.push(format!("  cadeia: {}", cadeia.join(" < ")));
+                        linhas.push(format!("  Documents acima do foco: {}", if docs_acima.is_empty() { "nenhum".to_string() } else { docs_acima.join(" || ") }));
+                    } else {
+                        linhas.push(format!("foco: fora do app do Claude (processo do foco {})", if pf == -1 { "?" } else { "outro" }));
+                    }
+                }
+                // 2. todos os Documents
+                let docs = todos(&cl, &raiz, &cl.docs);
+                linhas.push(format!("documents ({}):", docs.len()));
+                for d in &docs {
+                    let n = nome(d);
+                    let url = endereco(d);
+                    linhas.push(format!(
+                        "  {} | {} | {}{}",
+                        sufixo_do_documento(&n),
+                        forma_da_url(&url),
+                        rel(&n, &url),
+                        if fora(d) { " | fora de vista" } else { "" }
+                    ));
+                }
+                // 3. os botões: " Running" (classes), os de parar e as abas do app
+                let botoes = todos(&cl, &raiz, &cl.botoes);
+                let mut running: BTreeMap<String, u32> = BTreeMap::new();
+                let mut paradas: BTreeMap<String, u32> = BTreeMap::new();
+                for b in &botoes {
+                    let n = nome(b);
+                    if let Some(forma) = estado_no_fim(&n) {
+                        let forma = forma.split_once('>').map(|(_, r)| r.to_string()).unwrap_or(forma);
+                        *running.entry(format!("[{}] {forma}", classe(b))).or_default() += 1;
+                    }
+                    let m = n.trim().to_lowercase();
+                    if m.starts_with("stop") || m.starts_with("parar") || m.starts_with("interromper") || e_botao_de_enviar_sonda(&m) {
+                        *paradas.entry(format!("{}{}", rotulo_ou_tamanho(&n), if ativo(b) { "" } else { " inativo" })).or_default() += 1;
+                    }
+                }
+                linhas.push(format!("botões: {}; com estado no fim: {running:?}", botoes.len()));
+                linhas.push(format!("  enviar/parar: {paradas:?}"));
+                let abas: Vec<String> = todos(&cl, &raiz, &radios)
+                    .iter()
+                    .map(|r| {
+                        let n = nome(r);
+                        let ok = n.chars().count() <= 20
+                            && n.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).all(|p| TELAS.contains(&p));
+                        format!("{}:{}{}", if ok { format!("{:?}", n.trim()) } else { format!("<{} car.>", n.chars().count()) }, tipo(tipo_de(r)), if ativo(r) { "" } else { " inativo" })
+                    })
+                    .collect();
+                linhas.push(format!("abas/rádios: {}", abas.join(" ")));
+            }
+            // 4. o que o app leria
+            let em_foco = fg.as_ref().is_some_and(|j| j.hwnd == hwnd);
+            let antes = uia.as_ref().map(|u| u.por_caminho).unwrap_or_default();
+            let t_ler = Instant::now();
+            let lida = uia.as_mut().and_then(|u| u.ler(hwnd, em_foco));
+            let ms = t_ler.elapsed().as_millis();
+            let depois = uia.as_ref().map(|u| u.por_caminho).unwrap_or_default();
+            let caminho = ["pelo foco", "guardados", "busca inteira"]
+                .iter()
+                .zip(antes.iter().zip(depois.iter()))
+                .find(|(_, (a, d))| d > a)
+                .map(|(n, _)| *n)
+                .unwrap_or("?");
+            let faixa = match ms {
+                0..=99 => "<100 ms",
+                100..=299 => "100-299 ms",
+                _ => ">=300 ms",
+            };
+            linhas.push(format!(
+                "Uia::ler: {} | {caminho} | {faixa}",
+                match &lida {
+                    None => "sem conversa".to_string(),
+                    Some(c) => format!(
+                        "{} {} ({})",
+                        if c.chat.is_some() { "Chat" } else { "Code" },
+                        if c.escrevendo { "ESCREVENDO" } else { "lendo" },
+                        relacao_com_titulos(&c.titulo, &titulos)
+                    ),
+                }
+            ));
+            tempos.push(t.elapsed().as_millis());
+            if linhas != anterior {
+                let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                let _ = writeln!(saida, "--- {:>4} s ({}, {} ms)", inicio.elapsed().as_secs(), hora_local(s), t.elapsed().as_millis());
+                for l in &linhas {
+                    let _ = writeln!(saida, "{l}");
+                }
+                let _ = saida.flush();
+                anterior = linhas;
+            }
+            std::thread::sleep(Duration::from_millis(passo));
+        }
+        tempos.sort_unstable();
+        let n = tempos.len().max(1);
+        let _ = writeln!(
+            saida,
+            "=== {} amostras; amostra inteira: mediana {} ms, p90 {} ms, máx {} ms",
+            tempos.len(),
+            tempos.get(n / 2).copied().unwrap_or(0),
+            tempos.get(n * 9 / 10).copied().unwrap_or(0),
+            tempos.last().copied().unwrap_or(0)
+        );
+    }
+
+    fn e_botao_de_enviar_sonda(m: &str) -> bool {
+        crate::conversa::e_botao_de_enviar(m)
+    }
 }
 
 #[cfg(test)]
@@ -903,6 +1462,39 @@ mod tests {
         assert_eq!(estado_no_fim("Corrigir erros"), None);
         assert_eq!(primeiro_simbolo("✳ algo"), "U+2733");
         assert_eq!(primeiro_simbolo("PowerShell"), "letra");
+    }
+
+    #[test]
+    fn sonda_034_compara_com_os_titulos_sem_mostrar() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let titulos = t(&["Spec 034: leitura", "Plano", "ab"]);
+        assert_eq!(relacao_com_titulos("Spec 034: leitura", &titulos), "= título");
+        assert_eq!(relacao_com_titulos("Spec 034: leitura - Claude Code", &titulos), "título + \" - Claude Code\"");
+        assert_eq!(relacao_com_titulos("Spec 034: leitura · segredo", &titulos), "título + <10 car.>");
+        assert_eq!(relacao_com_titulos("Claude · Plano", &titulos), "\"Claude · \" + título");
+        assert_eq!(relacao_com_titulos("Um Plano novo", &titulos), "contém título");
+        assert_eq!(relacao_com_titulos("Outra coisa", &titulos), "sem título");
+        assert_eq!(relacao_com_titulos("ab", &titulos), "sem título", "título curto demais não conta");
+        assert_eq!(relacao_com_titulos("  ", &titulos), "sem nome");
+        // vale o título mais longo
+        let titulos = t(&["Spec", "Spec 034: leitura"]);
+        assert_eq!(relacao_com_titulos("Spec 034: leitura - Claude", &titulos), "título + \" - Claude\"");
+    }
+
+    #[test]
+    fn campos_de_cima_le_texto_e_numero_e_pula_o_resto() {
+        let j = r#"{"a":{"title":"dentro"},"title":"Plano \"x\" é 😀 ok","lista":[1,{"b":"c"}],"lastFocusedAt":1797266901524,"nulo":null,"sim":true,"sessionId":"local_1"}"#;
+        let c = campos_de_cima(j);
+        let v = |k: &str| c.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
+        assert_eq!(v("title"), Some("Plano \"x\" é 😀 ok"));
+        assert_eq!(v("lastFocusedAt"), Some("1797266901524"));
+        assert_eq!(v("sessionId"), Some("local_1"));
+        assert_eq!(v("a"), None);
+        assert_eq!(c.iter().filter(|(k, _)| k == "title").count(), 1, "o de dentro não conta");
+        assert!(campos_de_cima("não é json").is_empty());
+        assert!(campos_de_cima(r#"{"title":"Ação"#).is_empty(), "cortado: nada");
+        assert_eq!(resumo_curto("local_1").len(), 4);
+        assert_ne!(resumo_curto("local_1"), resumo_curto("local_2"));
     }
 
     #[test]

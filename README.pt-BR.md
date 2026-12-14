@@ -21,15 +21,19 @@ do Claude).
 - Um dock pequeno, sempre à vista, com o que está rodando.
 - Pausa sozinho quando você fica longe do computador.
 - Com o Claude Code conectado (hooks), a conversa conta no timer da pasta dela; conversa nova
-  pergunta em qual timer contar, com o nome, de onde veio e a pasta.
+  pergunta em qual timer contar, com o nome, de onde veio e a pasta. O trabalho que o Claude
+  continua fazendo em segundo plano (subagentes, testes, builds) conta até terminar; servidores
+  de desenvolvimento não contam.
 - As conversas do Chat no app do Claude também contam, depois de ligadas a um timer: o Chronn vê a
   conversa aberta (lendo e escrevendo) e quando o Claude está respondendo. Ele guarda só o código
   da conversa, nunca o título nem as mensagens.
 - O Claude Code no terminal também conta: Windows Terminal, VS Code e WSL. No WSL, ligue cada
   distro nos Ajustes ("Claude Code no WSL"): um hook pequeno para Linux grava os eventos dentro da
   distro, e o Chronn os lê pelo Windows, então funciona com o interop desligado. O Chronn nunca
-  liga sozinho uma distro parada. Se outro programa regravar as configurações do Claude Code da
-  distro sem os hooks do Chronn, a janela principal avisa e oferece ligar de novo.
+  liga sozinho uma distro parada.
+- Se outro programa tirar os hooks do Chronn das configurações do Claude Code, no Windows ou numa
+  distro, o dock avisa e oferece religá-los. Com "Religar os hooks sozinho" ligada (Ajustes →
+  Claude Code), o Chronn os põe de volta sozinho, mantém os hooks do outro programa e só avisa.
 - Contas do Claude: com dois ou mais espaços, o Chronn pergunta uma vez de qual espaço é cada
   conta, mostrando o nome, o e-mail mascarado e o plano. Ele guarda só um resumo do id da conta.
 - Zerar sem apagar: o histórico do dia fica.

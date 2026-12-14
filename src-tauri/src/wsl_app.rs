@@ -13,6 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use nucleo::config::ConfigApp;
+use nucleo::hooks_claude::EstadoHooks;
+use nucleo::religar::{NaoReligou, Olhador, LUGAR_WINDOWS};
+use nucleo::tempo::Ms;
 use nucleo::wsl::{self, DistroDto, Homes, Wsl};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -33,11 +37,17 @@ pub const VALIDADE_LEITURA: Duration = Duration::from_secs(2);
 /// A cada quanto os rótulos das contas são conferidos (só a data e o tamanho do `~/.claude.json`;
 /// o arquivo é lido de novo só quando muda; revisão M2).
 pub const ROTULOS_A_CADA: Duration = Duration::from_secs(60);
+/// O passo seguinte quando um vigia espera o `settings.json` de uma distro ficar parado para
+/// religar sozinho (spec 036; `nucleo::religar::ESPERA_ESTAVEL_MS`).
+pub const RELIGAR_LOGO: Duration = Duration::from_secs(3);
 
 /// As pastas do usuário de cada distro e os hooks confirmados nesta execução (comandos e laço).
 static HOMES: Mutex<Option<Homes>> = Mutex::new(None);
 /// Pedido de conferir de novo o hook de cada distro (a cada 30 min, do laço principal).
 static CONFERIR: AtomicBool = AtomicBool::new(false);
+/// O `settings.json` de cada distro visto por último (spec 036): só relido quando a data ou o
+/// tamanho mudam.
+static OLHADOR: Mutex<Option<Olhador>> = Mutex::new(None);
 
 fn com_homes<T>(f: impl FnOnce(&mut Homes) -> T) -> T {
     let mut g = HOMES.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,13 +107,16 @@ pub struct PassoWsl {
     pub mudou: bool,
     /// Alguma distro ficou quente: o próximo passo vem em `LEITURA_RAPIDA`.
     pub quente: bool,
+    /// Um vigia espera o `settings.json` de uma distro rodando ficar parado para religar sozinho
+    /// (spec 036): o próximo passo vem em `RELIGAR_LOGO`.
+    pub pressa: bool,
 }
 
 /// Um passo do laço do WSL: as distros ligadas e rodando (`ciclo_das_distros`, que pergunta ao
 /// WSL e confere o hook), e, logo em seguida, a fila de cada uma (só se o `rodando()` ainda vale:
-/// `VALIDADE_LEITURA`), lida fora da trava. Com `rotulos` (a cada `ROTULOS_A_CADA`), também o
-/// `~/.claude.json` de cada uma e se os hooks seguem no `settings.json` de lá (`wsl_sem_hooks`).
-/// Sem distro ligada, o WSL nem é consultado.
+/// `VALIDADE_LEITURA`), lida fora da trava, e os hooks do `settings.json` de lá
+/// (`conferir_hooks`, spec 036: a cada passo). Com `rotulos` (a cada `ROTULOS_A_CADA`), também o
+/// `~/.claude.json` de cada uma. Sem distro ligada, o WSL nem é consultado.
 pub fn passo<W: Wsl>(
     w: &W,
     estado: &Estado,
@@ -146,7 +159,6 @@ pub fn passo_com_limite<W: Wsl>(
     trava(estado).wsl_ultimo_evento.retain(|d, _| filas.iter().any(|(x, _)| x == d));
     let mut mudou = false;
     let mut lidos = vec![];
-    let conferir_hooks = rotulos.is_some();
     let mut rotulos = rotulos;
     for (distro, caminho) in &filas {
         if !wsl::pode_tocar_recente(&caminho.to_string_lossy(), VALIDADE_LEITURA) {
@@ -188,38 +200,14 @@ pub fn passo_com_limite<W: Wsl>(
         }
     }
     // os hooks de cada distro rodando seguem no `settings.json` de lá? (0.6.1: outro programa pode
-    // regravar o arquivo sem eles.) Junto com os rótulos (a cada `ROTULOS_A_CADA`), logo depois
-    // do `rodando()`; a distro parada fica como estava
-    if conferir_hooks {
-        let mut sem = vec![];
-        let mut com = vec![];
-        for (distro, caminho) in &filas {
-            if !wsl::pode_tocar_recente(&caminho.to_string_lossy(), VALIDADE_LEITURA) {
-                continue;
-            }
-            let mut estado_hooks = None;
-            homes(&mut |h| estado_hooks = h.de(w, distro).map(|p| wsl::estado_dos_hooks(w, distro, &p)));
-            match estado_hooks {
-                Some(nucleo::hooks_claude::EstadoHooks::Ligado) => com.push(distro.clone()),
-                Some(_) => sem.push(distro.clone()),
-                None => {}
-            }
-        }
-        let mut n = trava(estado);
-        let antes = n.wsl_sem_hooks.clone();
-        for d in com {
-            n.wsl_sem_hooks.remove(&d);
-        }
-        n.wsl_sem_hooks.extend(sem);
-        // a distro desligada (saiu da config) não avisa mais
-        n.wsl_sem_hooks.retain(|d| cfg.wsl_distros.contains(d));
-        if n.wsl_sem_hooks != antes {
-            if !antes.is_superset(&n.wsl_sem_hooks) {
-                log_debug!("worktimer: WSL: os hooks saíram do settings.json de {:?}", n.wsl_sem_hooks);
-            }
-            mudou = true;
-        }
-    }
+    // regravar o arquivo sem eles; spec 036: a cada passo, e o religar sozinho)
+    let pressa = {
+        let mut g = OLHADOR.lock().unwrap_or_else(|e| e.into_inner());
+        let olhador = g.get_or_insert_with(Olhador::default);
+        let (m, pressa) = conferir_hooks(w, estado, homes, &filas, &cfg, olhador, crate::estado_app::agora_ms());
+        mudou |= m;
+        pressa
+    };
     if !lidos.is_empty() {
         match trava(estado).aplicar_rotulos(&lidos) {
             Ok(m) => mudou |= m,
@@ -228,7 +216,69 @@ pub fn passo_com_limite<W: Wsl>(
     }
     let n = trava(estado);
     let quente = filas.iter().any(|(d, _)| n.distro_quente(d, QUENTE));
-    PassoWsl { mudou, quente }
+    PassoWsl { mudou, quente, pressa }
+}
+
+/// Os hooks de cada distro rodando (spec 036; antes, a cada 60 s): o `settings.json` de lá pela
+/// assinatura (o `olhador` só relê quando muda), logo depois do `rodando()` (`pode_tocar_recente`;
+/// a distro parada fica como estava), o vigia de cada uma e, na hora, o religar sozinho
+/// (`wsl::religar`, que pergunta de novo se ela roda). Atualiza também o `wsl_sem_hooks` (a faixa
+/// da janela principal). Devolve se a tela precisa saber e se um vigia de uma distro rodando
+/// espera o arquivo ficar parado (o próximo passo vem em `RELIGAR_LOGO`).
+pub fn conferir_hooks<W: Wsl>(
+    w: &W,
+    estado: &Estado,
+    homes: &dyn Fn(&mut dyn FnMut(&mut Homes)),
+    filas: &[(String, PathBuf)],
+    cfg: &ConfigApp,
+    olhador: &mut Olhador,
+    agora: Ms,
+) -> (bool, bool) {
+    let mut mudou = false;
+    for (distro, fila) in filas {
+        if !wsl::pode_tocar_recente(&fila.to_string_lossy(), VALIDADE_LEITURA) {
+            continue;
+        }
+        let mut pastas = None;
+        homes(&mut |h| pastas = h.de(w, distro));
+        let Some(p) = pastas else { continue };
+        let settings = wsl::no_windows(&w.raiz(distro), &p.settings());
+        let Some(o) = olhador.olhar(&settings, &wsl::comando_linux(&p)) else { continue };
+        let religar = {
+            let mut n = trava(estado);
+            let sem_antes = n.wsl_sem_hooks.contains(distro);
+            if o.estado == EstadoHooks::Ligado {
+                n.wsl_sem_hooks.remove(distro);
+            } else {
+                n.wsl_sem_hooks.insert(distro.clone());
+                if !sem_antes {
+                    log_debug!("worktimer: WSL: os hooks saíram do settings.json de {distro}");
+                }
+            }
+            let antes = n.hooks.fora(cfg.religar_hooks);
+            let religar = n.hooks.ver(distro, &o, agora, true, cfg.religar_hooks);
+            mudou |= sem_antes != n.wsl_sem_hooks.contains(distro) || antes != n.hooks.fora(cfg.religar_hooks);
+            religar
+        };
+        if religar {
+            let mut r = Err(NaoReligou::Depois(String::new()));
+            homes(&mut |h| r = wsl::religar(w, h, distro, &cfg.wsl_distros, true, o.assinatura).map(|_| ()));
+            mudou |= crate::religar_app::contar_religar_sozinho(estado, distro, r, agora);
+        }
+    }
+    let mut n = trava(estado);
+    // a distro desligada (saiu da config) não avisa mais
+    let antes = (n.wsl_sem_hooks.clone(), n.hooks.fora(cfg.religar_hooks));
+    n.wsl_sem_hooks.retain(|d| cfg.wsl_distros.contains(d));
+    n.hooks.manter(|l| l == LUGAR_WINDOWS || cfg.wsl_distros.iter().any(|d| d == l));
+    mudou |= antes != (n.wsl_sem_hooks.clone(), n.hooks.fora(cfg.religar_hooks));
+    let pressa = filas.iter().any(|(d, _)| n.hooks.religa_logo(d, cfg.religar_hooks, agora));
+    (mudou, pressa)
+}
+
+/// O religar de uma distro com as pastas desta execução (`wsl::religar`; o clique do dock).
+pub fn religar_distro<W: Wsl>(w: &W, distro: &str, ligadas: &[String], sozinho: bool, esperada: Option<nucleo::religar::Assinatura>) -> Result<String, NaoReligou> {
+    com_homes(|h| wsl::religar(w, h, distro, ligadas, sozinho, esperada))
 }
 
 /// Começa o laço do WSL numa thread própria (o perfil de teste nunca toca no WSL). A cada
@@ -257,7 +307,13 @@ pub fn iniciar(app: AppHandle) {
                     if p.mudou {
                         crate::laco::avisar(&app);
                     }
-                    if p.quente { LEITURA_RAPIDA } else { CONSULTA_WSL }
+                    if p.quente {
+                        LEITURA_RAPIDA
+                    } else if p.pressa {
+                        RELIGAR_LOGO
+                    } else {
+                        CONSULTA_WSL
+                    }
                 }
                 Err(_) => {
                     log_debug!("worktimer: pânico no laço do WSL; seguindo");
@@ -340,8 +396,9 @@ pub async fn wsl_ligar(app: AppHandle, estado: State<'_, Estado>, distro: String
                 c.wsl_distros.push(distro.clone());
             }
         })?;
-        // os hooks voltaram: o aviso da janela principal sai na hora (0.6.1)
+        // os hooks voltaram: o aviso da janela principal sai na hora (0.6.1), e o do dock (spec 036)
         n.wsl_sem_hooks.remove(&distro);
+        n.hooks.religou(&distro, crate::estado_app::agora_ms(), false);
     }
     crate::laco::avisar(&app);
     Ok(backup)
@@ -399,6 +456,9 @@ mod testes {
         fn raiz(&self, d: &str) -> PathBuf {
             self.0.raiz(d)
         }
+        fn e_link(&self, d: &str, c: &str) -> Option<bool> {
+            self.0.e_link(d, c)
+        }
     }
 
     fn estado() -> Estado {
@@ -425,6 +485,11 @@ mod testes {
             ..Default::default()
         };
         let mut w = Contado(falso, AtomicUsize::new(0));
+        // os hooks lá (spec 036: o passo olha o settings.json a cada vez)
+        let p = nucleo::wsl::PastasDaDistro { home: "/home/u".into() };
+        let settings = d.path().join("Ubuntu/home/u/.claude/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        nucleo::hooks_claude::instalar(&settings, &nucleo::wsl::comando_linux(&p)).unwrap();
         let e = estado();
         let homes_proprio = Mutex::new(Homes::default());
         let homes = |f: &mut dyn FnMut(&mut Homes)| f(&mut homes_proprio.lock().unwrap());
@@ -434,10 +499,10 @@ mod testes {
         assert_eq!(w.1.load(Ordering::SeqCst), 0);
         trava(&e).guardar_dock(|c| c.wsl_distros.push("Ubuntu".into())).unwrap();
         let fila = d.path().join("Ubuntu/home/u/.worktimer/fila/eventos.jsonl");
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false }, "sem fila ainda");
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false, pressa: false }, "sem fila ainda");
         let t = ms_local(2026, 11, 17, 9, 1, -180);
         linha(&fila, serde_json::json!({"t": t, "evento": "UserPromptSubmit", "sessao": "w1", "cwd": "/home/u/proj", "origem": "cli"}));
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: true, quente: true });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: true, quente: true, pressa: false });
         assert_eq!(w.1.load(Ordering::SeqCst), 2);
         {
             let n = trava(&e);
@@ -445,11 +510,11 @@ mod testes {
             assert_eq!(n.banco.valor("fila_offset_wsl:Ubuntu").unwrap(), Some(std::fs::metadata(&fila).unwrap().len().to_string()));
         }
         // a mesma linha não é relida
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: true });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: true, pressa: false });
         // a distro parou: a fila nem é aberta, e ela deixa de ser quente
         w.0.rodando.clear();
         linha(&fila, serde_json::json!({"t": t + 60_000, "evento": "Stop", "sessao": "w1", "cwd": "/home/u/proj", "origem": "cli"}));
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false, pressa: false });
         assert!(trava(&e).wsl_ultimo_evento.is_empty());
         assert_eq!(trava(&e).motor.sessoes["w1"].estado, nucleo::modelo::EstadoSessao::Trabalhando, "o Stop espera a distro voltar");
         // voltou: o Stop chega; o fim da sessão tira o "quente"
@@ -474,9 +539,9 @@ mod testes {
         assert!(trava(&e).motor.sessoes.contains_key("w2"));
     }
 
-    /// 0.6.1: outro programa regravou o `settings.json` da distro sem os nossos hooks: o passo (com
-    /// os rótulos) põe a distro em `wsl_sem_hooks`, e o estado da tela leva o aviso; com os hooks de
-    /// volta, sai. Sem os rótulos (os passos de 2 s), o `settings.json` nem é lido.
+    /// 0.6.1: outro programa regravou o `settings.json` da distro sem os nossos hooks: o passo põe
+    /// a distro em `wsl_sem_hooks`, e o estado da tela leva o aviso (a faixa e, spec 036, o do
+    /// dock); com os hooks de volta, sai. Spec 036: a cada passo (antes, só com os rótulos).
     #[test]
     fn o_passo_percebe_os_hooks_que_sairam_do_settings_json() {
         let d = tempfile::tempdir().unwrap();
@@ -495,18 +560,83 @@ mod testes {
         let homes_proprio = Mutex::new(Homes::default());
         let homes = |f: &mut dyn FnMut(&mut Homes)| f(&mut homes_proprio.lock().unwrap());
         let mut conferidas = BTreeSet::new();
-        passo(&w, &e, &homes, &mut conferidas, None, None);
-        assert!(trava(&e).wsl_sem_hooks.is_empty(), "sem os rótulos, não confere");
-        let mut r = LeitorDeRotulos::default();
-        assert!(passo(&w, &e, &homes, &mut conferidas, None, Some(&mut r)).mudou);
-        assert_eq!(trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap().wsl_sem_hooks, ["Ubuntu"]);
+        let p = passo(&w, &e, &homes, &mut conferidas, None, None);
+        assert!(p.mudou && !p.pressa, "{p:?}");
+        let snap = trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap();
+        assert_eq!(snap.wsl_sem_hooks, ["Ubuntu"]);
+        assert!(snap.hooks_fora.is_empty(), "o arquivo pode estar no meio da escrita: o dock espera os 3 s");
+        // 3 s depois, o arquivo parado: sem a opção, o dock pergunta
+        let cfg = trava(&e).banco.config_app().unwrap();
+        let (filas, _) = wsl::ciclo_das_distros(&w, &mut homes_proprio.lock().unwrap(), &cfg.wsl_distros, &[], None, &mut conferidas);
+        wsl::definir_rodando(&["Ubuntu".to_string()]);
+        let mut olhador = Olhador::default();
+        assert_eq!(conferir_hooks(&w, &e, &homes, &filas, &cfg, &mut olhador, crate::estado_app::agora_ms() + 3_500), (true, false));
+        let snap = trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap();
+        assert_eq!(snap.hooks_fora.iter().map(|f| (f.lugar.as_str(), f.religa_sozinho)).collect::<Vec<_>>(), [("Ubuntu", false)], "sem a opção: o dock pergunta");
+        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None).mudou, "igual: nada muda");
         // o "Ligar de novo" devolveu os hooks (e os do kit ficaram)
         let p = nucleo::wsl::PastasDaDistro { home: "/home/u".into() };
         nucleo::hooks_claude::instalar(&settings, &nucleo::wsl::comando_linux(&p)).unwrap();
         assert!(std::fs::read_to_string(&settings).unwrap().contains("node kit.mjs"));
-        assert!(passo(&w, &e, &homes, &mut conferidas, None, Some(&mut r)).mudou);
+        assert!(passo(&w, &e, &homes, &mut conferidas, None, None).mudou);
         assert!(trava(&e).wsl_sem_hooks.is_empty());
-        assert!(!passo(&w, &e, &homes, &mut conferidas, None, Some(&mut r)).mudou, "igual: nada muda");
+        assert!(trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap().hooks_fora.is_empty());
+        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None).mudou, "igual: nada muda");
+    }
+
+    /// Spec 036: com a opção ligada, a distro ligada e rodando religa sozinha depois dos 3 s
+    /// parada, com os hooks do kit; a distro da lista que está parada nunca é tocada (o
+    /// `WslFalso` não deixa), e a que não está na lista nunca religa.
+    #[test]
+    fn a_distro_ligada_e_rodando_religa_sozinha_e_a_parada_nunca_e_tocada() {
+        let d = tempfile::tempdir().unwrap();
+        let w = WslFalso {
+            raiz: d.path().to_path_buf(),
+            distros: vec!["Ubuntu".into(), "Debian".into(), "Fedora".into()],
+            rodando: vec!["Ubuntu".into(), "Fedora".into()],
+            homes: [("Ubuntu".to_string(), "/home/u".to_string()), ("Fedora".to_string(), "/home/f".to_string())].into(),
+            ..Default::default()
+        };
+        let kit = "{\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"node kit.mjs\"}]}]}}\n";
+        let s_ubuntu = d.path().join("Ubuntu/home/u/.claude/settings.json");
+        let s_fedora = d.path().join("Fedora/home/f/.claude/settings.json");
+        for s in [&s_ubuntu, &s_fedora] {
+            std::fs::create_dir_all(s.parent().unwrap()).unwrap();
+            std::fs::write(s, kit).unwrap();
+        }
+        let e = estado();
+        // o Fedora roda, mas não está na lista
+        trava(&e).guardar_dock(|c| {
+            c.wsl_distros = vec!["Ubuntu".into(), "Debian".into()];
+            c.religar_hooks = true;
+        })
+        .unwrap();
+        let homes_proprio = Mutex::new(Homes::default());
+        let homes = |f: &mut dyn FnMut(&mut Homes)| f(&mut homes_proprio.lock().unwrap());
+        let mut conferidas = BTreeSet::new();
+        let cfg = trava(&e).banco.config_app().unwrap();
+        let mut olhador = Olhador::default();
+        let t = ms_local(2026, 12, 14, 10, 12, -180);
+        // as filas que o ciclo devolve: só as das ligadas e rodando
+        let (filas, _) = wsl::ciclo_das_distros(&w, &mut homes_proprio.lock().unwrap(), &cfg.wsl_distros, &[], None, &mut conferidas);
+        assert_eq!(filas.iter().map(|(x, _)| x.as_str()).collect::<Vec<_>>(), ["Ubuntu"]);
+        wsl::definir_rodando(&["Ubuntu".to_string(), "Fedora".to_string()]);
+        assert_eq!(conferir_hooks(&w, &e, &homes, &filas, &cfg, &mut olhador, t), (true, true), "fora e esperando os 3 s");
+        assert_eq!(std::fs::read_to_string(&s_ubuntu).unwrap(), kit);
+        wsl::definir_rodando(&["Ubuntu".to_string(), "Fedora".to_string()]);
+        let (mudou, pressa) = conferir_hooks(&w, &e, &homes, &filas, &cfg, &mut olhador, t + 3_000);
+        assert!(mudou && !pressa);
+        let texto = std::fs::read_to_string(&s_ubuntu).unwrap();
+        assert!(texto.contains("node kit.mjs") && texto.contains("/home/u/.worktimer/bin/work-timer-hook"));
+        let snap = trava(&e).snapshot(t + 4_000).unwrap();
+        assert!(snap.hooks_fora.is_empty() && snap.wsl_sem_hooks.is_empty());
+        assert_eq!(snap.hooks_religados, [nucleo::religar::HookReligado { lugar: "Ubuntu".into(), em: t + 3_000 }]);
+        assert_eq!(snap.config.hooks_religados_onde.as_deref(), Some("Ubuntu"));
+        assert_eq!(std::fs::read_to_string(&s_fedora).unwrap(), kit, "fora da lista: nunca");
+        assert!(!d.path().join("Debian").exists() && w.subidas.lock().unwrap().is_empty(), "a parada nunca é tocada nem ligada");
+        // o clique numa distro parada também não liga nada
+        assert!(matches!(religar_distro(&w, "Debian", &cfg.wsl_distros, false, None), Err(NaoReligou::Depois(_))));
+        assert!(w.subidas.lock().unwrap().is_empty());
     }
 
     #[test]

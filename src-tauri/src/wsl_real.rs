@@ -165,6 +165,20 @@ impl Wsl for WslReal {
         }
     }
 
+    /// `test -L <caminho>` na distro (spec 036): 0 é link, 1 não é; outra resposta (o prazo, um
+    /// erro do `wsl.exe`), não sei. Só logo depois de um `rodando()` que a listou.
+    fn e_link(&self, distro: &str, caminho: &str) -> Option<bool> {
+        if !distro_valida(distro) {
+            return None;
+        }
+        let saida = wsl_exe(&["-d", distro, "--cd", "~", "-e", "test", "-L", caminho], PRAZO_COMANDO)?;
+        match saida.status.code() {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     fn chmod(&self, distro: &str, caminho: &str) -> Result<(), String> {
         if !distro_valida(distro) {
             return Err("distro inválida".into());

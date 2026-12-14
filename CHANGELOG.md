@@ -3,6 +3,32 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.3] - 2026-12-14
+
+### Added
+- Background work counts. When Claude ends its turn with a subagent or a command still running
+  in the background, the timer keeps counting until the task is done and Claude has used its
+  result; the dock shows "task running". Dev servers and watchers (`npm run dev`, `vite`,
+  `--watch`…) don't count, and other commands count for up to 30 minutes.
+- "Reconnect the hooks automatically" (Settings → Claude Code). When another program removes
+  Chronn's hooks from `settings.json`, on Windows or in a connected WSL distro, the dock tells
+  you and offers "Reconnect" or "Always reconnect automatically". With the option on, Chronn
+  puts them back within seconds, keeps the other programs' hooks, and just lets you know.
+- A new icon, the Island, in the app, the installer, the title bar and the tray, with the small
+  sizes drawn by hand. The tray shows three states: stopped, running and your turn.
+
+### Changed
+- The dock now warns when the hooks leave `settings.json` (before, only the main window did).
+- The "reading in the Claude app isn't working" warning shows up after 5 minutes of use instead
+  of 30, and it stays after you reopen Chronn.
+- A background task that finishes no longer undoes your ⏸ or ■.
+
+### Fixed
+- Reading and typing in the Claude app stopped counting after Chronn had been open for hours.
+  Reading now recovers on its own.
+- Chat signals use the visible Claude window (the app now has a second, hidden one).
+- Time with the PC asleep no longer counts as background work.
+
 ## [0.6.2] - 2026-11-28
 
 ### Added

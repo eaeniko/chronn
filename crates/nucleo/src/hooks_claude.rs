@@ -165,9 +165,20 @@ fn gravar(caminho: &Path, valor: &Value) -> Result<(), String> {
 }
 
 fn copia_de_seguranca(caminho: &Path, texto: &str) -> Result<PathBuf, String> {
+    copia_com_sufixo(caminho, texto, SUFIXO_COPIA)
+}
+
+/// O fim do nome da cópia de sempre (`settings.json.worktimer-backup-<carimbo>`).
+const SUFIXO_COPIA: &str = ".worktimer-backup-";
+/// O fim do nome da cópia do religar sozinho (spec 036): `settings.json.worktimer-backup-religar-<carimbo>`.
+pub const SUFIXO_COPIA_RELIGAR: &str = ".worktimer-backup-religar-";
+/// Quantas cópias do religar sozinho ficam em cada lugar (as mais novas; spec 036).
+pub const COPIAS_RELIGAR: usize = 5;
+
+fn copia_com_sufixo(caminho: &Path, texto: &str, sufixo: &str) -> Result<PathBuf, String> {
     let carimbo = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let mut nome = caminho.as_os_str().to_owned();
-    nome.push(format!(".worktimer-backup-{carimbo}"));
+    nome.push(format!("{sufixo}{carimbo}"));
     let base = nome.to_string_lossy().into_owned();
     for n in 0.. {
         let destino = if n == 0 {
@@ -187,6 +198,81 @@ fn copia_de_seguranca(caminho: &Path, texto: &str) -> Result<PathBuf, String> {
         }
     }
     unreachable!()
+}
+
+/// Por que os hooks não foram religados (spec 036). Nada do conteúdo do arquivo vai junto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemaHooks {
+    /// O `settings.json` é um link simbólico: o Chronn não mexe.
+    Link,
+    /// O `settings.json` não é um JSON com um objeto na raiz: o Chronn não mexe.
+    Invalido,
+    /// Não deu para ler, copiar ou gravar o arquivo.
+    Falhou,
+    /// Os hooks saíram de novo 3 vezes em 1 h no mesmo lugar: o Chronn parou de religar sozinho
+    /// ali (`religar::Vigias`).
+    Briga,
+}
+
+/// O texto de um `settings.json` como objeto (vazio vale `{}`); outra coisa, nenhum.
+pub fn valor_do_texto(texto: &str) -> Option<Value> {
+    if texto.trim().is_empty() {
+        return Some(json!({}));
+    }
+    serde_json::from_str::<Value>(texto).ok().filter(Value::is_object)
+}
+
+/// "Religar" os hooks (spec 036): a mesma escrita do "Ligar" (`instalar`: os hooks dos outros e o
+/// LF ficam, com a cópia antes), mas nunca num link simbólico nem num JSON inválido (aí o arquivo
+/// fica intocado). Sem o arquivo, cria, se a pasta dele existe. `sozinho`: o Chronn religou sem
+/// clique; a cópia vai como `settings.json.worktimer-backup-religar-<carimbo>`, e só as
+/// `COPIAS_RELIGAR` mais novas desse nome ficam. Devolve a cópia (nenhuma sem arquivo antes).
+pub fn religar(caminho: &Path, comando: &str, sozinho: bool) -> Result<Option<PathBuf>, ProblemaHooks> {
+    if std::fs::symlink_metadata(caminho).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(ProblemaHooks::Link);
+    }
+    let texto = match std::fs::read_to_string(caminho) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // nunca cria a pasta do Claude Code: sem ela, o Claude Code nem está lá
+            if !caminho.parent().is_some_and(Path::is_dir) {
+                return Err(ProblemaHooks::Falhou);
+            }
+            gravar(caminho, &mesclar(json!({}), comando)).map_err(|_| ProblemaHooks::Falhou)?;
+            return Ok(None);
+        }
+        Err(_) => return Err(ProblemaHooks::Falhou),
+    };
+    let valor = valor_do_texto(&texto).ok_or(ProblemaHooks::Invalido)?;
+    let copia = if sozinho { copia_com_sufixo(caminho, &texto, SUFIXO_COPIA_RELIGAR) } else { copia_de_seguranca(caminho, &texto) };
+    let copia = copia.map_err(|_| ProblemaHooks::Falhou)?;
+    gravar(caminho, &mesclar(valor, comando)).map_err(|_| ProblemaHooks::Falhou)?;
+    if sozinho {
+        podar_copias_religar(caminho);
+    }
+    Ok(Some(copia))
+}
+
+/// Deixa ao lado de `caminho` só as `COPIAS_RELIGAR` cópias mais novas do religar sozinho (spec
+/// 036; o carimbo no nome põe em ordem). As outras cópias (as do "Ligar") ficam. Devolve quantas
+/// apagou.
+pub fn podar_copias_religar(caminho: &Path) -> usize {
+    let (Some(pasta), Some(nome)) = (caminho.parent(), caminho.file_name()) else { return 0 };
+    let prefixo = format!("{}{SUFIXO_COPIA_RELIGAR}", nome.to_string_lossy());
+    let Ok(lista) = std::fs::read_dir(pasta) else { return 0 };
+    let mut copias: Vec<(String, PathBuf)> = lista
+        .filter_map(Result::ok)
+        // só arquivos de verdade (nunca um link nem uma pasta)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(&prefixo).then(|| (n, e.path()))
+        })
+        .collect();
+    copias.sort();
+    let sobra = copias.len().saturating_sub(COPIAS_RELIGAR);
+    copias.into_iter().take(sobra).filter(|(_, p)| std::fs::remove_file(p).is_ok()).count()
 }
 
 pub fn instalar(caminho: &Path, comando: &str) -> Result<Option<PathBuf>, String> {
@@ -259,6 +345,11 @@ pub fn estado(caminho: &Path, comando: &str) -> EstadoHooks {
     let Ok(Some((_, v))) = ler(caminho) else {
         return EstadoHooks::Desligado;
     };
+    estado_do_valor(&v, comando)
+}
+
+/// O estado dos hooks num `settings.json` já lido (spec 036: o vigia lê o arquivo uma vez só).
+pub fn estado_do_valor(v: &Value, comando: &str) -> EstadoHooks {
     let nossos: Vec<&str> = v["hooks"]
         .as_object()
         .into_iter()
@@ -589,5 +680,75 @@ mod testes {
         fs::write(&p, serde_json::to_string(&mesclar(base(), ANTIGO)).unwrap()).unwrap();
         assert!(desinstalar(&p).unwrap().is_some());
         assert_eq!(estado(&p, CMD), EstadoHooks::Desligado);
+    }
+    /// Spec 036: o religar grava como o "Ligar" (os hooks do kit e o LF ficam), nunca mexe num JSON
+    /// inválido nem num link simbólico, e o religar sozinho guarda só as 5 cópias mais novas dele
+    /// (as cópias do "Ligar" ficam).
+    #[test]
+    fn religar_mantem_os_outros_hooks_e_recusa_link_e_json_invalido() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        let kit = "{\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"node kit.mjs\"}]}]\n  }\n}\n";
+        fs::write(&p, kit).unwrap();
+        let copia = religar(&p, CMD, false).unwrap().expect("a cópia de sempre");
+        assert!(copia.to_string_lossy().contains(".worktimer-backup-") && !copia.to_string_lossy().contains("religar"));
+        assert_eq!(fs::read_to_string(&copia).unwrap(), kit);
+        assert_eq!(estado(&p, CMD), EstadoHooks::Ligado);
+        let texto = fs::read_to_string(&p).unwrap();
+        assert!(texto.contains("node kit.mjs") && !texto.contains('\r'), "os do kit e o LF ficam");
+        // JSON inválido: intocado, sem cópia
+        fs::write(&p, "{ \"hooks\": ").unwrap();
+        let antes = backups(d.path()).len();
+        assert_eq!(religar(&p, CMD, true), Err(ProblemaHooks::Invalido));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{ \"hooks\": ");
+        assert_eq!(backups(d.path()).len(), antes);
+        // um JSON que não é objeto na raiz também não
+        fs::write(&p, "[1]").unwrap();
+        assert_eq!(religar(&p, CMD, true), Err(ProblemaHooks::Invalido));
+        // sem a pasta do Claude Code: não cria nada
+        assert_eq!(religar(&d.path().join("sem").join("settings.json"), CMD, true), Err(ProblemaHooks::Falhou));
+        assert!(!d.path().join("sem").exists());
+        // link simbólico (o Windows só cria com o modo desenvolvedor; sem ele, esta parte fica de fora)
+        let alvo = d.path().join("alvo.json");
+        fs::write(&alvo, kit).unwrap();
+        let link = d.path().join("link.json");
+        #[cfg(windows)]
+        let criou = std::os::windows::fs::symlink_file(&alvo, &link).is_ok();
+        #[cfg(unix)]
+        let criou = std::os::unix::fs::symlink(&alvo, &link).is_ok();
+        if criou {
+            assert_eq!(religar(&link, CMD, true), Err(ProblemaHooks::Link));
+            assert_eq!(fs::read_to_string(&alvo).unwrap(), kit, "o alvo do link fica intocado");
+        } else {
+            eprintln!("sem permissão para criar link simbólico: a parte do link ficou de fora");
+        }
+    }
+
+    #[test]
+    fn o_religar_sozinho_guarda_so_as_5_copias_mais_novas() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        // uma cópia do "Ligar" e uma de outro arquivo: ficam
+        fs::write(d.path().join("settings.json.worktimer-backup-20260101-000000"), "{}").unwrap();
+        fs::write(d.path().join("outro.json.worktimer-backup-religar-20260101-000000"), "{}").unwrap();
+        // cópias velhas do religar sozinho, de dias antes
+        for i in 0..6 {
+            fs::write(d.path().join(format!("settings.json.worktimer-backup-religar-2026010{i}-000000")), "{}").unwrap();
+        }
+        fs::write(&p, serde_json::to_string(&base()).unwrap()).unwrap();
+        let copia = religar(&p, CMD, true).unwrap().expect("cópia");
+        assert!(copia.to_string_lossy().contains(".worktimer-backup-religar-"));
+        let mut religar_nomes: Vec<String> = fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("settings.json.worktimer-backup-religar-"))
+            .collect();
+        religar_nomes.sort();
+        assert_eq!(religar_nomes.len(), COPIAS_RELIGAR);
+        assert!(religar_nomes.iter().any(|n| copia.to_string_lossy().ends_with(n.as_str())), "a nova fica");
+        assert!(!religar_nomes.iter().any(|n| n.ends_with("20260100-000000") || n.ends_with("20260101-000000")), "as mais velhas saem: {religar_nomes:?}");
+        assert!(d.path().join("settings.json.worktimer-backup-20260101-000000").exists());
+        assert!(d.path().join("outro.json.worktimer-backup-religar-20260101-000000").exists());
+        assert_eq!(estado(&p, CMD), EstadoHooks::Ligado);
     }
 }

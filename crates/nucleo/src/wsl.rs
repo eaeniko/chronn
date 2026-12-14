@@ -39,6 +39,11 @@ pub trait Wsl {
     fn subir(&self, _distro: &str) -> Result<(), String> {
         Err("não dá para ligar a distro".into())
     }
+    /// O caminho Linux é um link simbólico (`test -L`, spec 036)? Só para uma distro rodando.
+    /// `None`: não deu para saber (o religar fica para depois).
+    fn e_link(&self, _distro: &str, _caminho: &str) -> Option<bool> {
+        None
+    }
     /// A raiz da distro vista pelo Windows: `\\wsl.localhost\<distro>` (os testes trocam por uma
     /// pasta temporária).
     fn raiz(&self, distro: &str) -> PathBuf {
@@ -554,6 +559,39 @@ pub fn ciclo_das_distros(
     (filas, erros)
 }
 
+/// Religa os hooks no `settings.json` da distro (spec 036): só uma distro da lista (`ligadas`),
+/// rodando agora (o `rodando()` logo antes) e com a pasta do usuário; nunca liga uma distro
+/// parada. O link simbólico é conferido também pelo Linux (`e_link`; sem resposta, fica para
+/// depois). `esperada`: a assinatura que o vigia viu parada (nenhuma: o clique da pessoa).
+/// Devolve o caminho Linux da cópia de segurança ("" sem arquivo antes).
+pub fn religar(
+    w: &dyn Wsl,
+    homes: &mut Homes,
+    distro: &str,
+    ligadas: &[String],
+    sozinho: bool,
+    esperada: Option<crate::religar::Assinatura>,
+) -> Result<String, crate::religar::NaoReligou> {
+    use crate::religar::NaoReligou::{Depois, Problema};
+    if !distro_valida(distro) || !ligadas.iter().any(|d| d == distro) {
+        return Err(Depois(tfa("erro.wsl_desconhecida", &[distro])));
+    }
+    match w.rodando() {
+        Some(r) if r.iter().any(|d| d == distro) => {}
+        Some(_) => return Err(Depois(tfa("erro.wsl_parada", &[distro]))),
+        None => return Err(Depois("não deu para saber quais distros do WSL rodam".into())),
+    }
+    let p = homes.de(w, distro).ok_or_else(|| Depois(tfa("erro.wsl_sem_home", &[distro])))?;
+    match w.e_link(distro, &p.settings()) {
+        Some(false) => {}
+        Some(true) => return Err(Problema(hooks_claude::ProblemaHooks::Link)),
+        None => return Err(Depois("não deu para conferir o settings.json pelo Linux".into())),
+    }
+    let raiz = w.raiz(distro);
+    let copia = crate::religar::religar_se_igual(&no_windows(&raiz, &p.settings()), &comando_linux(&p), sozinho, esperada)?;
+    Ok(copia.map(|b| linux_de(&raiz, &b)).unwrap_or_default())
+}
+
 /// Regrava o `hook.json` das distros ligadas e rodando (as pastas ignoradas mudaram).
 pub fn regravar_hook_json(w: &dyn Wsl, homes: &mut Homes, ligadas: &[String], ignoradas: &[String]) -> Vec<String> {
     if ligadas.is_empty() {
@@ -601,6 +639,8 @@ pub struct WslFalso {
     pub subidas: std::sync::Mutex<Vec<String>>,
     /// O `subir` falha (o `wsl.exe` não ligou a distro).
     pub subir_falha: bool,
+    /// Os caminhos Linux que são links simbólicos (spec 036; o `e_link`).
+    pub links: Vec<String>,
 }
 
 impl WslFalso {
@@ -637,6 +677,10 @@ impl Wsl for WslFalso {
     }
     fn raiz(&self, distro: &str) -> PathBuf {
         self.raiz.join(distro)
+    }
+    fn e_link(&self, distro: &str, caminho: &str) -> Option<bool> {
+        assert!(self.roda(distro), "o Chronn nunca roda nada numa distro parada");
+        Some(self.links.iter().any(|l| l == caminho))
     }
     fn subir(&self, distro: &str) -> Result<(), String> {
         if self.subir_falha {
@@ -723,6 +767,7 @@ mod testes {
             notificacao: None,
             origem: Some("cli".into()),
             conta: None,
+            aviso_de_tarefa: false,
         };
         let e = evento_da_distro("Ubuntu", ev.clone());
         assert_eq!((e.cwd.as_str(), e.origem.as_deref()), (r"\\wsl.localhost\Ubuntu\home\u\p", Some("wsl")));
@@ -984,5 +1029,39 @@ mod testes {
         let mut homes = Homes::default();
         assert!(ligar(&w, &mut homes, "Ubuntu", &d.path().join("nao-existe"), &[]).unwrap_err().contains("hook para Linux"));
         drop(d);
+    }
+    /// Spec 036: o religar só numa distro da lista e rodando (a parada nem é consultada), nunca
+    /// num link (conferido pelo Linux), só com o arquivo como o vigia viu; os hooks dos outros e o
+    /// LF ficam, e a cópia é a do religar sozinho.
+    #[test]
+    fn religar_so_na_distro_ligada_e_rodando_e_nunca_num_link() {
+        use crate::religar::{assinatura, NaoReligou};
+        let (d, mut w) = wsl();
+        let mut homes = Homes::default();
+        let settings = d.path().join("Ubuntu/home/u/.claude/settings.json");
+        let antes = fs::read_to_string(&settings).unwrap();
+        let ligadas = vec!["Ubuntu".to_string(), "Debian".to_string()];
+        // a distro parada: nada é pedido a ela, nem ligada
+        assert!(matches!(religar(&w, &mut homes, "Debian", &ligadas, true, None), Err(NaoReligou::Depois(_))));
+        assert!(w.subidas.lock().unwrap().is_empty() && !d.path().join("Debian").exists());
+        // fora da lista: nunca
+        assert!(matches!(religar(&w, &mut homes, "Ubuntu", &["Debian".to_string()], true, None), Err(NaoReligou::Depois(_))));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), antes);
+        // o arquivo mudou desde a olhada: fica para depois
+        let velha = assinatura(&settings).map(|a| crate::religar::Assinatura { tamanho: a.tamanho + 1, ..a });
+        assert!(matches!(religar(&w, &mut homes, "Ubuntu", &ligadas, true, velha), Err(NaoReligou::Depois(_))));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), antes);
+        // um link pelo Linux: não mexe
+        w.links.push("/home/u/.claude/settings.json".into());
+        assert_eq!(religar(&w, &mut homes, "Ubuntu", &ligadas, true, None), Err(NaoReligou::Problema(hooks_claude::ProblemaHooks::Link)));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), antes);
+        w.links.clear();
+        let copia = religar(&w, &mut homes, "Ubuntu", &ligadas, true, assinatura(&settings)).unwrap();
+        assert!(copia.starts_with("/home/u/.claude/settings.json.worktimer-backup-religar-"), "{copia}");
+        let depois = fs::read_to_string(&settings).unwrap();
+        assert!(depois.contains("outro-programa pre") && !depois.contains('\r'));
+        let p = PastasDaDistro { home: "/home/u".into() };
+        assert_eq!(estado_dos_hooks(&w, "Ubuntu", &p), EstadoHooks::Ligado);
+        assert!(w.chmods.lock().unwrap().is_empty(), "o religar só mexe no settings.json");
     }
 }

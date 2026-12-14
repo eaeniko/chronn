@@ -250,17 +250,34 @@ impl Motor {
             self.pasta_agora.insert(ev.sessao.clone(), ev.cwd.clone());
         }
         let trabalhando = s.estado == EstadoSessao::Trabalhando;
+        // o turno que a notificação de uma tarefa em segundo plano acordou (spec 035, decisão 13):
+        // não é uma mensagem sua, e o ⏸ e o ■ seguem valendo
+        let aviso_travado =
+            ev.aviso_de_tarefa && (self.bloqueadas.contains_key(&ev.sessao) || self.encerrado(timer));
         match ev.evento.as_str() {
             // Mensagem de antes do pause ou do ■ (a fila foi lida depois do clique): o clique vale.
-            // A sessao trabalha, mas segue bloqueada e o timer nao liga.
-            "UserPromptSubmit" if self.bloqueadas.get(&ev.sessao).is_some_and(|em| t < *em) => {
+            // A sessao trabalha, mas segue bloqueada e o timer nao liga. O mesmo para o turno que a
+            // notificação de uma tarefa acordou com o ⏸ ou o ■ (decisão 13), a qualquer hora.
+            "UserPromptSubmit" if aviso_travado || self.bloqueadas.get(&ev.sessao).is_some_and(|em| t < *em) => {
                 s.estado = EstadoSessao::Trabalhando;
+                self.por_tarefa.remove(&ev.sessao);
+                self.fechou_no_stop.remove(&ev.sessao);
+                self.calados.remove(&ev.sessao);
             }
             "UserPromptSubmit" => {
                 s.estado = EstadoSessao::Trabalhando;
+                self.calados.remove(&ev.sessao);
+                // um turno novo (o seu, ou o que a notificação de uma tarefa acordou; spec 035): o
+                // trecho segue aberto, e o `Stop` dele decide de novo
+                self.por_tarefa.remove(&ev.sessao);
+                self.fechou_no_stop.remove(&ev.sessao);
                 self.bloqueadas.remove(&ev.sessao);
-                // Escrever na conversa tambem libera a leitura pausada dela e desfaz o encerrar do timer.
-                self.leitura_bloqueada.remove(&ev.sessao);
+                // Escrever na conversa tambem libera a leitura pausada dela e desfaz o encerrar do
+                // timer. O turno que a notificação de uma tarefa acordou não solta a leitura
+                // (decisão 13; sem ⏸ nem ■ aqui, o resto é como sempre).
+                if !ev.aviso_de_tarefa {
+                    self.leitura_bloqueada.remove(&ev.sessao);
+                }
                 out.extend(self.desencerrar(timer));
                 // Escrever na sessao que voce lia encerra a leitura; em outra sessao, nao.
                 out.extend(self.fechar_leitura_de(&ev.sessao, t, MotivoFim::NovaMensagem));
@@ -271,7 +288,14 @@ impl Motor {
                 }
             }
             "PostToolUse" => {
-                // Pausada ou com o timer encerrado: so a proxima mensagem religa.
+                // Pausada ou com o timer encerrado: so a proxima mensagem religa. Em `por_tarefa` a
+                // sessao segue trabalhando: as ferramentas do subagente em segundo plano chamam o
+                // hook da sessao-mae (spec 035), e nada muda. Mas a sessao que entrou em
+                // `por_tarefa` por um `Notification` (a permissao no meio do turno) voltou ao turno:
+                // sai de la, e o `Stop` dele decide de novo (revisao M5)
+                if trabalhando && self.por_tarefa.get(&ev.sessao).is_some_and(|p| p.pelo_aviso) {
+                    self.por_tarefa.remove(&ev.sessao);
+                }
                 if !trabalhando && !self.bloqueadas.contains_key(&ev.sessao) && !self.encerrado(timer) {
                     s.estado = EstadoSessao::Trabalhando;
                     // Retomou sem novo prompt (ex.: permissao respondida): a leitura acaba aqui.
@@ -281,19 +305,35 @@ impl Motor {
                     if let Some(timer) = timer {
                         self.play_armado.remove(&timer);
                     }
+                    // o turno já tinha acabado e é o subagente que segue (decisão 12, revisão M3)
+                    self.voltar_pela_tarefa(&ev.sessao, t);
                 }
             }
+            // o aviso de "esperando você há 60 s" com a sessao em `por_tarefa` nao muda o fim do
+            // turno dela (revisao M5)
+            "Notification" if ev.notificacao.as_deref() == Some("idle_prompt") && self.por_tarefa.contains_key(&ev.sessao) => {}
             "Stop" | "Notification" => {
-                if trabalhando {
+                // com uma tarefa em segundo plano contando em `t` (spec 035), o trecho segue aberto
+                // (`por_tarefa`); em `por_tarefa` sem nada contando, o turno acordado acabou aqui
+                if trabalhando && !self.segue_pela_tarefa(&ev.sessao, t, ev.evento == "Notification") {
+                    self.por_tarefa.remove(&ev.sessao);
                     s.estado = EstadoSessao::EsperandoVoce;
                     s.terminou_em = Some(t);
-                    out.extend(self.fechar_sessao(&ev.sessao, t, MotivoFim::Terminou, true));
+                    let fechou = self.fechar_sessao(&ev.sessao, t, MotivoFim::Terminou, true);
+                    // o app pode saber depois que uma tarefa já contava em `t` (spec 035)
+                    if !fechou.is_empty() {
+                        self.fechou_no_stop.insert(ev.sessao.clone(), t);
+                    }
+                    out.extend(fechou);
                     // o ▶ que para com o Claude (spec 009)
                     out.extend(self.play_no_fim_do_turno(&ev.sessao, t));
                 }
             }
             "SessionEnd" => {
                 s.estado = EstadoSessao::Parada;
+                self.por_tarefa.remove(&ev.sessao);
+                self.fechou_no_stop.remove(&ev.sessao);
+                self.calados.remove(&ev.sessao);
                 out.extend(self.fechar_sessao(&ev.sessao, t, MotivoFim::SessaoParou, false));
                 // spec 002: depois do `/exit`, o tempo naquela janela não é mais desta sessão
                 self.soltar_janela(&ev.sessao);
@@ -321,8 +361,9 @@ impl Motor {
             }
         }
         self.sessoes.insert(ev.sessao.clone(), s.clone());
-        // a mensagem no terminal liga a sessão à janela em que você escreveu (rodada 28)
-        if ev.evento == "UserPromptSubmit" {
+        // a mensagem no terminal liga a sessão à janela em que você escreveu (rodada 28); o turno
+        // que a notificação de uma tarefa acordou não veio de você (decisão 13)
+        if ev.evento == "UserPromptSubmit" && !ev.aviso_de_tarefa {
             self.pedir_ligacao_da_janela(&ev.sessao, t);
         }
         out.push(Mudanca::Sessao(s));
@@ -340,10 +381,23 @@ impl Motor {
         let mut out = self.sessoes_sem_evento(em);
         out.extend(self.corte_do_dia(em));
         let Some(s) = self.sessoes.get(sessao_id) else { return out };
-        if s.estado != EstadoSessao::Trabalhando || em <= s.ultimo_evento {
+        // em `por_tarefa` o turno já tinha acabado
+        if s.estado != EstadoSessao::Trabalhando || em <= s.ultimo_evento || self.por_tarefa.contains_key(sessao_id) {
             return out;
         }
-        out.extend(self.fechar_sessao(sessao_id, em, MotivoFim::Interrompida, true));
+        // as tarefas em segundo plano seguem rodando depois do stop: com uma contando, o trecho
+        // segue aberto, como no `Stop` (spec 035)
+        if self.segue_pela_tarefa(sessao_id, em, false) {
+            let s = self.sessoes.get_mut(sessao_id).expect("sessao existe");
+            s.ultimo_evento = em;
+            out.push(Mudanca::Sessao(s.clone()));
+            return out;
+        }
+        let fechou = self.fechar_sessao(sessao_id, em, MotivoFim::Interrompida, true);
+        if !fechou.is_empty() {
+            self.fechou_no_stop.insert(sessao_id.to_string(), em);
+        }
+        out.extend(fechou);
         let s = self.sessoes.get_mut(sessao_id).expect("sessao existe");
         s.estado = EstadoSessao::EsperandoVoce;
         s.terminou_em = Some(em);
@@ -355,15 +409,18 @@ impl Motor {
     }
 
     /// Sessoes trabalhando sem evento ha `sessao_parada_ms` viram `Parada`; o trecho fecha no ultimo evento.
+    /// Antes, o fim das que uma tarefa em segundo plano segurava (spec 035, `por_tarefa_vencida`):
+    /// a regra dos 10 min nao corta o trecho delas.
     pub(crate) fn sessoes_sem_evento(&mut self, agora: Ms) -> Vec<Mudanca> {
+        let mut out = self.por_tarefa_vencida(agora);
         let limite = self.cfg.sessao_parada_ms;
         let paradas: Vec<String> = self
             .sessoes
             .values()
             .filter(|s| s.estado == EstadoSessao::Trabalhando && agora - s.ultimo_evento >= limite)
+            .filter(|s| !self.por_tarefa.contains_key(&s.id))
             .map(|s| s.id.clone())
             .collect();
-        let mut out = vec![];
         for id in paradas {
             let fim = self.sessoes[&id].ultimo_evento;
             out.extend(self.fechar_sessao(&id, fim, MotivoFim::SessaoParou, false));
@@ -645,7 +702,7 @@ mod testes {
         ]
     }
     fn ev(evento: &str, sessao: &str, cwd: &str, t: Ms) -> EventoHook {
-        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None }
+        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: cwd.into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false }
     }
     fn trechos(v: &[Mudanca]) -> Vec<Mudanca> {
         v.iter().filter(|m| matches!(m, Mudanca::Abriu { .. } | Mudanca::Fechou { .. })).cloned().collect()

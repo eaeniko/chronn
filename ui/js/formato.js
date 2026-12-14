@@ -501,7 +501,8 @@ export function rotuloDeLink(s) {
  * idioma de agora (`TEXTOS.situacao`). As chaves: trabalhando, lendo, escrevendo (o foco na caixa
  * de mensagem da conversa lida: conta como leitura), esperando, reuniao (a reunião manual 👥: vem
  * na frente das outras), reuniao_claude (com o Claude trabalhando junto), manual (o ▶ manual,
- * rodada 13) e segundo_plano (o turno terminou com uma tarefa em segundo plano: não conta tempo).
+ * rodada 13), tarefa (o turno acabou, mas uma tarefa do Claude em segundo plano segue contando;
+ * spec 035) e segundo_plano (a sessão espera você com uma tarefa em segundo plano: não conta tempo).
  */
 export const SITUACAO = new Proxy(
   {},
@@ -510,6 +511,21 @@ export const SITUACAO = new Proxy(
     has: (_, k) => k in TEXTOS.situacao,
   },
 );
+
+/**
+ * A dica da etiqueta "tarefa rodando" (spec 035): desde quando e até quando a tarefa conta no
+ * máximo (`tarefa_desde`, `tarefa_ate`); depois da notificação de fim, até o Claude responder a ela.
+ */
+export function dicaDaTarefa(t) {
+  if (t?.tarefa_desde === null || t?.tarefa_desde === undefined) return null;
+  // a hora do relógio ("10:12")
+  const hora = (ms) => {
+    const d = new Date(ms);
+    return `${dois(d.getHours())}:${dois(d.getMinutes())}`;
+  };
+  const desde = hora(t.tarefa_desde);
+  return t.tarefa_ate ? TEXTOS.dicaTarefa(desde, hora(t.tarefa_ate)) : TEXTOS.dicaTarefaAcabou(desde);
+}
 
 /** A situação é um lembrete (o timer parado com uma sessão que espera você, ou em segundo plano)? */
 export const ehLembrete = (s) => s === 'esperando' || s === 'segundo_plano';
@@ -540,7 +556,8 @@ const SEGUNDA = new Proxy(
  * segundo plano"...), porque o fim do Claude não pausa o manual e o aviso não pode se perder. Sem
  * o manual, a situação de sempre, numa parte só (`forma` "curta" ou "longa"). O lembrete
  * ("esperando você", "segundo plano") some depois de `limiteMin` (o tempo de cada lugar).
- * { p1: { k, texto }, p2: { k, texto } | null, texto } ou nulo sem nada para mostrar.
+ * { p1: { k, texto }, p2: { k, texto } | null, texto, dica? } ou nulo sem nada para mostrar. A
+ * `dica` (spec 035) vem com a "tarefa rodando": desde quando e até quando.
  */
 export function etiquetaComposta(t, agora, limiteMin, forma = 'curta') {
   const manual = t?.manual_atividade_id !== null && t?.manual_atividade_id !== undefined;
@@ -559,15 +576,17 @@ export function etiquetaComposta(t, agora, limiteMin, forma = 'curta') {
     const pausado = TEXTOS.pausado;
     return { p1: { k: 'pausado', texto: pausado }, p2, texto: p2 ? `${pausado} · ${p2.texto}` : pausado };
   }
+  // a "tarefa rodando" leva a dica com desde quando e até quando (spec 035)
+  const comDica = (e) => (claude === 'tarefa' ? { ...e, dica: dicaDaTarefa(t) ?? e.texto } : e);
   if (manual) {
     const p1 = t.manual_atividade_id === REUNIAO ? { k: 'reuniao', texto: TEXTOS.reuniaoMin } : { k: 'manual', texto: TEXTOS.manual };
     const p2 = claude ? { k: claude, texto: SEGUNDA[claude] } : null;
     // spec 009: "▶ ligado · lendo"
-    return { p1, p2, texto: p2 ? `${p1.texto} · ${p2.texto}` : p1.texto };
+    return comDica({ p1, p2, texto: p2 ? `${p1.texto} · ${p2.texto}` : p1.texto });
   }
   if (!claude) return null;
   const texto = SITUACAO[claude][forma];
-  return { p1: { k: claude, texto }, p2: null, texto };
+  return comDica({ p1: { k: claude, texto }, p2: null, texto });
 }
 
 /** A situação para mostrar num lugar com o tempo `limiteMin` (o lembrete vencido some). */
@@ -653,7 +672,67 @@ export function avisoDaLeituraApp(l, avisada, diaInicio) {
   if (l?.estado !== 'falhando' || l.desde === null || l.desde === undefined) return null;
   const chave = String(l.desde);
   if (chave === avisada) return null;
-  return { chave, texto: TEXTOS.avisoLeituraApp(horaDoDia(l.desde, diaInicio)) };
+  return { chave, texto: TEXTOS.avisoLeituraApp(quandoDaFalha(l.desde, diaInicio)) };
+}
+
+/**
+ * Spec 034: o instante de "falhando desde": só a hora, se é do dia de hoje (desde `diaInicio`); de
+ * antes (a falha agora continua depois de reabrir o Chronn), "ontem 14:20" ou "13/12 15:02".
+ */
+export function quandoDaFalha(ms, diaInicio) {
+  const hora = horaDoDia(ms, diaInicio);
+  if (ms >= diaInicio) return hora;
+  const dias = Math.ceil((diaInicio - ms) / (24 * H));
+  if (dias <= 1) return TEXTOS.ontemHora(hora);
+  // o meio daquele dia, para a data não depender do fuso
+  return `${dataCurta(new Date(diaInicio - dias * 24 * H + 12 * H), false)} ${hora}`;
+}
+
+/** Spec 036: o nome do lugar dos hooks nos textos ("Windows" ou o nome da distro). */
+export const nomeDoLugar = (lugar) => (lugar === 'windows' ? TEXTOS.lugarWindows : String(lugar ?? ''));
+
+/**
+ * Spec 036: os avisos dos hooks no dock ainda não mostrados (`vistos`: as chaves já mostradas),
+ * na ordem: `{ chave, texto, lugar, tipo }`. `tipo`: "pergunta" (os hooks saíram e o Chronn não vai
+ * religar sozinho: "Religar" e "Religar sempre sozinho"), "antigos" (os hooks de outra versão, que
+ * só o clique atualiza, decisão 15: só o "Religar"), "briga" e "falhou" (a escrita que falhou, ou o
+ * WSL que não respondeu: com o "Religar"), "problema" (link ou JSON inválido: com o "Entendi") ou
+ * "religado" (religados sozinhos: sem botão). Uma vez por saída: a chave é o lugar, o "desde", o
+ * problema e se são de outra versão. O lugar que o Chronn vai religar sozinho daqui a pouco não
+ * pergunta: avisa quando religar.
+ */
+export function avisosDosHooks(s, vistos) {
+  const out = [];
+  const textoDoProblema = { link: TEXTOS.hooksLink, invalido: TEXTOS.hooksInvalido, briga: TEXTOS.hooksBriga };
+  for (const f of s?.hooks_fora ?? []) {
+    if (f.religa_sozinho) continue;
+    // os antigos que o kit tirou de vez são outra conversa (spec 036, revisão M4)
+    const chave = `fora:${f.lugar}:${f.desde}:${f.problema ?? ''}${f.antigos ? ':antigos' : ''}`;
+    if (vistos.has(chave)) continue;
+    const l = nomeDoLugar(f.lugar);
+    const p = f.problema;
+    // a briga e a falha (a escrita, ou o WSL que não respondeu) oferecem "Religar"; link e JSON
+    // inválido, só "Entendi" (o Chronn não mexe)
+    // os de outra versão só mudam com o clique (decisão 15): o "Religar sempre sozinho" não vale
+    const tipo = !p ? (f.antigos ? 'antigos' : 'pergunta') : p === 'briga' || p === 'falhou' ? p : 'problema';
+    const sairam = f.antigos ? TEXTOS.hooksDeOutraVersao : TEXTOS.hooksSairam;
+    const texto = !p ? sairam(l) : (textoDoProblema[p] ?? TEXTOS.hooksFalhou)(l);
+    out.push({ chave, texto, lugar: f.lugar, tipo });
+  }
+  for (const r of s?.hooks_religados ?? []) {
+    const chave = `religado:${r.lugar}:${r.em}`;
+    if (vistos.has(chave)) continue;
+    out.push({ chave, texto: TEXTOS.hooksReligados(nomeDoLugar(r.lugar), horaDoDia(r.em, s.dia_inicio)), lugar: r.lugar, tipo: 'religado' });
+  }
+  return out;
+}
+
+/** Spec 036: a última vez que os hooks foram religados (Ajustes → Claude Code). */
+export function ultimaVezDosHooks(cfg, diaInicio) {
+  const ms = cfg?.hooks_religados_em;
+  if (ms === null || ms === undefined) return TEXTOS.religadosNunca;
+  const quando = ms >= diaInicio ? TEXTOS.hojeAs(horaDoDia(ms, diaInicio)) : quandoDaFalha(ms, diaInicio);
+  return TEXTOS.religadosUltima(nomeDoLugar(cfg.hooks_religados_onde), quando);
 }
 
 /** "09:12": hora local do instante, contada da meia-noite `diaInicio`. */

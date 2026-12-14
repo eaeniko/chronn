@@ -70,7 +70,7 @@ pub struct ChatVisto {
 
 /// O evento sintético de uma conversa do Chat (sem pasta).
 fn evento_do_chat(evento: &str, sessao: &str, t: Ms) -> EventoHook {
-    EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: String::new(), transcript: None, notificacao: None, origem: Some(ORIGEM_CHAT.into()), conta: None }
+    EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: String::new(), transcript: None, notificacao: None, origem: Some(ORIGEM_CHAT.into()), conta: None, aviso_de_tarefa: false }
 }
 
 fn chave(titulo: &str) -> String {
@@ -295,6 +295,7 @@ mod testes {
             notificacao: None,
             origem: Some(origem.into()),
             conta: conta.map(str::to_string),
+            aviso_de_tarefa: false,
         };
         // sem nenhuma conta do app: a conversa do Chat fica sem conta
         m.amostra(&le(h(8, 30), "antes", "Antes"));

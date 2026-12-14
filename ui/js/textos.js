@@ -289,6 +289,7 @@ const PT = {
   soAtividade: (nome) => `Só ${nome}`,
   desdeHoje: (hora) => `desde hoje ${hora}`,
   desdeOntem: (hora) => `desde ontem ${hora}`,
+  ontemHora: (hora) => `ontem ${hora}`,
   desdeData: (data, hora) => `desde ${data} ${hora}`,
   tempoContado: (t) => `tempo contado ${t}`,
   ajustes: (t, nomes) => `ajustes ${t} (${nomes})`,
@@ -317,6 +318,8 @@ const PT = {
     reuniao_claude: { curta: 'reunião + Claude', longa: 'reunião + Claude' },
     manual: { curta: '▶ ligado', longa: 'você deu ▶' },
     segundo_plano: { curta: 'segundo plano', longa: 'segundo plano' },
+    /** Spec 035: o turno acabou, mas uma tarefa do Claude em segundo plano segue contando. */
+    tarefa: { curta: 'tarefa rodando', longa: 'Claude: tarefa rodando' },
   },
   /** O estado do Claude como segunda parte da etiqueta do ▶ ("▶ ligado · lendo"). */
   situacaoSegunda: {
@@ -325,6 +328,7 @@ const PT = {
     escrevendo: 'escrevendo',
     esperando: 'esperando você',
     segundo_plano: 'segundo plano',
+    tarefa: 'tarefa rodando',
   },
   pausado: 'pausado',
   manual: '▶ ligado',
@@ -344,6 +348,10 @@ const PT = {
   dicaLembretePausado: (nome) => `${nome}: pausado. ▶ para retomar.`,
   dicaLembreteSegundoPlano: (nome) =>
     `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ■ para encerrar.`,
+  /** Spec 035: a dica da etiqueta "tarefa rodando" (até o teto da tarefa, ou até o turno que ela acordou). */
+  dicaTarefa: (desde, ate) =>
+    `Uma tarefa do Claude em segundo plano segue rodando desde ${desde}. Conta até ela terminar, no máximo até ${ate}.`,
+  dicaTarefaAcabou: (desde) => `Uma tarefa do Claude em segundo plano rodou desde ${desde}. Conta até o Claude responder a ela.`,
   dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na conversa, ou ■ para encerrar.`,
   // ---- cartoes.js e foco.js ----
   destinoCard: (r) => `card: ${r}`,
@@ -558,6 +566,23 @@ const PT = {
   leituraAppDica:
     'O Chronn não está vendo a conversa aberta no app do Claude, e a leitura dele não conta. Os números ficam em diagnostico-leitura.json, na pasta de dados do Chronn, sem títulos nem textos.',
   avisoLeituraApp: (hora) => `O Chronn não vê a conversa no app do Claude desde ${hora}: a leitura dele não está contando. Mais nos Ajustes, em Claude Code.`,
+  // spec 036: os hooks que voltam sozinhos (o aviso no dock e os Ajustes)
+  lugarWindows: 'Windows',
+  hooksSairam: (l) => `Os hooks saíram do settings.json do ${l}: as sessões de lá não contam.`,
+  hooksDeOutraVersao: (l) => `Os hooks do Chronn no ${l} são de outra versão: algumas sessões de lá podem não contar.`,
+  religar: 'Religar',
+  religarSempre: 'Religar sempre sozinho',
+  hooksReligados: (l, hora) => `Hooks religados no ${l} às ${hora}`,
+  hooksLink: (l) => `O settings.json do ${l} é um link simbólico: o Chronn não mexe nele, e as sessões de lá não contam.`,
+  hooksInvalido: (l) => `O settings.json do ${l} não é um JSON válido: o Chronn não mexe nele, e as sessões de lá não contam.`,
+  hooksFalhou: (l) => `Não deu para religar os hooks no ${l}: as sessões de lá não contam.`,
+  hooksBriga: (l) => `Outro programa está tirando os hooks do ${l}: o Chronn parou de religar sozinho ali.`,
+  religarHooks: 'Religar os hooks sozinho',
+  religarHooksDica:
+    'Quando outro programa tirar os hooks do Chronn do settings.json do Windows ou de uma distro ligada, o Chronn os liga de novo em alguns segundos e avisa no dock.',
+  religadosUltima: (l, quando) => `Última vez: ${l}, ${quando}.`,
+  religadosNunca: 'Ainda não precisou.',
+  hojeAs: (hora) => `hoje às ${hora}`,
   pastasSecaoDica: 'Para projetos pessoais, por exemplo.',
   corteDoDia: 'Corte do dia',
   corteDica: 'O trabalho antes deste horário conta para o dia anterior.',
@@ -1232,6 +1257,7 @@ const EN = {
   soAtividade: (nome) => `Only ${nome}`,
   desdeHoje: (hora) => `since today ${hora}`,
   desdeOntem: (hora) => `since yesterday ${hora}`,
+  ontemHora: (hora) => `yesterday ${hora}`,
   desdeData: (data, hora) => `since ${data} ${hora}`,
   tempoContado: (t) => `time counted ${t}`,
   ajustes: (t, nomes) => `adjustments ${t} (${nomes})`,
@@ -1255,6 +1281,7 @@ const EN = {
     reuniao_claude: { curta: 'meeting + Claude', longa: 'meeting + Claude' },
     manual: { curta: '▶ on', longa: 'you pressed ▶' },
     segundo_plano: { curta: 'background', longa: 'background' },
+    tarefa: { curta: 'task running', longa: 'Claude: task running' },
   },
   situacaoSegunda: {
     trabalhando: 'Claude',
@@ -1262,6 +1289,7 @@ const EN = {
     escrevendo: 'writing',
     esperando: 'waiting for you',
     segundo_plano: 'background',
+    tarefa: 'task running',
   },
   pausado: 'paused',
   manual: '▶ on',
@@ -1280,6 +1308,8 @@ const EN = {
   dicaLembretePausado: (nome) => `${nome}: paused. ▶ to resume.`,
   dicaLembreteSegundoPlano: (nome) =>
     `${nome}: a background task is still running; Claude continues when it finishes. ■ to end.`,
+  dicaTarefa: (desde, ate) => `A Claude background task has been running since ${desde}. It counts until it ends, at most until ${ate}.`,
+  dicaTarefaAcabou: (desde) => `A Claude background task ran from ${desde}. It counts until Claude answers it.`,
   dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the conversation, or ■ to end.`,
   // ---- cartoes.js and foco.js ----
   destinoCard: (r) => `Zoho card: ${r}`,
@@ -1491,6 +1521,23 @@ const EN = {
   leituraAppDica:
     'Chronn can’t see the open conversation in the Claude app, so reading there isn’t counted. The numbers are in diagnostico-leitura.json, in Chronn’s data folder, with no titles or text.',
   avisoLeituraApp: (hora) => `Chronn can’t see the conversation in the Claude app since ${hora}: reading there isn’t being counted. More in Settings, under Claude Code.`,
+  // spec 036
+  lugarWindows: 'Windows',
+  hooksSairam: (l) => `The hooks left the settings.json in ${l}: sessions there don’t count.`,
+  hooksDeOutraVersao: (l) => `Chronn’s hooks in ${l} are from another version: some sessions there may not count.`,
+  religar: 'Reconnect',
+  religarSempre: 'Always reconnect automatically',
+  hooksReligados: (l, hora) => `Hooks reconnected in ${l} at ${hora}`,
+  hooksLink: (l) => `The settings.json in ${l} is a symbolic link: Chronn won’t touch it, and sessions there don’t count.`,
+  hooksInvalido: (l) => `The settings.json in ${l} isn’t valid JSON: Chronn won’t touch it, and sessions there don’t count.`,
+  hooksFalhou: (l) => `Couldn’t reconnect the hooks in ${l}: sessions there don’t count.`,
+  hooksBriga: (l) => `Another program keeps removing the hooks in ${l}: Chronn stopped reconnecting them there.`,
+  religarHooks: 'Reconnect the hooks automatically',
+  religarHooksDica:
+    'When another program removes Chronn’s hooks from the settings.json in Windows or in a connected distro, Chronn puts them back within a few seconds and tells you in the dock.',
+  religadosUltima: (l, quando) => `Last time: ${l}, ${quando}.`,
+  religadosNunca: 'Not needed yet.',
+  hojeAs: (hora) => `today at ${hora}`,
   pastasSecaoDica: 'For personal projects, for example.',
   corteDoDia: 'Day cutoff',
   corteDica: 'Work before this time counts toward the previous day.',

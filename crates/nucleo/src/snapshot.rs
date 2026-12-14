@@ -46,6 +46,12 @@ pub struct Snapshot {
     /// (`Nucleo::snapshot`); o núcleo não olha o WSL.
     #[serde(default)]
     pub wsl_sem_hooks: Vec<String>,
+    /// Os lugares ligados (o Windows, as distros da lista) com os hooks fora do `settings.json`
+    /// agora (spec 036): o dock avisa uma vez por saída e pergunta, ou diz o problema. O app
+    /// preenche (`Nucleo::snapshot`), com os vigias.
+    pub hooks_fora: Vec<crate::religar::HookFora>,
+    /// Os hooks religados sozinhos há pouco (spec 036): o dock avisa uma vez, sem pergunta.
+    pub hooks_religados: Vec<crate::religar::HookReligado>,
     /// A leitura no app do Claude (spec 001): "ok", "falhando" desde quando, ou "sem_uso". O app
     /// preenche (`Nucleo::snapshot`), com o diagnóstico do laço.
     #[serde(default)]
@@ -158,11 +164,16 @@ pub struct TimerDto {
     /// O que o timer está fazendo, para a etiqueta: `"reuniao"` (a reunião manual, 👥),
     /// `"trabalhando"` (Claude trabalhando), `"lendo"` (você lendo a conversa), `"escrevendo"`
     /// (você escrevendo nela; conta como leitura), `"manual"` (o ▶ rodando; rodada 13),
-    /// `"esperando"` (o Claude terminou tudo e a sessão espera você) ou `"segundo_plano"` (a
-    /// sessão terminou o turno com uma tarefa em segundo plano ainda rodando; rodada 13). Os dois
-    /// últimos valem até a virada do dia; cada lugar da tela corta pelo tempo dele
-    /// (`espera_ultima` e os Ajustes "Esperando você").
+    /// `"tarefa"` (o turno do Claude acabou, mas uma tarefa dele em segundo plano segue contando;
+    /// spec 035), `"esperando"` (o Claude terminou tudo e a sessão espera você) ou
+    /// `"segundo_plano"` (a sessão espera você com uma tarefa em segundo plano ainda rodando, sem
+    /// contar: o ⏸ soltou o trecho; rodada 13). Os dois últimos valem até a virada do dia; cada
+    /// lugar da tela corta pelo tempo dele (`espera_ultima` e os Ajustes "Esperando você").
     pub situacao: Option<String>,
+    /// Com a situação `"tarefa"` (spec 035): desde quando o trecho segue só pela tarefa (o fim do
+    /// turno) e até quando ela conta no máximo (o teto; nulo depois da notificação de fim).
+    pub tarefa_desde: Option<Ms>,
+    pub tarefa_ate: Option<Ms>,
     /// Desde quando uma sessão do timer espera você (o `terminou_em` mais antigo entre as que
     /// esperam): ordena os lembretes do dock.
     pub espera_desde: Option<Ms>,
@@ -170,7 +181,7 @@ pub struct TimerDto {
     /// a tela some com o lembrete depois do tempo configurado a partir dele.
     pub espera_ultima: Option<Ms>,
     /// O que o Claude está fazendo no timer, sem olhar o ▶ e a reunião manuais (rodada 14):
-    /// `"trabalhando"`, `"lendo"`, `"escrevendo"`, `"esperando"` ou `"segundo_plano"`. Com o
+    /// `"trabalhando"`, `"tarefa"`, `"lendo"`, `"escrevendo"`, `"esperando"` ou `"segundo_plano"`. Com o
     /// manual rodando, a tela junta os dois ("manual + esperando você").
     pub situacao_claude: Option<String>,
     /// O ⏸ (ou a inatividade) parou o play manual do timer neste instante, e ele segue parado
@@ -375,7 +386,7 @@ fn situacao(motor: &Motor, timer_id: i64, origens: &[Origem], reuniao: bool, dia
     let claude = situacao_claude(motor, timer_id, origens, dia_inicio, agora);
     let s = if reuniao {
         "reuniao"
-    } else if matches!(claude.as_deref(), Some("trabalhando" | "lendo" | "escrevendo")) {
+    } else if matches!(claude.as_deref(), Some("trabalhando" | "tarefa" | "lendo" | "escrevendo")) {
         return claude;
     } else if origens.contains(&Origem::Manual) {
         "manual"
@@ -385,14 +396,15 @@ fn situacao(motor: &Motor, timer_id: i64, origens: &[Origem], reuniao: bool, dia
     Some(s.to_string())
 }
 
-/// O que o Claude está fazendo no timer, sem os manuais (rodada 14): trabalhando, a leitura (ou a
-/// escrita) e, com o timer sem nada disso, as sessões que esperam você ("esperando" vence
+/// O que o Claude está fazendo no timer, sem os manuais (rodada 14): trabalhando (ou "tarefa",
+/// com todos os trechos abertos seguindo só por uma tarefa em segundo plano; spec 035), a leitura
+/// (ou a escrita) e, com o timer sem nada disso, as sessões que esperam você ("esperando" vence
 /// "segundo_plano").
 fn situacao_claude(motor: &Motor, timer_id: i64, origens: &[Origem], dia_inicio: Ms, agora: Ms) -> Option<String> {
     let esperam: Vec<&Sessao> =
         motor.sessoes.values().filter(|s| s.timer_id == Some(timer_id) && espera_na_tela(motor, s, dia_inicio)).collect();
     let s = if origens.contains(&Origem::Claude) {
-        "trabalhando"
+        if motor.tarefa_no_timer(timer_id, agora).is_some() { "tarefa" } else { "trabalhando" }
     } else if origens.contains(&Origem::Leitura) {
         // só há uma leitura aberta por vez: a escrita é nela
         if motor.escrevendo_agora() { "escrevendo" } else { "lendo" }
@@ -889,6 +901,8 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma) -> rusqlite
             rodando: !origens.is_empty(),
             motivo: motivo(&origens, motor.escrevendo_agora(), reuniao),
             situacao: situacao(motor, t.id, &origens, reuniao, dia_inicio, agora),
+            tarefa_desde: motor.tarefa_no_timer(t.id, agora).map(|(d, _)| d),
+            tarefa_ate: motor.tarefa_no_timer(t.id, agora).and_then(|(_, a)| a),
             espera_desde: motor
                 .sessoes
                 .values()
@@ -1050,6 +1064,8 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma) -> rusqlite
         config: banco.config_app()?,
         idioma: i.codigo().to_string(),
         wsl_sem_hooks: vec![],
+        hooks_fora: vec![],
+        hooks_religados: vec![],
         leitura_app: Default::default(),
         escondidos_hoje,
         contas: contas
@@ -1181,6 +1197,7 @@ mod testes {
             notificacao: None,
             origem: None,
             conta: None,
+            aviso_de_tarefa: false,
         };
         let mud = m.evento(&ev);
         b.aplicar(&mud).unwrap();
@@ -1336,7 +1353,7 @@ mod testes {
         assert_eq!(s.atividades.iter().map(|a| a.nome.as_str()).collect::<Vec<_>>(), ["Trabalho", "Reunião", "Estudo"]);
         // o Claude trabalhando junto: a reunião segue na frente
         m.regras_pasta = vec![RegraPasta { id: 1, pasta: "G:\\Cliente A".into(), timer_id: t }];
-        let ev = EventoHook { t: h(9, 40), evento: "UserPromptSubmit".into(), sessao: "s1".into(), cwd: "G:\\Cliente A".into(), transcript: None, notificacao: None, origem: None, conta: None };
+        let ev = EventoHook { t: h(9, 40), evento: "UserPromptSubmit".into(), sessao: "s1".into(), cwd: "G:\\Cliente A".into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false };
         b.aplicar(&m.evento(&ev)).unwrap();
         let s = montar(&b, &m, h(9, 45)).unwrap();
         let cliente_a = s.grupos.iter().flat_map(|g| &g.timers).find(|x| x.id == t).unwrap();
@@ -1469,7 +1486,7 @@ mod testes {
     }
 
     fn ev(t: Ms, evento: &str, sessao: &str) -> EventoHook {
-        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: "G:\\Projeto A".into(), transcript: None, notificacao: None, origem: None, conta: None }
+        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd: "G:\\Projeto A".into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false }
     }
     fn situacao_de(s: &Snapshot, id: i64) -> Option<String> {
         s.grupos.iter().flat_map(|g| &g.timers).find(|t| t.id == id).unwrap().situacao.clone()
@@ -1502,6 +1519,31 @@ mod testes {
         // escrever nela: trabalhando de novo
         b.aplicar(&m.evento(&ev(h(9, 30), "UserPromptSubmit", "s1"))).unwrap();
         assert_eq!(situacao_de(&montar(&b, &m, h(9, 31)).unwrap(), t).as_deref(), Some("trabalhando"));
+    }
+
+    #[test]
+    fn situacao_tarefa_rodando_conta_e_diz_desde_e_ate_quando() {
+        use crate::motor::TarefaQueConta;
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Projeto A", "#c00").unwrap();
+        let mut m = motor(h(9, 0));
+        m.regras_pasta = vec![RegraPasta { id: 1, pasta: "G:\\Projeto A".into(), timer_id: t }];
+        b.aplicar(&m.evento(&ev(h(9, 0), "UserPromptSubmit", "s1"))).unwrap();
+        // um subagente lançado às 9:02 (até as 11:02 no máximo); o turno acaba às 9:08
+        let tarefa = TarefaQueConta { lancada: h(9, 2), teto: h(11, 2), terminou: None, subagente: true };
+        b.aplicar(&m.definir_tarefas(std::collections::BTreeMap::from([("s1".to_string(), vec![tarefa])]), h(9, 3))).unwrap();
+        b.aplicar(&m.evento(&ev(h(9, 8), "Stop", "s1"))).unwrap();
+        let s = montar(&b, &m, h(9, 30)).unwrap();
+        let timer = &s.grupos[0].timers[0];
+        assert!(timer.rodando, "a tarefa conta");
+        assert_eq!((timer.situacao.as_deref(), timer.situacao_claude.as_deref()), (Some("tarefa"), Some("tarefa")));
+        assert_eq!((timer.tarefa_desde, timer.tarefa_ate), (Some(h(9, 8)), Some(h(11, 2))));
+        assert_eq!(timer.motivo.as_deref(), Some("claude"));
+        // outra sessão trabalhando de verdade no timer: "trabalhando"
+        b.aplicar(&m.evento(&ev(h(9, 31), "UserPromptSubmit", "s2"))).unwrap();
+        let s = montar(&b, &m, h(9, 32)).unwrap();
+        assert_eq!(situacao_de(&s, t).as_deref(), Some("trabalhando"));
+        assert_eq!(s.grupos[0].timers[0].tarefa_desde, None);
     }
 
     #[test]
@@ -1686,6 +1728,7 @@ mod testes {
             notificacao: None,
             origem: Some("cli".into()),
             conta: Some(conta.into()),
+            aviso_de_tarefa: false,
         };
         b.aplicar(&m.evento(&ev)).unwrap();
         let de_conta = |s: &Snapshot| s.perguntas.iter().filter(|p| p.tipo == "conta_nova").cloned().collect::<Vec<_>>();
@@ -1734,6 +1777,7 @@ mod testes {
             notificacao: None,
             origem: Some("cli".into()),
             conta: None,
+            aviso_de_tarefa: false,
         };
         m.evento(&ev(h(9, 0), "UserPromptSubmit", "D:\\Projetos"));
         let s = montar(&b, &m, h(9, 0)).unwrap();

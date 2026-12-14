@@ -1001,9 +1001,18 @@ pub fn hooks_previa() -> Result<String, String> {
     previa_em(&caminho_settings()?, &comando_hook())
 }
 
-/// Instala (ou atualiza) os hooks. Antes, garante a cópia do hook que eles vão chamar.
+/// Instala (ou atualiza) os hooks. Antes, garante a cópia do hook que eles vão chamar. Spec 036:
+/// o Windows passa a ser um lugar ligado pela pessoa (o religar vale ali), e a briga sai.
 #[tauri::command(rename_all = "snake_case")]
-pub fn hooks_instalar() -> Result<String, String> {
+pub fn hooks_instalar(estado: State<'_, Estado>) -> Result<String, String> {
+    let copia = instalar_hooks_do_windows()?;
+    let mut n = trava(&estado);
+    n.guardar_dock(|c| c.hooks_windows_ligados = true)?;
+    n.hooks.religou(nucleo::religar::LUGAR_WINDOWS, agora_ms(), false);
+    Ok(copia)
+}
+
+fn instalar_hooks_do_windows() -> Result<String, String> {
     // o perfil de teste não copia o exe do hook: o Claude Code dele é simulado (rodada 17)
     if !crate::perfil::e_teste() {
         if let Err(e) = copiar_hook() {
@@ -1161,8 +1170,20 @@ pub fn pasta_do_perfil_teste(pasta: &Path) -> bool {
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn hooks_remover(estado: State<'_, Estado>) -> Result<Snapshot, String> {
-    hooks_claude::desinstalar(&caminho_settings()?)?;
+    remover_hooks_do_windows(&estado, &caminho_settings()?)?;
     trava(&estado).snapshot(agora_ms())
+}
+
+/// O "Remover" do Windows (spec 036): tirados pela pessoa, nunca voltam sozinhos. A marca sai
+/// antes dos hooks (revisão M3): se a gravação dela falhar, nada é tirado; se tirar os hooks
+/// falhar, o religar sozinho também não os põe de volta.
+pub fn remover_hooks_do_windows(estado: &Estado, caminho: &Path) -> Result<(), String> {
+    {
+        let mut n = trava(estado);
+        n.guardar_dock(|c| c.hooks_windows_ligados = false)?;
+        n.hooks.manter(|l| l != nucleo::religar::LUGAR_WINDOWS);
+    }
+    hooks_claude::desinstalar(caminho).map(|_| ())
 }
 
 // ---- arquivados e apagar (spec 004) ----

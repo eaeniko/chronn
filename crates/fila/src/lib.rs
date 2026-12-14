@@ -23,6 +23,26 @@ pub struct EventoHook {
     /// 16 caracteres hexadecimais). O id da conta nunca sai do hook.
     #[serde(default)]
     pub conta: Option<String>,
+    /// O `UserPromptSubmit` do turno que a notificação de uma tarefa em segundo plano acordou (spec
+    /// 035, decisão 13): o hook marca só o sim, pelo começo do `prompt` (`e_aviso_de_tarefa`), sem
+    /// guardar texto nenhum. Esse turno não desfaz o ⏸ nem o ■. Ausente na fila de antes: não.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aviso_de_tarefa: bool,
+}
+
+/// Os começos do `prompt` do turno que uma tarefa em segundo plano acordou: a notificação do fim
+/// (`<task-notification>`, no terminal) e o retorno do subagente no app do Claude
+/// (`<agent-message …>`, que vem antes da notificação e acorda o turno).
+const AVISOS_DE_TAREFA: [&str; 2] = ["<task-notification>", "<agent-message "];
+/// A linha que o app do Claude põe antes do `<agent-message …>` na conversa.
+const ANTES_DO_RETORNO: &str = "Another Claude session sent a message:";
+
+/// O `prompt` é o aviso de uma tarefa em segundo plano, e não uma mensagem sua? Só o começo é
+/// olhado, e nada dele sai daqui.
+pub fn e_aviso_de_tarefa(prompt: &str) -> bool {
+    let p = prompt.trim_start();
+    let p = p.strip_prefix(ANTES_DO_RETORNO).map_or(p, |r| r.trim_start());
+    AVISOS_DE_TAREFA.iter().any(|a| p.starts_with(a))
 }
 
 /// O resumo da conta do Claude que vai no evento (rodada 28): o id sem os espaços e em
@@ -95,6 +115,8 @@ pub fn linha_do_evento(
 ) -> Option<String> {
     let texto = |k: &str| entrada.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let evento = texto("hook_event_name").filter(|s| !s.is_empty())?;
+    // só o sim ou o não: o `prompt` não sai daqui (decisão 13)
+    let aviso_de_tarefa = evento == "UserPromptSubmit" && entrada.get("prompt").and_then(|v| v.as_str()).is_some_and(e_aviso_de_tarefa);
     let sessao = texto("session_id").filter(|s| !s.is_empty())?;
     let cwd = texto("cwd").unwrap_or_default();
     if pasta_ignorada(&cwd, ignoradas) {
@@ -109,6 +131,7 @@ pub fn linha_do_evento(
         notificacao: texto("notification_type"),
         origem: origem_valida(origem),
         conta: resumo_da_conta(conta),
+        aviso_de_tarefa,
     };
     let mut l = serde_json::to_string(&ev).ok()?;
     l.push('\n');
@@ -240,6 +263,34 @@ mod testes {
         // a linha antiga, sem a conta, ainda é lida
         let velha: EventoHook = serde_json::from_str(linha(1).trim()).unwrap();
         assert_eq!(velha.conta, None);
+    }
+
+    /// Decisão 13: o turno que a notificação de uma tarefa acordou é marcado só com um sim, sem
+    /// texto; a mensagem sua, outro evento e a linha de antes, não.
+    #[test]
+    fn o_aviso_de_tarefa_e_so_um_sim() {
+        let marca = |evento: &str, prompt: &str| -> (bool, String) {
+            let e = serde_json::json!({"hook_event_name": evento, "session_id":"s1","cwd":"G:\\Projeto","prompt": prompt});
+            let l = linha_do_evento(&e, 1, &[], None, None).unwrap();
+            (serde_json::from_str::<EventoHook>(l.trim()).unwrap().aviso_de_tarefa, l)
+        };
+        let (sim, l) = marca("UserPromptSubmit", "<task-notification>\n<task-id>b1x</task-id>\n<summary>segredo</summary>");
+        assert!(sim);
+        assert!(!l.contains("segredo") && !l.contains("b1x") && !l.contains("task-"), "nada do texto: {l}");
+        assert!(marca("UserPromptSubmit", "\n  <agent-message from=\"a1\">\nrelatório").0, "o retorno do subagente no app do Claude");
+        assert!(marca("UserPromptSubmit", "Another Claude session sent a message:\n<agent-message from=\"a1\">").0, "com a linha de antes");
+        let outra_sessao = "Another Claude session sent a message:\n<cross-session-message from=\"x\">";
+        for seu in ["revisa o <task-notification> de ontem", "<agent-messages>", "oi", "", outra_sessao, "Another Claude session sent a message:"] {
+            let (nao, l) = marca("UserPromptSubmit", seu);
+            assert!(!nao, "{seu:?}");
+            assert!(!l.contains("aviso_de_tarefa"), "o não nem vai para a fila: {l}");
+        }
+        assert!(!marca("Stop", "<task-notification>").0, "só no UserPromptSubmit");
+        let sem_prompt = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"G:\\P"});
+        let l = linha_do_evento(&sem_prompt, 1, &[], None, None).unwrap();
+        assert!(!serde_json::from_str::<EventoHook>(l.trim()).unwrap().aviso_de_tarefa);
+        // a linha de antes, sem o campo, é lida como não
+        assert!(!serde_json::from_str::<EventoHook>(linha(1).trim()).unwrap().aviso_de_tarefa);
     }
 
     #[test]

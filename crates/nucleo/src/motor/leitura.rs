@@ -31,6 +31,18 @@ pub enum Conversa {
     /// App do Claude, uma conversa do Chat (rodada 27): o id (do endereco) e o titulo. A sessao e
     /// achada pelo id (`chat:<id>`), nao pelo nome.
     Chat { id: String, titulo: String },
+    /// App do Claude, uma conversa do Code com o id da sessao (spec 034): o `cliSessionId` que os
+    /// metadados do app dao para o id do endereco da pagina. O titulo vale primeiro, como em `App`;
+    /// o id e o plano B, quando o titulo nao acha uma sessao so (vazio: o nome da pagina num
+    /// formato que nao conhecemos; revisao I1).
+    Code { sessao: String, titulo: String },
+}
+
+impl Conversa {
+    /// A conversa veio do app do Claude (a UI Automation), e nao do titulo da janela.
+    pub fn do_app(&self) -> bool {
+        !matches!(self, Conversa::PeloTitulo)
+    }
 }
 
 /// O que a leitura usa da janela em uso.
@@ -162,15 +174,20 @@ impl Motor {
                 let id = sessao_do_chat(id);
                 if self.sessoes.contains_key(&id) { Aberta::Sessao(id) } else { Aberta::Desconhecida }
             }
-            Conversa::App(Some(titulo)) => {
-                let t = titulo.trim().to_lowercase();
-                let iguais: Vec<&Sessao> = self
-                    .sessoes
-                    .values()
-                    .filter(do_code)
-                    .filter(|s| nome_de(s).is_some_and(|n| n.to_lowercase() == t))
-                    .collect();
-                if iguais.is_empty() { Aberta::Desconhecida } else { uma_so(&iguais) }
+            Conversa::App(Some(titulo)) => self.pelo_nome_no_app(titulo),
+            // spec 034: o titulo primeiro (o caminho medido desde a 001); sem uma sessao so por
+            // ele, o id da sessao (o endereco da pagina e os metadados do app)
+            Conversa::Code { sessao, titulo } => {
+                let pelo_nome = if titulo.trim().is_empty() { Aberta::Desconhecida } else { self.pelo_nome_no_app(titulo) };
+                let pelo_id = self.sessoes.get(sessao).filter(|s| do_code(s));
+                // re-revisão R4: com o nome de várias sessões, a do id, se é uma delas
+                let mesmo_nome = |s: &Sessao| nome_de(s).is_some_and(|n| n.to_lowercase() == titulo.trim().to_lowercase());
+                match (pelo_nome, pelo_id) {
+                    (Aberta::Sessao(_), Some(s)) if mesmo_nome(s) => Aberta::Sessao(s.id.clone()),
+                    (Aberta::Sessao(id), _) => Aberta::Sessao(id),
+                    (_, Some(s)) => Aberta::Sessao(s.id.clone()),
+                    (outra, None) => outra,
+                }
             }
             // rodada 28: sem o nome no título (o Claude Code no terminal não põe), a sessão ligada à
             // janela que terminou por último (`sessao_pela_janela`)
@@ -181,10 +198,23 @@ impl Motor {
         }
     }
 
+    /// No app, o titulo lido igual ao nome da sessao do Code (sem diferenciar maiusculas, sem
+    /// espacos nas pontas).
+    fn pelo_nome_no_app(&self, titulo: &str) -> Aberta {
+        let t = titulo.trim().to_lowercase();
+        let iguais: Vec<&Sessao> = self
+            .sessoes
+            .values()
+            .filter(|s| !e_sessao_do_chat(&s.id))
+            .filter(|s| nome_de(s).is_some_and(|n| n.to_lowercase() == t))
+            .collect();
+        if iguais.is_empty() { Aberta::Desconhecida } else { uma_so(&iguais) }
+    }
+
     /// A conversa que a amostra mostra no app do Claude (spec 001, o diagnóstico): `None` fora do
     /// app (o terminal e os outros programas vão pelo título ou pela janela).
     pub fn aberta_no_app(&self, a: &Amostra) -> Option<Aberta> {
-        matches!(a.conversa, Conversa::App(_) | Conversa::Chat { .. }).then(|| self.sessao_aberta(&JanelaEmUso::de(a)))
+        a.conversa.do_app().then(|| self.sessao_aberta(&JanelaEmUso::de(a)))
     }
 
     /// A conversa aberta pelo título da janela (o nome da sessão contido nele, o mais longo vencendo).
@@ -505,7 +535,7 @@ impl Motor {
     /// janelas do app nao mudam nada.
     fn etiqueta_na_amostra(&mut self, a: &Amostra, nova: Option<&Option<String>>) {
         if let Some(nova) = nova {
-            let escreve = a.escrevendo && matches!(a.conversa, Conversa::App(_) | Conversa::Chat { .. }) && nova.is_some();
+            let escreve = a.escrevendo && a.conversa.do_app() && nova.is_some();
             if escreve == self.escrevendo {
                 self.escrevendo_desde = None;
             } else if self.escrevendo_desde.is_none() {
@@ -561,7 +591,7 @@ mod testes {
     }
     fn ev(evento: &str, sessao: &str, t: Ms) -> EventoHook {
         let cwd = format!("G:\\{sessao}");
-        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd, transcript: None, notificacao: None, origem: None, conta: None }
+        EventoHook { t, evento: evento.into(), sessao: sessao.into(), cwd, transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false }
     }
     /// Nome das sessoes de teste (o custom-title do transcript).
     fn nome(s: &str) -> String { format!("Conversa {s}") }
@@ -1108,6 +1138,42 @@ mod testes {
         // conversa lida e de nenhuma sessao conhecida: fecha quando apareceu
         let mut m = lendo_b();
         assert_eq!(firme(&mut m, desconhecida(h(10, 4))), vec![fechou_l(2, "B", h(10, 4), MotivoFim::OutraSessao)]);
+    }
+    /// Spec 034: a conversa do Code com o id da sessao (do endereco da pagina e dos metadados).
+    fn pelo_id(t: Ms, sessao: &str, titulo: &str) -> Amostra {
+        Amostra { conversa: Conversa::Code { sessao: sessao.into(), titulo: titulo.into() }, ..nao_sei(t) }
+    }
+    #[test] fn conversa_do_code_pelo_id_da_sessao_vale_sem_o_nome() {
+        let mut m = dois();
+        let j = |a: &Amostra| JanelaEmUso::de(a);
+        // o id vale quando o titulo nao acha a sessao (o nome da pagina mudou) ou nao ha titulo
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), "B", "Outro formato"))), Aberta::Sessao("B".into()));
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), "B", ""))), Aberta::Sessao("B".into()));
+        // o titulo de uma sessao vale primeiro (revisao I1: uma sessao aninhada desenhada dentro da
+        // pagina da mae, com o endereco dela)
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), "B", &nome("A")))), Aberta::Sessao("A".into()));
+        // re-revisao R4: duas sessoes com o mesmo nome no mesmo timer: o id desempata (sem ele, a
+        // de evento mais recente)
+        let mut m2 = dois();
+        m2.sessoes.get_mut("B").unwrap().timer_id = m2.sessoes["A"].timer_id;
+        m2.sessoes.get_mut("B").unwrap().nome = Some(nome("A"));
+        assert_eq!(m2.sessao_aberta(&j(&pelo_id(h(10, 3), "B", &nome("A")))), Aberta::Sessao("B".into()));
+        assert_eq!(m2.sessao_aberta(&j(&pelo_id(h(10, 3), "A", &nome("A")))), Aberta::Sessao("A".into()));
+        assert_eq!(m2.sessao_aberta(&j(&pelo_id(h(10, 3), "nova", &nome("A")))), Aberta::Sessao("A".into()), "a mais recente");
+        // uma sessao que o Chronn ainda nao viu: pelo titulo, como antes; sem titulo, desconhecida
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), "nova", &nome("A")))), Aberta::Sessao("A".into()));
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), "nova", ""))), Aberta::Desconhecida);
+        // uma sessao do Chat nunca vem pelo id do Code
+        let chat = sessao_do_chat("0a1b");
+        m.sessoes.insert(chat.clone(), Sessao { id: chat.clone(), ..m.sessoes["A"].clone() });
+        assert_eq!(m.sessao_aberta(&j(&pelo_id(h(10, 3), &chat, ""))), Aberta::Desconhecida);
+        // a leitura abre e o "escrevendo" vale como no `App`
+        let mut a = pelo_id(h(10, 3), "B", "");
+        a.escrevendo = true;
+        assert_eq!(firme(&mut m, a), vec![abriu_l(2, "B", h(10, 3))]);
+        assert!(m.escrevendo);
+        assert_eq!(m.aberta_no_app(&pelo_id(h(10, 4), "B", "")), Some(Aberta::Sessao("B".into())));
+        assert_eq!(m.aberta_no_app(&terminal(h(10, 4), "x")), None);
     }
     #[test] fn titulo_compara_sem_maiusculas_nem_espacos() {
         let mut m = dois();

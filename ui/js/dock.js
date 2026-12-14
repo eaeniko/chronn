@@ -15,7 +15,7 @@
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
-import { curto, horaMin, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp } from './formato.js';
+import { curto, horaMin, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
 import {
   esc,
   cor,
@@ -125,7 +125,7 @@ function nomeRecolhido(t, sit, esp = { modo: 'timer', espaco: null }) {
     const resto = e ? `<span class="mais"> · </span>${htmlEtiqueta(e, 16)}` : '';
     return `<span class="tx"><small class="sit${e ? ` ${e.p1.k}` : ''}" title="${dica}">${espaco}${resto}</small>${nome}</span>`;
   }
-  const etiqueta = e ? `<small class="sit ${e.p1.k}" title="${esc(e.texto)}">${htmlEtiqueta(e, 16)}</small>` : '<small class="sit"></small>';
+  const etiqueta = e ? `<small class="sit ${e.p1.k}" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e, 16)}</small>` : '<small class="sit"></small>';
   return `<span class="tx">${etiqueta}${nome}</span>`;
 }
 
@@ -218,7 +218,7 @@ function lendoAgora() {
  */
 function situacaoExpandido(t) {
   const e = comSituacao() ? etiquetaComposta(t, Date.now(), esperaAppAtual(), 'longa') : null;
-  return e ? `<span class="sit ${e.p1.k}" title="${esc(e.texto)}">${htmlEtiqueta(e, 20)}</span>` : '';
+  return e ? `<span class="sit ${e.p1.k}" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e, 20)}</span>` : '';
 }
 
 function expandidoHtml(agora) {
@@ -324,14 +324,60 @@ usarFaixa(avisoForaDoDock);
 
 // ---- a leitura no app do Claude falhando (spec 001) ----
 // Uma vez por falha (pelo instante em que começou), na janela de aviso, com o "Entendi". A linha
-// dos Ajustes segue mostrando enquanto durar.
+// dos Ajustes segue mostrando enquanto durar. Spec 034 (revisão M2): a falha agora continua depois
+// de reabrir o Chronn, e a chave da avisada fica guardada para não avisar de novo.
 const AVISO_LEITURA_MS = 20_000;
-let leituraAvisada = null;
+const CHAVE_LEITURA_AVISADA = 'worktimer.leitura-avisada';
+let leituraAvisada = (() => {
+  try {
+    return localStorage.getItem(CHAVE_LEITURA_AVISADA);
+  } catch {
+    return null;
+  }
+})();
 function verLeituraApp(s) {
   const a = avisoDaLeituraApp(s.leitura_app, leituraAvisada, s.dia_inicio);
   if (!a) return;
   leituraAvisada = a.chave;
+  try {
+    localStorage.setItem(CHAVE_LEITURA_AVISADA, a.chave);
+  } catch {
+    // sem o armazenamento, avisa de novo ao reabrir (como antes)
+  }
   avisoForaDoDock(a.texto, TEXTOS.entendi, async () => {}, AVISO_LEITURA_MS);
+}
+
+// ---- os hooks que saíram do settings.json (spec 036) ----
+// Uma vez por saída (o lugar e o "desde"), na janela de aviso: a pergunta ("Religar" e "Religar
+// sempre sozinho"), os de outra versão (só o "Religar", decisão 15), o problema (com o "Entendi";
+// a briga e a falha, com o "Religar") ou os hooks religados sozinhos (sem botão, some sozinho). Um de cada vez, sem tirar outro aviso do lugar: com um à
+// vista, tenta de novo daqui a pouco.
+const AVISO_HOOKS_MS = 30_000;
+const AVISO_RELIGADOS_MS = 8_000;
+const hooksVistos = new Set();
+let hooksDeNovo = null;
+function verHooks(s) {
+  clearTimeout(hooksDeNovo);
+  const [a, ...resto] = avisosDosHooks(s, hooksVistos);
+  if (!a) return;
+  const deNovo = (ms) => {
+    clearTimeout(hooksDeNovo);
+    hooksDeNovo = setTimeout(() => snap && verHooks(snap), ms);
+  };
+  if (avisoAtual) return deNovo(2_000);
+  hooksVistos.add(a.chave);
+  const religar = async () => chamar('hooks_religar', { lugar: a.lugar });
+  const extra = { aoSair: () => resto.length && deNovo(500) };
+  if (a.tipo === 'pergunta') {
+    const sempre = async () => chamar('hooks_religar_sempre', { lugar: a.lugar });
+    avisoForaDoDock(a.texto, TEXTOS.religar, religar, AVISO_HOOKS_MS, { ...extra, botao2: TEXTOS.religarSempre, acao2: sempre });
+  } else if (a.tipo === 'antigos' || a.tipo === 'briga' || a.tipo === 'falhou') {
+    avisoForaDoDock(a.texto, TEXTOS.religar, religar, AVISO_HOOKS_MS, extra);
+  } else if (a.tipo === 'problema') {
+    avisoForaDoDock(a.texto, TEXTOS.entendi, async () => {}, AVISO_HOOKS_MS, extra);
+  } else {
+    avisoForaDoDock(a.texto, null, null, AVISO_RELIGADOS_MS, extra);
+  }
 }
 
 // ---- dicas (rodada 16) ----
@@ -654,5 +700,6 @@ aoMudar((s) => {
   desenhar();
   verDicas(s);
   verLeituraApp(s);
+  verHooks(s);
 });
 ligarRelogio();

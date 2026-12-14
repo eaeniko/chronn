@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-<circle cx="64" cy="64" r="44" fill="none" stroke="#ff6b4a" stroke-width="14"/>
-<path d="M64 64 L64 34" stroke="#ff6b4a" stroke-width="10" stroke-linecap="round"/>
-<path d="M64 64 L82 74" stroke="#ff6b4a" stroke-width="10" stroke-linecap="round"/>
-
+<!-- Chronn — © 2026 Nikolai Cinotti (@eaeniko). O ícone G "Ilha" (spec 017): a pílula do dock com o ponto.
+     Só a referência em vetor: os tamanhos de src-tauri/icons saem de scripts/icones.py, desenhados à mão até 48 px. -->
+<defs><linearGradient id="grafite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#303035"/><stop offset="1" stop-color="#151517"/></linearGradient></defs>
+<rect x="6" y="6" width="116" height="116" rx="27" fill="url(#grafite)"/>
+<rect x="16" y="40" width="96" height="48" rx="24" fill="#ffffff"/>
+<circle cx="42" cy="64" r="15.5" fill="none" stroke="#ff6b4a" stroke-width="3.2" opacity=".32"/>
+<circle cx="42" cy="64" r="10" fill="#ff6b4a"/>
+<rect x="66" y="57" width="30" height="14" rx="7" fill="#1c1c1f"/>
 </svg>
