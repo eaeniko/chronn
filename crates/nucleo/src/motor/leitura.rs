@@ -1896,4 +1896,164 @@ mod testes {
         firme(&mut m, outro_programa(h(10, 6)));
         assert!(!manual_de(&m, 1));
     }
+
+    // ---- mudar o corte do dia (spec 007, N04) ----
+
+    use crate::modelo::{Pergunta, Resposta};
+    fn d18(hh: u32, mm: u32) -> Ms { ms_local(2026, 11, 18, hh, mm, F) }
+    /// Os abertos, do mais antigo para o mais novo: origem, timer e início.
+    fn inicios(m: &Motor) -> Vec<(Origem, Option<i64>, Ms)> {
+        let mut v: Vec<_> = m.abertos.iter().map(|t| (t.origem, t.timer_id, t.inicio)).collect();
+        // pelo início e, no mesmo instante, pela origem
+        v.sort_by_key(|x| (x.2, x.0.as_str()));
+        v
+    }
+    /// Amostras de minuto em minuto com B lida, de `de` a `ate`, e um evento do Claude em A a cada
+    /// 5 min (A segue trabalhando); devolve os trechos.
+    fn lendo_b_com_a_trabalhando(m: &mut Motor, de: Ms, ate: Ms) -> Vec<Mudanca> {
+        let mut v = vec![];
+        let mut t = de;
+        while t <= ate {
+            if (t - de) % (5 * MIN) == 0 {
+                v.extend(trechos(&m.evento(&ev("PostToolUse", "A", t))));
+            }
+            v.extend(trechos(&m.amostra(&le(t, "B"))));
+            t += MIN;
+        }
+        v
+    }
+    fn fechou_c(timer: i64, s: &str, t: Ms, motivo: MotivoFim) -> Mudanca {
+        Mudanca::Fechou { timer_id: Some(timer), sessao_id: Some(s.into()), origem: Origem::Claude, fim: t, motivo }
+    }
+    fn abriu_c(timer: i64, s: &str, t: Ms) -> Mudanca {
+        Mudanca::Abriu { timer_id: Some(timer), sessao_id: Some(s.into()), origem: Origem::Claude, inicio: t, atividade_id: 1 }
+    }
+
+    /// N04: o corte mudado para mais cedo gerava um corte no passado (o ▶ perdia 1 h e o Claude e a leitura reabriam às 00:00).
+    #[test] fn corte_mudado_para_mais_cedo_inventa_tempo() {
+        let mut m = motor();
+        // corte às 03:00: o dia 17 vai até as 03:00 do 18
+        m.cfg.corte_min = 180;
+        // ▶ no timer 3 à 01:00; B terminou e é lida desde 01:01; o Claude trabalha em A desde 01:30
+        m.evento(&ev("UserPromptSubmit", "B", d18(0, 50)));
+        m.evento(&ev("Stop", "B", d18(0, 55)));
+        nomear(&mut m);
+        m.play(3, d18(1, 0));
+        firme(&mut m, le(d18(1, 1), "B"));
+        amostras(&mut m, d18(1, 2), d18(1, 29), |t| le(t, "B"));
+        m.evento(&ev("UserPromptSubmit", "A", d18(1, 30)));
+        lendo_b_com_a_trabalhando(&mut m, d18(1, 30), d18(2, 0));
+        let antes = vec![(Origem::Manual, Some(3), d18(1, 0)), (Origem::Leitura, Some(2), d18(1, 1)), (Origem::Claude, Some(1), d18(1, 30))];
+        assert_eq!(inicios(&m), antes);
+        // às 02:00 o corte passa para 00:00
+        assert_eq!(m.mudar_corte(0, d18(2, 0)), vec![], "sem ■, nada a gravar");
+        // no tique seguinte e até as 23:59, nada fecha nem reabre
+        let mut v = trechos(&m.tique(d18(2, 0) + 5_000));
+        v.extend(lendo_b_com_a_trabalhando(&mut m, d18(2, 1), d18(23, 59)));
+        assert_eq!(v, vec![]);
+        assert_eq!(inicios(&m), antes, "nenhum trecho começa às 00:00");
+        assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
+        // o corte novo vale a partir do próximo (00:00 do dia 19)
+        let corte = ms_local(2026, 11, 19, 0, 0, F);
+        let v = trechos(&m.amostra(&le(corte + 30_000, "B")));
+        assert!(v.contains(&fechou_m(3, corte, MotivoFim::CorteDoDia)), "{v:?}");
+        assert!(v.contains(&fechou_c(1, "A", corte, MotivoFim::CorteDoDia)) && v.contains(&abriu_c(1, "A", corte)), "{v:?}");
+        assert!(v.contains(&fechou_l(2, "B", corte, MotivoFim::CorteDoDia)) && v.contains(&abriu_l(2, "B", corte)), "{v:?}");
+    }
+
+    /// N04: o corte mudado para mais tarde deixava o dia do motor no novo: o ▶ atravessava o corte e o início do dia ficava no futuro.
+    #[test] fn corte_mudado_para_mais_tarde_pula_a_virada() {
+        let novo = || {
+            let mut m = motor();
+            // a virada das 00:00 (corte 00:00) já passou: o dia do motor é o 18
+            m.tique(d18(0, 20));
+            m
+        };
+        let mudar = |m: &mut Motor, agora: Ms| {
+            assert_eq!(m.mudar_corte(180, agora), vec![]);
+            assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap(), "o dia volta para o 17");
+        };
+        // ▶, Claude e leitura abertos: às 03:00 o ▶ fecha no corte (regra 9) e o Claude e a leitura
+        // fecham e reabrem
+        let mut m = novo();
+        m.evento(&ev("UserPromptSubmit", "B", d18(0, 21)));
+        m.evento(&ev("Stop", "B", d18(0, 22)));
+        nomear(&mut m);
+        m.play(3, d18(0, 30));
+        firme(&mut m, le(d18(0, 31), "B"));
+        m.evento(&ev("UserPromptSubmit", "A", d18(0, 32)));
+        mudar(&mut m, d18(0, 33));
+        assert_eq!(lendo_b_com_a_trabalhando(&mut m, d18(0, 33), d18(2, 59)), vec![], "nada fecha antes das 03:00");
+        let corte = d18(3, 0);
+        let v = trechos(&m.amostra(&le(corte + 30_000, "B")));
+        assert!(v.contains(&fechou_m(3, corte, MotivoFim::CorteDoDia)), "o ▶ não atravessa o corte novo: {v:?}");
+        assert!(v.contains(&fechou_c(1, "A", corte, MotivoFim::CorteDoDia)) && v.contains(&abriu_c(1, "A", corte)), "{v:?}");
+        assert!(v.contains(&fechou_l(2, "B", corte, MotivoFim::CorteDoDia)) && v.contains(&abriu_l(2, "B", corte)), "{v:?}");
+        assert_eq!(inicios(&m), [(Origem::Claude, Some(1), corte), (Origem::Leitura, Some(2), corte)]);
+        // a pergunta da volta respondida à 01:00 faz o que diz (o início do dia não fica no futuro)
+        for r in [Resposta::RetomarAgora, Resposta::Contar] {
+            let mut m = novo();
+            m.play(3, d18(0, 30));
+            mudar(&mut m, d18(0, 31));
+            let ocioso = |t: Ms, o: Ms| Amostra { ocioso_ms: o, ..outro_programa(t) };
+            m.amostra(&ocioso(d18(0, 35), 0));
+            m.amostra(&ocioso(d18(0, 50), 11 * MIN));
+            let v = m.amostra(&ocioso(d18(0, 55), 0));
+            let id = v.iter().find_map(|x| if let Mudanca::Pergunta(id, Pergunta::VoltaInatividade { .. }) = x { Some(*id) } else { None }).unwrap();
+            let v = trechos(&m.responder(id, r.clone(), d18(1, 0)));
+            let esperado = match r {
+                Resposta::RetomarAgora => vec![manual(3, d18(1, 0))],
+                _ => vec![manual(3, d18(0, 39)), fechou_m(3, d18(0, 55), MotivoFim::Pausa), manual(3, d18(1, 0))],
+            };
+            assert_eq!(v, esperado, "{r:?}");
+            assert!(manual_de(&m, 3), "{r:?}");
+        }
+        // o "Outro timer…" da conversa nova move desde o início do dia, que não é futuro
+        let mut m = novo();
+        mudar(&mut m, d18(0, 21));
+        let v = m.evento(&ev("UserPromptSubmit", "A", d18(0, 30)));
+        let id = v.iter().find_map(|x| if let Mudanca::Pergunta(id, Pergunta::ConversaNova { .. }) = x { Some(*id) } else { None }).unwrap();
+        let v = m.responder(id, Resposta::LigarA { timer_id: 3, criar_regra: false }, d18(0, 40));
+        let desde = v.iter().find_map(|x| if let Mudanca::ReatribuirDesde { desde, .. } = x { Some(*desde) } else { None }).unwrap();
+        assert_eq!(desde, h(3, 0), "o dia 17 começou às 03:00");
+    }
+
+    /// A rede de segurança do corte do dia (spec 007): um trecho que começou no corte ou depois dele
+    /// (o dia do motor atrasado) não fecha nem reabre nesse corte; o de antes, sim.
+    #[test] fn corte_do_dia_nao_toca_trecho_que_comecou_depois_dele() {
+        let corte = d18(0, 0);
+        let mut m = motor();
+        let ab = |timer: i64, sessao: Option<&str>, origem: Origem, inicio: Ms| TrechoAberto {
+            timer_id: Some(timer),
+            sessao_id: sessao.map(str::to_string),
+            origem,
+            inicio,
+            atividade_id: 1,
+        };
+        // o dia do motor ainda é o 17, com trechos que começaram na virada ou depois dela
+        m.abertos = vec![
+            ab(4, None, Origem::Manual, h(23, 50)),
+            ab(3, None, Origem::Manual, corte),
+            ab(1, Some("A"), Origem::Claude, corte + 10 * MIN),
+            ab(2, Some("B"), Origem::Leitura, corte + 20 * MIN),
+        ];
+        // uma saída da leitura esperando confirmação desde antes da virada (defesa): a leitura que
+        // começou depois dela não fica adiada
+        m.troca = Some(Troca {
+            alvo: None,
+            visto: h(23, 59),
+            inicio: h(23, 59),
+            saiu: Some((h(23, 59), MotivoFim::SaiuDaJanela)),
+            cortes: vec![],
+            adiados: vec![],
+            amostras: 1,
+        });
+        let v = trechos(&m.tique(corte + 30 * MIN));
+        assert_eq!(v, vec![fechou_m(4, corte, MotivoFim::CorteDoDia)], "só o ▶ de antes da virada fecha nela");
+        assert_eq!(
+            inicios(&m),
+            [(Origem::Manual, Some(3), corte), (Origem::Claude, Some(1), corte + 10 * MIN), (Origem::Leitura, Some(2), corte + 20 * MIN)]
+        );
+        assert_eq!(m.troca.as_ref().map(|tr| tr.adiados.clone()), Some(vec![]));
+    }
 }

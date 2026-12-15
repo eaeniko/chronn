@@ -47,7 +47,7 @@ test('rodada 16: os passos do tour, na ordem', async () => {
   assert.match(primeiro, /data-tour="voltar" disabled>Voltar/);
   assert.match(primeiro, /data-tour="proximo">Próximo/);
   assert.match(primeiro, /data-tour="pular">Pular tour/);
-  assert.match(primeiro, /data-tour="fechar"[^>]*aria-label="Fechar o tour">×/);
+  assert.match(primeiro, /data-tour="fechar"[^>]*aria-label="Fechar o tour"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="x">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.match(htmlDoBalao(PASSOS.length - 1), /data-tour="proximo">Concluir/);
   assert.doesNotMatch(htmlDoBalao(3), /disabled/);
 });
@@ -312,11 +312,13 @@ test('revisão da rodada 16: com timers e os hooks desligados, a faixa "Conectar
   // sem timers, quem liga é o primeiro uso
   assert.equal(faixaDosHooks('desligado', false), null);
   // a da versão antiga continua
-  assert.deepEqual(faixaDosHooks('antigo', false), { texto: HOOKS_ANTIGOS, botao: 'Atualizar', atualizar: true, esconder: '×' });
+  // o × (sem texto: nulo) é o ícone `x` do conjunto (spec 017), com a dica e o nome do botão no HTML
+  assert.deepEqual(faixaDosHooks('antigo', false), { texto: HOOKS_ANTIGOS, botao: 'Atualizar', atualizar: true, esconder: null });
   assert.equal(faixaDosHooks('ligado', true), null);
   assert.equal(faixaDosHooks(null, true), null, 'sem leitura dos hooks, nada');
   // "Agora não" esconde até a próxima abertura (só na memória da página) e o "Ligar" liga
   const painel = fonte('painel.js');
+  assert.match(painel, /if \(f\.esconder\) esc\.textContent = f\.esconder;\s*else esc\.innerHTML = icone\('x'\);\s*esc\.className = f\.esconder \? 'esconder-txt' : 'esconder';/);
   assert.match(painel, /\$\('#bt-hooks-esconder'\)\?\.addEventListener\('click', \(\) => \{\s*faixaHooksEscondida = true;/);
   assert.match(painel, /ligarAoClaude\(\{ atualizar: \$\('#faixa-hooks'\)\.dataset\.atualizar === '1' \}\)/);
   assert.match(painel, /faixaDosHooks\(estadoHooks, Boolean\(snap\) && !semTimers\(snap\), claudeEncontrado\)/);

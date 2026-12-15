@@ -5,6 +5,7 @@ import { relogio, relogioGrande, curto, totalDoDia, horaDoDia, textoDoAjuste, mi
 import {
   esc,
   cor,
+  varsDaCor,
   msDoTimer,
   cabecalhoGrupo,
   chaveGrupo,
@@ -75,7 +76,7 @@ function principal(timer, grupo, meiaNoite, agora) {
   const { hm, s } = relogioGrande(msDoTimer(timer, agora));
   const motivo = timer.rodando && timer.motivo ? `<i></i>${motivoNaTela(timer, agora)}` : textoLembrete(timer, agora) || marcaEncerrado(timer);
   const caminho = grupo && grupo.id !== null ? `<span class="pt">${esc(grupo.nome)}</span>` : '';
-  return `<div class="fm" data-rolagem="foco-relogio" style="--c:${cor(timer.cor)}">
+  return `<div class="fm" data-rolagem="foco-relogio" style="${varsDaCor('--c', timer.cor)}">
   <div class="ft"><i></i><span class="nm">${esc(timer.nome)}</span>${caminho}<span class="sp"></span><span class="chip">${esc(textoDoCard(timer, grupo).texto)}</span></div>
   <div class="clk mono" data-relogio="${timer.id}">${hm}<span>:${s}</span></div>
   ${etiquetaDesde(timer, agora)}

@@ -5,6 +5,7 @@ import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { etiquetaComposta, timersParaDock, textoDosDeFora, dicaDoLembrete, REUNIAO, TRABALHO } from './formato.js';
 import { htmlEtiqueta, etiquetaSituacao, cartaoTimer, relogioFoco, usarAtividades, usarEsperaApp } from './componentes.js';
 import { campoEspera, PAUSADO_OPCOES } from './ajustes.js';
+import { icone } from './icones.js';
 
 const M = 60_000;
 const H = 60 * M;
@@ -65,14 +66,14 @@ test('o "esperando você" junto do manual some no tempo de cada lugar', () => {
   assert.equal(etiquetaComposta(t, 23 * H, 0).texto, '▶ ligado · esperando você', 'até a virada');
 });
 
-test('cada parte na cor dela e, sem espaço, a segunda vira um ponto com a dica', () => {
+test('cada parte na cor dela e, sem espaço, a segunda vira o ícone dela com a dica (spec 018: era um ponto)', () => {
   const e = etiquetaComposta(manual('esperando'), 9 * H, 0);
   assert.equal(htmlEtiqueta(e), '<span class="s-manual">▶ ligado</span><span class="mais"> · </span><span class="s-esperando">esperando você</span>');
-  assert.equal(htmlEtiqueta(e, 16), '<span class="s-manual">▶ ligado</span><span class="pt2 s-esperando" title="▶ ligado · esperando você"></span>');
+  assert.equal(htmlEtiqueta(e, 16), `<span class="s-manual">▶ ligado</span><span class="pt2 s-esperando" role="img" title="▶ ligado · esperando você" aria-label="esperando você">${icone('sino')}</span>`);
   // cabe: as duas partes
   // "▶ ligado · Claude" tem 17 letras
   assert.match(htmlEtiqueta(etiquetaComposta(manual('trabalhando'), 9 * H, 0), 17), /▶ ligado<\/span><span class="mais"> · <\/span><span class="s-trabalhando">Claude/);
-  // no cartão: estreito, o ponto
+  // no cartão: estreito, o ícone (spec 018: era um ponto)
   usarEsperaApp(0);
   assert.match(cartaoTimer(manual('esperando'), 9 * H, false), /<small class="ksit manual_esperando" title="▶ ligado · esperando você"><span class="s-manual">▶ ligado<\/span><span class="pt2 s-esperando"/);
   // na visão Cartões (sem limite) e no painel do timer, por extenso

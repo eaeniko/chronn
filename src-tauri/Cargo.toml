@@ -1,6 +1,6 @@
 [package]
 name = "work-timer"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
 
 [build-dependencies]
@@ -20,9 +20,14 @@ tauri-plugin-updater = "2"
 
 [dev-dependencies]
 tempfile = "3"
+# o erro de prazo de verdade nos testes do atualizador (spec 008): o cliente do plugin, nas mesmas
+# versões (o rustls dele vem sem o provedor de cripto, que o teste instala)
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.6"
 # o dock: mostrar sem ativar, o lugar pelos monitores (Gdi, HiDpi), o arrastar (o mouse), por cima
-# da barra (o gancho da Accessibility) e a área de trabalho (Dwm, Shell); a mesma versão do crate sinais
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility"] }
+# da barra (o gancho da Accessibility) e a área de trabalho (Dwm, Shell); o tipo da unidade de uma
+# pasta (FileSystem; spec 008: a de rede nunca é lida); a mesma versão do crate sinais
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Accessibility", "Win32_Storage_FileSystem"] }

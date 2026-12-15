@@ -946,8 +946,10 @@ impl Banco {
             match x {
                 Mudanca::Abriu { inicio, .. } => self.mexeu_no_passado(Some(*inicio)),
                 Mudanca::Fechou { fim, .. } => self.mexeu_no_passado(Some(*fim)),
+                Mudanca::FechouLinha { inicio, fim, .. } => self.mexeu_no_passado(Some((*inicio).min(*fim))),
                 Mudanca::Reatribuir { .. } => self.mexeu_no_passado(None),
-                Mudanca::ReatribuirDesde { desde, .. } => self.mexeu_no_passado(Some(*desde)),
+                // muda também as linhas abertas, que podem ser de antes do `desde` (spec 007)
+                Mudanca::ReatribuirDesde { .. } => self.mexeu_no_passado(None),
                 Mudanca::Sessao(_) | Mudanca::Encerrados { .. } | Mudanca::Conta { .. } | Mudanca::Pergunta(..) | Mudanca::PerguntaResolvida(_) => {}
             }
         }
@@ -960,11 +962,37 @@ impl Banco {
                         params![timer_id, sessao_id, origem.as_str(), inicio, atividade_id],
                     )?;
                 }
-                Mudanca::Fechou { timer_id, sessao_id, origem, fim, motivo } => {
+                // o trecho de uma sessão fecha sem olhar o timer (spec 007): a linha aberta pode ter
+                // ficado noutro timer que o do motor; o sem sessão (o ▶) fecha pelo timer
+                Mudanca::Fechou { timer_id: _, sessao_id: Some(sessao_id), origem, fim, motivo } => {
                     tx.execute(
                         "UPDATE trechos SET fim = MAX(?1, inicio), motivo_fim = ?2
-                         WHERE fim IS NULL AND timer_id IS ?3 AND sessao_id IS ?4 AND origem = ?5",
-                        params![fim, motivo.no_banco(), timer_id, sessao_id, origem.as_str()],
+                         WHERE fim IS NULL AND sessao_id = ?3 AND origem = ?4",
+                        params![fim, motivo.no_banco(), sessao_id, origem.as_str()],
+                    )?;
+                }
+                Mudanca::Fechou { timer_id, sessao_id: None, origem, fim, motivo } => {
+                    tx.execute(
+                        "UPDATE trechos SET fim = MAX(?1, inicio), motivo_fim = ?2
+                         WHERE fim IS NULL AND sessao_id IS NULL AND timer_id IS ?3 AND origem = ?4",
+                        params![fim, motivo.no_banco(), timer_id, origem.as_str()],
+                    )?;
+                }
+                // uma linha só (a de menor id, se duas do par começaram no mesmo instante)
+                Mudanca::FechouLinha { timer_id: _, sessao_id: Some(sessao_id), origem, inicio, fim, motivo } => {
+                    tx.execute(
+                        "UPDATE trechos SET fim = MAX(?1, inicio), motivo_fim = ?2 WHERE id = (
+                           SELECT id FROM trechos WHERE fim IS NULL AND descartado = 0
+                           AND sessao_id = ?3 AND origem = ?4 AND inicio = ?5 ORDER BY id LIMIT 1)",
+                        params![fim, motivo.no_banco(), sessao_id, origem.as_str(), inicio],
+                    )?;
+                }
+                Mudanca::FechouLinha { timer_id, sessao_id: None, origem, inicio, fim, motivo } => {
+                    tx.execute(
+                        "UPDATE trechos SET fim = MAX(?1, inicio), motivo_fim = ?2 WHERE id = (
+                           SELECT id FROM trechos WHERE fim IS NULL AND descartado = 0
+                           AND sessao_id IS NULL AND timer_id IS ?3 AND origem = ?4 AND inicio = ?5 ORDER BY id LIMIT 1)",
+                        params![fim, motivo.no_banco(), timer_id, origem.as_str(), inicio],
                     )?;
                 }
                 // os trechos de uma sessão (Claude, leitura) ficam com a atividade padrão do timer
@@ -978,11 +1006,13 @@ impl Banco {
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
                 }
+                // as linhas abertas da sessão mudam também, mesmo as de antes do `desde` (spec 007):
+                // o motor muda o timer de todos os abertos dela
                 Mudanca::ReatribuirDesde { sessao_id, timer_id, desde } => {
                     tx.execute(
                         "UPDATE trechos SET timer_id = ?1,
                          atividade_id = COALESCE((SELECT atividade_padrao_id FROM timers WHERE id = ?1), atividade_id)
-                         WHERE sessao_id = ?2 AND inicio >= ?3",
+                         WHERE sessao_id = ?2 AND (inicio >= ?3 OR fim IS NULL)",
                         params![timer_id, sessao_id, desde],
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
@@ -2134,6 +2164,22 @@ mod testes {
         assert_eq!(b.zerados().unwrap().into_iter().collect::<Vec<_>>(), [(a, h(11, 30)), (c, h(11, 15)), (arq, h(11, 15))]);
     }
 
+    /// Spec 007 (revisão I2): o `ReatribuirDesde` de hoje muda a linha aberta desde ontem; o
+    /// acumulado guardado (com o pedaço de ontem no timer velho) cai.
+    #[test] fn acumulado_guardado_cai_ao_reatribuir_desde_hoje_a_linha_aberta_de_ontem() {
+        let b = Banco::abrir_memoria().unwrap();
+        let a = timer_zerado(&b, "A", 0);
+        let outro = timer_zerado(&b, "B", 0);
+        let ontem = |hh, mm| ms_local(2026, 11, 16, hh, mm, F);
+        b.aplicar(&[Mudanca::Abriu { timer_id: Some(a), sessao_id: Some("s".into()), origem: Origem::Claude, inicio: ontem(23, 50), atividade_id: 1 }]).unwrap();
+        let timers: BTreeMap<i64, Option<i64>> = [(a, None), (outro, None)].into();
+        let antes = |b: &Banco| b.acumulado_antes(&timers, &BTreeMap::new(), h(0, 0), 0, F).unwrap().por_timer();
+        assert_eq!(antes(&b), [(a, 10 * MIN)].into());
+        b.aplicar(&[Mudanca::ReatribuirDesde { sessao_id: "s".into(), timer_id: outro, desde: h(0, 0) }]).unwrap();
+        assert!(!b.tem_acumulado_guardado());
+        assert_eq!(antes(&b), [(outro, 10 * MIN)].into(), "os 10 min de ontem vão com a linha");
+    }
+
     #[test] fn acumulado_guardado_cai_ao_mover_uma_sessao_de_ontem() {
         let b = Banco::abrir_memoria().unwrap();
         let a = timer_zerado(&b, "A", 0);
@@ -2625,6 +2671,85 @@ mod testes {
         let v = b.trechos_entre(h(0, 0), h(23, 0)).unwrap();
         assert_eq!(v.iter().map(|t| t.timer_id).collect::<Vec<_>>(), [Some(1), Some(2)]);
         assert_eq!(b.sessoes_desde(0).unwrap()[0].timer_id, Some(2));
+    }
+
+    /// Spec 007 (N05): a linha aberta de antes do `desde` acompanha o motor, que muda o timer de
+    /// todos os abertos da sessão; as fechadas de antes ficam onde estavam.
+    #[test] fn reatribuir_desde_muda_tambem_a_linha_aberta_de_antes() {
+        let b = Banco::abrir_memoria().unwrap();
+        for i in 1..=2 { b.criar_timer(None, &format!("T{i}"), "#000").unwrap(); }
+        b.aplicar(&[
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(7, 0), atividade_id: 1 },
+            Mudanca::Fechou { timer_id: Some(1), sessao_id: Some("s1".into()), origem: Origem::Claude, fim: h(7, 30), motivo: MotivoFim::Terminou },
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(8, 0), atividade_id: 1 },
+            // outra sessão não muda
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: Some("s2".into()), origem: Origem::Claude, inicio: h(8, 0), atividade_id: 1 },
+        ]).unwrap();
+        b.aplicar(&[Mudanca::ReatribuirDesde { sessao_id: "s1".into(), timer_id: 2, desde: h(9, 0) }]).unwrap();
+        let v = b.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        let de = |s: &str| v.iter().filter(|t| t.sessao_id.as_deref() == Some(s)).map(|t| (t.timer_id, t.fim.is_none())).collect::<Vec<_>>();
+        assert_eq!(de("s1"), [(Some(1), false), (Some(2), true)]);
+        assert_eq!(de("s2"), [(Some(1), true)]);
+    }
+
+    /// Spec 007 (N05): o trecho de sessão fecha sem olhar o timer (a linha pode ter ficado noutro
+    /// timer); o sem sessão (o ▶) continua pelo timer.
+    #[test] fn fechou_de_sessao_acha_a_linha_de_outro_timer() {
+        let b = Banco::abrir_memoria().unwrap();
+        for i in 1..=2 { b.criar_timer(None, &format!("T{i}"), "#000").unwrap(); }
+        b.aplicar(&[
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(9, 0), atividade_id: 1 },
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: Some("s1".into()), origem: Origem::Leitura, inicio: h(9, 0), atividade_id: 1 },
+            Mudanca::Abriu { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, inicio: h(9, 0), atividade_id: 1 },
+            Mudanca::Abriu { timer_id: Some(2), sessao_id: None, origem: Origem::Manual, inicio: h(9, 0), atividade_id: 1 },
+        ]).unwrap();
+        b.aplicar(&[
+            Mudanca::Fechou { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Claude, fim: h(9, 30), motivo: MotivoFim::Terminou },
+            Mudanca::Fechou { timer_id: Some(2), sessao_id: None, origem: Origem::Manual, fim: h(9, 40), motivo: MotivoFim::Pausa },
+        ]).unwrap();
+        let v = b.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        let fins: Vec<_> = v.iter().map(|t| (t.timer_id, t.sessao_id.is_some(), t.origem, t.fim)).collect();
+        assert_eq!(fins, [
+            (Some(1), true, Origem::Claude, Some(h(9, 30))),
+            (Some(1), true, Origem::Leitura, None),
+            (Some(1), false, Origem::Manual, None),
+            (Some(2), false, Origem::Manual, Some(h(9, 40))),
+        ]);
+    }
+
+    /// Spec 007 (revisão I1): o `FechouLinha` fecha só a linha do par que começou naquele instante;
+    /// a outra linha do par fica aberta.
+    #[test] fn fechou_linha_nao_fecha_a_outra_linha_do_par() {
+        let b = Banco::abrir_memoria().unwrap();
+        for i in 1..=2 { b.criar_timer(None, &format!("T{i}"), "#000").unwrap(); }
+        let abriu = |t: i64, s: Option<&str>, origem: Origem, inicio: Ms| Mudanca::Abriu { timer_id: Some(t), sessao_id: s.map(Into::into), origem, inicio, atividade_id: 1 };
+        b.aplicar(&[
+            abriu(1, Some("s1"), Origem::Claude, h(8, 0)),
+            abriu(2, Some("s1"), Origem::Claude, h(9, 0)),
+            abriu(1, None, Origem::Manual, h(8, 0)),
+            abriu(1, None, Origem::Manual, h(9, 0)),
+            // duas do mesmo par no mesmo instante: fecha uma só
+            abriu(2, None, Origem::Manual, h(10, 0)),
+            abriu(2, None, Origem::Manual, h(10, 0)),
+        ]).unwrap();
+        b.aplicar(&[
+            // o timer não entra no trecho de sessão
+            Mudanca::FechouLinha { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(8, 0), fim: h(8, 30), motivo: MotivoFim::AppFechado },
+            // nunca antes do início
+            Mudanca::FechouLinha { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, inicio: h(9, 0), fim: h(8, 0), motivo: MotivoFim::Pausa },
+            Mudanca::FechouLinha { timer_id: Some(2), sessao_id: None, origem: Origem::Manual, inicio: h(10, 0), fim: h(10, 0), motivo: MotivoFim::Pausa },
+        ]).unwrap();
+        let v = b.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        let fins: Vec<_> = v.iter().map(|t| (t.timer_id, t.sessao_id.is_some(), t.inicio, t.fim)).collect();
+        assert_eq!(fins, [
+            (Some(1), true, h(8, 0), Some(h(8, 30))),
+            (Some(1), false, h(8, 0), None),
+            (Some(2), true, h(9, 0), None),
+            (Some(1), false, h(9, 0), Some(h(9, 0))),
+            (Some(2), false, h(10, 0), Some(h(10, 0))),
+            (Some(2), false, h(10, 0), None),
+        ]);
+        assert_eq!(v[0].motivo_fim, Some(MotivoFim::AppFechado));
     }
 
     #[test] fn banco_da_versao_2_migra_para_a_3_e_os_ajustes_seguem_valendo() {

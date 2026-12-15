@@ -664,6 +664,43 @@ mod testes {
         assert!(m.por_tarefa.contains_key("s1"));
     }
 
+    /// Spec 007 (revisão I3): o PC dorme às 23:00 com uma tarefa segurando o trecho, e o primeiro
+    /// a chegar depois da meia-noite não é a amostra (um evento de outra sessão, o ▶): o trecho
+    /// fecha na última amostra, como no sono visto pela amostra, sem o pedaço até a meia-noite.
+    #[test]
+    fn o_sono_antes_da_meia_noite_fecha_a_tarefa_na_ultima_amostra() {
+        let amostra = |t| Amostra { t, ocioso_ms: 1_000, ..Default::default() };
+        let amanha = |hh, mm| ms_local(2026, 11, 18, hh, mm, F);
+        let preparar = || {
+            let mut m = motor();
+            ev(&mut m, "UserPromptSubmit", h(22, 50));
+            tarefa(&mut m, true, h(22, 52), None, h(22, 53));
+            assert!(trechos(&ev(&mut m, "Stop", h(22, 55))).is_empty());
+            assert!(trechos(&m.amostra(&amostra(h(23, 0)))).is_empty());
+            assert!(m.por_tarefa.contains_key("s1"));
+            m
+        };
+        let da_s1 = |v: &[Mudanca]| {
+            let v: Vec<Mudanca> = v
+                .iter()
+                .filter(|x| matches!(x, Mudanca::Abriu { sessao_id: Some(s), .. } | Mudanca::Fechou { sessao_id: Some(s), .. } if s == "s1"))
+                .cloned()
+                .collect();
+            trechos(&v)
+        };
+        // pelo evento: às 08:00 chega um pedido de outra sessão
+        let mut m = preparar();
+        let v = de_outra(&mut m, "UserPromptSubmit", amanha(8, 0));
+        assert_eq!(da_s1(&v), vec![fechou(h(23, 0), MotivoFim::Terminou)], "sem pedaço até a meia-noite");
+        assert!(m.por_tarefa.is_empty());
+        assert_eq!(estado(&m), EstadoSessao::Parada, "esperava você desde ontem: a virada a para");
+        // por um caminho sem evento: o ▶ às 08:00
+        let mut m = preparar();
+        let v = m.play(1, amanha(8, 0));
+        assert_eq!(da_s1(&v), vec![fechou(h(23, 0), MotivoFim::Terminou)]);
+        assert!(m.por_tarefa.is_empty());
+    }
+
     /// Re-revisão N2: um evento do WSL com o relógio adiantado não leva o instante do fim por
     /// tarefa para o futuro, e o tique seguinte não vê um buraco que não houve.
     #[test]

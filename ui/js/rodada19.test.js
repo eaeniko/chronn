@@ -215,9 +215,9 @@ test('rodada 19 §3: o menu do ↺ com uma atividade (zera direto) e com várias
 
 test('rodada 19 §3: o ↺ pequeno de cada linha de atividade, só com tempo', () => {
   const h = linhasAtividades(timer(), AGORA);
-  assert.match(h, /<button class="lz" data-acao="zerar-atividade" data-timer="7" data-atividade="2" title="Zerar só Reunião" aria-label="Zerar só Reunião — Cliente A">↺<\/button><button class="le" data-acao="ajustar-atividade" data-timer="7" data-atividade="2"/);
+  assert.match(h, /<button class="lz" data-acao="zerar-atividade" data-timer="7" data-atividade="2" title="Zerar só Reunião" aria-label="Zerar só Reunião — Cliente A"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button><button class="le" data-acao="ajustar-atividade" data-timer="7" data-atividade="2"/);
   // o Estudo, sem tempo: o ↺ está lá, escondido (guarda o lugar)
-  assert.match(h, /<button class="lz" data-acao="zerar-atividade" data-timer="7" data-atividade="3" title="Zerar só Estudo" aria-label="Zerar só Estudo — Cliente A" hidden>↺<\/button>/);
+  assert.match(h, /<button class="lz" data-acao="zerar-atividade" data-timer="7" data-atividade="3" title="Zerar só Estudo" aria-label="Zerar só Estudo — Cliente A" hidden><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.doesNotMatch(h, /data-atividade="1"[^>]*title="Zerar só Trabalho"[^>]* hidden/);
   // o laço de cada segundo mostra o ↺ quando a atividade passa a ter tempo
   const lz = { hidden: true };
@@ -236,7 +236,7 @@ test('revisão da rodada 19 (M3): com o menu, a dica do ↺ diz que abre a escol
   // duas atividades com tempo: abre o menu
   const menu = botaoZerar(timer(), '', AGORA);
   assert.equal(DICA_ZERAR_MENU, 'Zerar: escolher o timer todo ou uma atividade. Nada é apagado');
-  assert.match(menu, /^<button data-acao="zerar" data-timer="7" title="Zerar: escolher o timer todo ou uma atividade\. Nada é apagado" aria-label="Zerar Cliente A" aria-haspopup="menu" aria-expanded="false">↺<\/button>$/);
+  assert.match(menu, /^<button data-acao="zerar" data-timer="7" title="Zerar: escolher o timer todo ou uma atividade\. Nada é apagado" aria-label="Zerar Cliente A" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>$/);
   // uma só: zera direto, com a dica de antes e sem o popup
   const direto = botaoZerar(timer({ trechos: [timer().trechos[0]] }), 'mi', AGORA);
   assert.match(direto, /^<button class="mi" data-acao="zerar" data-timer="7" title="Zerar: o número volta a 0:00/);

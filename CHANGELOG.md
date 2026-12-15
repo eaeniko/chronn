@@ -3,6 +3,40 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.4] - 2026-12-15
+
+### Changed
+- A new look. A graphite palette where coral only marks "waiting for you" and the line for
+  now, with every text readable in both themes. New timers no longer start orange; existing
+  ones keep their color.
+- Text is never smaller than 12 px, buttons use one set of drawn icons, and scrollbars are thin.
+- The collapsed dock is a single line, the same height at 100%, 125% and 150%. Each timer shows
+  a badge with what it is doing (filled when running, outlined when stopped); only "waiting for
+  you" has text, with ▶ and ■ side by side. The expanded dock opens a bit larger, and in the
+  light theme the dock has a slightly darker border.
+- "Count" on "You were away" counts only the time away, even when you answer hours later, and
+  shows how much ("Count 26 min"). The same goes for "Chronn was closed".
+- Updates: the check gives up after 20 seconds and the download after 5 minutes, and while the
+  app is open it looks for a new version every 24 hours. With updates off, nothing goes to the
+  internet.
+
+### Fixed
+- A timer's total no longer grows by itself with nothing running.
+- The app no longer freezes while it reads a folder for a new-session question; network folders
+  are never read.
+- When your data can't be opened, Chronn says why (open in another program, damaged, disk
+  full…) and offers to open the backups folder, instead of closing without a word.
+- A click on the dock always registers.
+- With the PC asleep, ▶ stops at your last activity instead of up to 10 minutes later, and sleep
+  past midnight no longer counts.
+- Changing the time the day turns over no longer adds or drops time; the new time applies from
+  the next turnover.
+- An event with an impossible time no longer stalls Chronn, and a clock that jumps back no longer
+  freezes sessions.
+- Reopening Chronn (after an update, for example) during a long Claude command keeps Claude
+  working, with no gap.
+- Terminal session names are read much faster from very long conversations.
+
 ## [0.6.3] - 2026-12-14
 
 ### Added

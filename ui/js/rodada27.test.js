@@ -203,8 +203,9 @@ test('o "Outro timer…" e o "+ Novo timer…" levam a caixa e a pasta; o "Novo 
 
 test('o dock: o cartão de 400 px só para a sessão nova, a mesma estrutura no expandido e o redesenho na troca', () => {
   const css = fonte('../css/dock.css');
-  assert.match(css, /\.ask\.sn \{ width: 400px;/);
-  assert.match(css, /\.ask \{\n  width: 320px;/, 'as outras perguntas seguem com 320 px');
+  // spec 018: em rem (25rem = 400 px e 20rem = 320 px a 100%)
+  assert.match(css, /\.ask\.sn \{ width: 25rem;/);
+  assert.match(css, /\.ask \{\n  width: 20rem;/, 'as outras perguntas seguem com 320 px');
   const dock = fonte('./dock.js');
   // rodada 28: o cartão grande também na pergunta da conta nova (`perguntaGrande`)
   assert.match(dock, /<div class="ask\$\{perguntaGrande\(p\) \? ' sn' : ''\}">\$\{htmlDaPergunta\(p\)\}<\/div>/);

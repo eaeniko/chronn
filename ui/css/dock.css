@@ -6,208 +6,243 @@
 html, body { margin: 0; height: 100%; background: transparent; }
 body {
   display: flex; justify-content: flex-start; align-items: flex-start; overflow: hidden;
-  color: var(--tx); font: 12px/1.35 var(--fonte); -webkit-font-smoothing: antialiased; user-select: none;
+  color: var(--tx); font: var(--f-14)/1.35 var(--fonte); -webkit-font-smoothing: antialiased; user-select: none;
 }
 html[data-lado-x="dir"] body { justify-content: flex-end; }
 html[data-lado-y="baixo"] body { align-items: flex-end; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button:focus-visible { outline: 2px solid color-mix(in srgb, var(--acento) 70%, transparent); outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 svg { display: block; fill: currentColor; }
-[style*="--c"] { --ct: color-mix(in srgb, var(--c), #000 var(--texto-cor)); }
-/* Rodando: bolinha acesa com um anel fixo, sem animação contínua (ver app.css). */
+/* Rodando: bolinha acesa com um anel fixo, sem animação contínua (ver app.css). A cor do timer não
+   vira texto (spec 017): o texto é neutro, e só o "esperando você" usa o coral (--sinal). */
 
 /* o passo do dock no tour (rodada 16): uma borda suave pisca algumas vezes e para (sem animação
    contínua) */
 @keyframes piscar-borda {
-  50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--acento) 75%, transparent); }
+  50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--foco) 75%, transparent); }
 }
 .piscando .pilula, .piscando .exp { animation: piscar-borda 1.2s ease-in-out 8; }
 
 /* ---- recolhido ---- */
-.rec { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rec { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--e-1); }
 html[data-lado-x="dir"] .rec { align-items: flex-end; }
 html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 
+/* a borda do que flutua sobre as outras janelas (a pílula, a pergunta, o aviso e o expandido): no
+   claro, um tom mais escura que a do resto (spec 017, US 017.5), sem sombra para fora da janela */
 .pilula {
-  display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px;
-  background: var(--bg); border: 1px solid var(--bd); white-space: nowrap;
+  display: flex; align-items: center; gap: var(--e-dock); padding: var(--e-dock); border-radius: var(--r-lg);
+  background: var(--bg); border: 1px solid var(--bd-dock); white-space: nowrap;
 }
-:root[data-tema="escuro"] .pilula, :root[data-tema="escuro"] .ask, :root[data-tema="escuro"] .exp { border-color: #2a2c32; }
-.dk { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 10px; background: var(--pn); font-size: 12px; }
+/* o D2 do mockup (spec 018, US 018.2): uma linha por timer, com 36 px de altura (a pílula fica
+   com 50: o respiro de 6 px, --e-dock, em volta e a borda). O selo, o nome, o tempo e os botões */
+.dk { display: flex; align-items: center; gap: var(--e-2); min-height: 2.25rem; padding: 0 var(--e-1) 0 var(--e-dock); border-radius: var(--r-md); background: var(--pn); font-size: var(--f-14); }
+/* sem a situação (Ajustes → Dock), o ponto de sempre, sem ícone */
 .dk i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); flex-shrink: 0; }
-.dk .nm { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+/* o selo: o círculo na cor do timer (ou do espaço, no "Cor do espaço"), com o ícone do estado no tom
+   do botão aceso (--c-sobre: o quase preto, ou o claro numa cor escura), e o anel de rodando */
+.dk i.selo {
+  display: grid; place-items: center; width: 1.5rem; height: 1.5rem;
+  color: var(--c-sobre, var(--sobre-cor)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.dk i.selo .ico { width: var(--ic-14); height: var(--ic-14); }
+.dk .nm { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* rodada 20: com 2 ou mais espaços, o ponto pequeno na cor do espaço do timer */
-.dk i.desp, .dx-r i.desp { width: 5px; height: 5px; border-radius: 1.5px; background: var(--e); box-shadow: none; margin-left: -4px; flex-shrink: 0; }
-/* situação em cima do nome: coluna de largura fixa e linha da etiqueta sempre reservada, para o
-   dock não mudar de tamanho quando a etiqueta troca, aparece ou some */
-.dk .tx { display: flex; flex-direction: column; width: 104px; min-width: 0; line-height: 1.2; }
-.dk .tx .nm { max-width: none; white-space: nowrap; }
-.dk .sit { height: 12px; font-size: 10px; line-height: 12px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* o nome do espaço na linha da situação ("Espaço em texto", rodada 24), na cor do espaço */
-/* o nome do espaço no "Espaço em texto": a cor do espaço com o mesmo ajuste de contraste do nome do
-   timer (--ct), que escurece no tema claro (revisão da rodada 24) */
-.dk .sit .sesp { color: color-mix(in srgb, var(--e), #000 var(--texto-cor)); font-weight: 600; }
-.dk .sit.trabalhando, .dk .sit.tarefa, .dk .sit.lendo, .dk .sit.escrevendo { color: var(--ct); }
-.dk .sit.esperando { color: var(--acento); font-weight: 600; }
-/* parado (só o lembrete "esperando você"): bolinha apagada, sem anel */
+.dk i.desp, .dx-r i.desp { width: 5px; height: 5px; border-radius: var(--r-xs); background: var(--e); box-shadow: none; margin-left: calc(-1 * var(--e-1)); flex-shrink: 0; }
+/* o "Espaço em texto" (rodada 24): o nome do espaço numa linha pequena em cima do nome do timer,
+   a única linha de cima que sobrou (o estado fica no selo; a coluna fixa de 7.5rem saiu) */
+.dk .tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.dk .sit { max-width: 9rem; font-size: var(--f-12); line-height: 1.2; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* o nome do espaço na linha da situação ("Espaço em texto", rodada 24): o texto neutro, com o
+   quadradinho na cor do espaço antes (spec 017: a cor como texto não passa no claro, D14) */
+.dk .sit .sesp { color: var(--tx2); font-weight: 600; }
+.dk .sit .sesp::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--e-1); border-radius: var(--r-xs);
+  background: var(--e); vertical-align: 1px;
+}
+/* o único estado escrito no recolhido: "esperando você", ao lado do nome, no coral sobre o fundo
+   tingido dele (o sino fica no selo; os outros estados, só no selo e na dica) */
+.dk .sit.esperando {
+  flex-shrink: 0; max-width: none; padding: 1px var(--e-2); border-radius: var(--r-pill); line-height: 1.35;
+  color: var(--sinal); font-weight: 600; background: color-mix(in srgb, var(--sinal) var(--chip), var(--pn));
+}
+/* parado (o lembrete e o pausado): sem anel. O ponto fica apagado; o selo vira um aro na cor, com o
+   ícone no tom do texto (sem o anel e sem o fundo cheio, a diferença de rodando não fica só na cor) */
 .dk.parado i { box-shadow: none; opacity: .55; }
+.dk.parado i.selo { opacity: 1; background: none; color: var(--tx2); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--c) 75%, var(--pn)); }
 .dk.parado .t { color: var(--mu); }
-/* o lembrete não tem play (ligaria um play manual por engano): só o espaço dele, para a largura não mudar */
-.dk .p.lembrete, .dk .p.lembrete:hover { background: none; }
-.dmais { font-size: 10.5px; color: var(--acento); white-space: nowrap; padding: 0 2px; }
-.dk .t { color: var(--ct); }
-.dk .p { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--btn); color: var(--tx2); }
+/* o lembrete com o ▶ e o ■ lado a lado */
+.dk .bts { display: inline-flex; gap: var(--e-1); }
+/* "+N esperando": os outros que esperam você, no coral */
+.dmais { font-size: var(--f-12); color: var(--sinal); white-space: nowrap; padding: 0 2px; }
+.dk .t { color: var(--tx); }
+.dk .p { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--btn); color: var(--tx2); }
 .dk .p:hover { background: var(--btn-h); }
-.dk .p svg { width: 8px; height: 8px; }
-.dtot { font-size: 11.5px; color: var(--mu); padding: 0 6px; }
+.dk .p .ico, .dbt .ico { width: var(--ic-14); height: var(--ic-14); }
+.dtot { font-size: var(--f-12); color: var(--mu); padding: 0 var(--e-1); }
 /* o perfil de teste (rodada 17): uma marca pequena, para não confundir com o de uso */
 .dteste {
-  font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px 5px;
-  border-radius: 5px; color: #fff; background: color-mix(in srgb, #8a5cf6 85%, #000); flex-shrink: 0;
+  font-size: var(--f-12); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px var(--e-1);
+  border-radius: var(--r-sm); color: var(--teste-tx); background: var(--teste); flex-shrink: 0;
 }
-.dx-top .dteste { margin-right: 6px; }
-.dtot b { color: var(--tx); font-weight: 600; }
+.dx-top .dteste { margin-right: var(--e-1); }
+/* o número do total no tamanho dos tempos dos timers (14), como antes era igual a eles */
+.dtot b { color: var(--tx); font-weight: 600; font-size: var(--f-14); }
 /* depois do ■: "<timer> encerrado. Desfazer" no lugar do total, por 10 s */
-.dbt { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; color: var(--tx2); background: var(--btn); font-size: 13px; flex-shrink: 0; }
+.dbt { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--tx2); background: var(--btn); font-size: var(--f-14); flex-shrink: 0; }
 .dbt:hover { background: var(--btn-h); color: var(--tx); }
 
 /* pergunta rápida (embaixo da pílula). A largura é fixa e só existe enquanto há pergunta: o dock
    recolhido alarga para ela e volta depois (a janela acompanha o conteúdo). */
 .ask {
-  width: 320px; padding: 12px 14px; border-radius: 14px; background: var(--bg); border: 1px solid var(--bd);
-  font-size: 12.5px; color: var(--tx2); overflow-wrap: anywhere;
+  width: 20rem; padding: var(--e-3); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--bd-dock);
+  font-size: var(--f-14); color: var(--tx2); overflow-wrap: anywhere;
 }
 .ask b { color: var(--tx); font-weight: 600; }
 .ask small { color: var(--mu); }
 /* a pasta numa linha dela: corta com reticências; o caminho inteiro fica na dica */
 .ask-pasta {
-  margin-top: 6px; padding: 3px 8px; border-radius: 6px; background: var(--pn2); color: var(--tx);
-  font: 11.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
+  margin-top: var(--e-1); padding: 3px var(--e-2); border-radius: var(--r-sm); background: var(--pn2); color: var(--tx);
+  font: var(--f-12)/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
 }
 /* botões numa grade de duas colunas iguais: o destacado (e o que sobra sozinho) ocupa a linha */
-.o { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.o { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--e-1); margin-top: var(--e-2); }
 .o button {
-  min-width: 0; padding: 6px 10px; border-radius: 8px; background: var(--btn); color: var(--tx); font-weight: 550;
+  min-width: 0; padding: var(--e-1) var(--e-2); border-radius: var(--r-md); background: var(--btn); color: var(--tx); font-weight: 550;
   text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .o button.largo { grid-column: 1 / -1; }
 .o button:hover { background: var(--btn-h); }
-.o button.y { background: var(--acento); color: #fff; }
-.o button.y:hover { filter: brightness(1.08); }
+.o button.y { background: var(--acento); color: var(--ac-on); }
+.o button.y:hover { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
 
-/* a pergunta de sessão nova (rodada 27, opção A): o cartão de 400 px, com mais espaço. Em cima,
+/* a pergunta de sessão nova (rodada 27, opção A): o cartão de 25rem (400 px), com mais espaço. Em cima,
    pequeno, "Sessão nova do Claude"; a pergunta maior; as linhas Sessão, Vem de e Pasta; os botões;
    embaixo, separado por uma linha, o "Sempre que for na pasta" */
-.ask.sn { width: 400px; padding: 14px 16px 12px; }
-.sn-sobre { font-size: 11px; color: var(--tx3); letter-spacing: .01em; }
-.sn-titulo { margin-top: 2px; font-size: 15px; line-height: 1.3; font-weight: 650; color: var(--tx); }
-.sn-info { display: grid; gap: 5px; margin: 10px 0 0; padding: 8px 10px; border-radius: 9px; background: var(--pn2); }
-.sn-l { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: baseline; }
-.sn-l dt { font-size: 11px; color: var(--tx3); }
-.sn-l dd { margin: 0; min-width: 0; font-size: 12.5px; color: var(--tx); }
+.ask.sn { width: 25rem; padding: var(--e-3) var(--e-4) var(--e-3); }
+.sn-sobre { font-size: var(--f-12); color: var(--tx3); letter-spacing: .01em; }
+.sn-titulo { margin-top: 2px; font-size: var(--f-16); line-height: 1.3; font-weight: 650; color: var(--tx); }
+.sn-info { display: grid; gap: var(--e-1); margin: var(--e-2) 0 0; padding: var(--e-2); border-radius: var(--r-md); background: var(--pn2); }
+.sn-l { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--e-2); align-items: baseline; }
+.sn-l dt { font-size: var(--f-12); color: var(--tx3); }
+.sn-l dd { margin: 0; min-width: 0; font-size: var(--f-14); color: var(--tx); }
 /* o nome em destaque: pode quebrar em duas linhas, e corta depois */
 .sn-nome { font-weight: 650; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .sn-nome i { font-weight: 400; font-style: italic; color: var(--tx3); }
-.sn-pasta { font: 11.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
-.sn-o { margin-top: 12px; }
+.sn-pasta { font: var(--f-12)/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.sn-o { margin-top: var(--e-3); }
 /* o principal com a segunda linha menor ("só esta sessão") */
-.o button.sn-principal { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 7px 10px; white-space: normal; }
+.o button.sn-principal { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: var(--e-2); white-space: normal; }
 .sn-principal .sn-bt { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.o button.sn-principal small { font-size: 10.5px; font-weight: 450; color: inherit; opacity: .88; }
+.o button.sn-principal small { font-size: var(--f-12); font-weight: 450; color: inherit; opacity: .88; }
 /* "Não contar", discreto */
-.o button.sn-nao { background: none; color: var(--tx3); font-weight: 450; padding: 3px 8px; }
+.o button.sn-nao { background: none; color: var(--tx3); font-weight: 450; padding: 3px var(--e-2); }
 .o button.sn-nao:hover { background: none; color: var(--tx); text-decoration: underline; }
-.sn-sempre { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--bd); }
-.sn-caixa { display: flex; align-items: center; gap: 8px; color: var(--tx); font-weight: 550; cursor: pointer; }
+.sn-sempre { margin-top: var(--e-2); padding-top: var(--e-2); border-top: 1px solid var(--bd); }
+.sn-caixa { display: flex; align-items: center; gap: var(--e-2); min-height: 1.5rem; color: var(--tx); font-weight: 550; cursor: pointer; }
 .sn-caixa input, .sn-pi input { flex-shrink: 0; margin: 0; accent-color: var(--acento); cursor: pointer; }
-.sn-pastas { display: grid; gap: 3px; margin-top: 7px; }
-.sn-pi { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 7px; background: var(--pn2); cursor: pointer; }
-.sn-pi span { font: 11.5px/1.4 var(--mono); color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sn-pi small { font-size: 10.5px; color: var(--tx3); white-space: nowrap; }
+.sn-pastas { display: grid; gap: 3px; margin-top: var(--e-2); }
+.sn-pi { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--e-2); padding: var(--e-1) var(--e-2); border-radius: var(--r-sm); background: var(--pn2); cursor: pointer; }
+.sn-pi span { font: var(--f-12)/1.4 var(--mono); color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sn-pi small { font-size: var(--f-12); color: var(--tx3); white-space: nowrap; }
 .sn-pi:has(input:checked) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acento) 60%, transparent); }
-.sn-ajuda { display: block; margin-top: 6px; font-size: 11px; line-height: 1.4; color: var(--tx3); }
+.sn-ajuda { display: block; margin-top: var(--e-1); font-size: var(--f-12); line-height: 1.4; color: var(--tx3); }
 .ask .sn-ajuda { color: var(--tx3); }
 .sn-ajuda b { color: var(--tx2); font-weight: 600; }
-:root[data-tema="escuro"] .sn-sempre { border-top-color: #2a2c32; }
 /* a pergunta da conta nova (rodada 28): um botão por espaço, com o ponto na cor dele */
-.o button.cn-esp { display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 600; }
+.o button.cn-esp { display: flex; align-items: center; justify-content: center; gap: var(--e-2); font-weight: 600; }
 .o button.cn-esp i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .o button.cn-esp span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* no expandido, a mesma estrutura na largura dele (o fundo da pergunta já é o --pn2) */
-.dx-ask.sn { padding: 10px 11px; }
-.dx-ask .sn-titulo { font-size: 13.5px; }
+.dx-ask.sn { padding: var(--e-2) var(--e-3); }
+.dx-ask .sn-titulo { font-size: var(--f-14); }
 .dx-ask .sn-info, .dx-ask .sn-pi { background: var(--bg); }
-.dx-ask .sn-l { grid-template-columns: 56px minmax(0, 1fr); }
-.dx-ask .sn-l dd { font-size: 12px; }
-.dx-ask .sn-o { margin-top: 9px; }
-.dx-ask .o button.sn-principal { padding: 5px 8px; }
-.dx-ask .o button.sn-nao { padding: 2px 8px; }
+.dx-ask .sn-l { grid-template-columns: 3.5rem minmax(0, 1fr); }
+.dx-ask .sn-l dd { font-size: var(--f-12); }
+.dx-ask .sn-o { margin-top: var(--e-2); }
+.dx-ask .o button.sn-principal { padding: var(--e-1) var(--e-2); }
+.dx-ask .o button.sn-nao { padding: var(--e-1) var(--e-2); }
 
 /* "Ligada a Flow pela pasta · Trocar": uma linha discreta por ~15 s, embaixo da pílula */
 .dav {
-  max-width: 320px; padding: 5px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--bd);
-  font-size: 11.5px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 20rem; padding: var(--e-1) var(--e-2); border-radius: var(--r-md); background: var(--bg); border: 1px solid var(--bd-dock);
+  font-size: var(--f-12); color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-:root[data-tema="escuro"] .dav { border-color: #2a2c32; }
 .dav span, .dx-aviso span { color: var(--tx2); }
-.dav button, .dx-aviso button { color: var(--acento); font-weight: 600; }
-.dav button:hover, .dx-aviso button:hover { text-decoration: underline; }
+/* o "Trocar": um link, na cor do texto e sublinhado como os outros (spec 017) */
+.dav button, .dx-aviso button {
+  color: var(--acento); font-weight: 600;
+  text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.dav button:hover, .dx-aviso button:hover { text-decoration-color: currentColor; }
+/* o alvo do "Trocar" com 24 px: a altura toda da linha do aviso (o padding dela) */
+.dav button, .dx-aviso button { padding: var(--e-1) 0; margin: calc(-1 * var(--e-1)) 0; }
 
 /* ---- expandido ---- */
 .exp {
   position: relative; display: flex; flex-direction: column; width: 100%; height: 100%;
-  padding: 12px; border-radius: 16px; background: var(--bg); border: 1px solid var(--bd);
+  /* embaixo, o respiro do canto de redimensionar (.grip, 24 px): ele não cobre o "Abrir o app" */
+  padding: var(--e-3) var(--e-3) var(--e-5); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--bd-dock);
 }
-.dx-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-shrink: 0; }
-.dx-top b { font-size: 18px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
-.dx-top small { font-size: 11px; color: var(--mu); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-top { display: flex; align-items: center; gap: var(--e-2); margin-bottom: var(--e-1); flex-shrink: 0; }
+.dx-top b { font-size: var(--f-20); font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.dx-top small { font-size: var(--f-12); color: var(--mu); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-top .sp { flex: 1; }
-.dpa { padding: 5px 9px; border-radius: 8px; background: var(--btn); color: var(--tx2); font-size: 11.5px; white-space: nowrap; flex-shrink: 0; }
+.dpa { padding: var(--e-1) var(--e-2); border-radius: var(--r-md); background: var(--btn); color: var(--tx2); font-size: var(--f-12); white-space: nowrap; flex-shrink: 0; }
 .dpa:hover { background: var(--btn-h); color: var(--tx); }
-/* a lista segura pelo menos 4 linhas à vista; as perguntas, em cima, rolam se não couberem */
-.dx-lista { flex: 1 1 0; min-height: min(152px, 55%); overflow-y: auto; margin: 0 -4px; padding: 0 4px; scrollbar-width: thin; }
-.dx-g { font-size: 10.5px; color: var(--mu); margin: 10px 2px 4px; text-transform: uppercase; letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dx-r { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 8px; border-radius: 9px; font-size: 12.5px; color: var(--tx2); }
+/* a lista segura pelo menos 4 linhas à vista; as perguntas, em cima, rolam se não couberem (a
+   barra fina vem do tema.css) */
+.dx-lista { flex: 1 1 0; min-height: min(11rem, 55%); overflow-y: auto; margin: 0 calc(-1 * var(--e-1)); padding: 0 var(--e-1); }
+.dx-g { font-size: var(--f-12); color: var(--mu); margin: var(--e-2) 2px var(--e-1); text-transform: uppercase; letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-r { display: flex; align-items: center; gap: var(--e-2); padding: var(--e-1) var(--e-1) var(--e-1) var(--e-2); border-radius: var(--r-md); font-size: var(--f-14); color: var(--tx2); }
 .dx-r i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.dx-r .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* situação por extenso: no máximo quase metade da linha; nome e etiqueta cortam com reticências */
-.dx-r .sit { min-width: 0; max-width: 45%; flex: 0 1 auto; font-size: 10.5px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dx-r.on .sit { color: var(--ct); }
-.dx-r .sit.esperando { color: var(--acento); }
+.dx-r .nm { min-width: 3.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* situação por extenso: no máximo quase metade da linha; nome e etiqueta cortam com reticências,
+   a etiqueta primeiro (spec 018: com os botões de 28 px, o nome não some numa janela estreita), e
+   nenhum dos dois fica com menos de 3.5em (umas quatro letras e as reticências).
+   Spec 017: a etiqueta neutra, o texto no tom do estado (--s) sobre um fundo tingido com ele; só o
+   "esperando você" usa o --sinal */
+.dx-r .sit {
+  --s: var(--tx2);
+  min-width: 3.5em; max-width: 45%; flex: 0 3 auto; font-size: var(--f-12); line-height: 1.35; color: var(--s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 var(--e-1); border-radius: var(--r-pill); background: color-mix(in srgb, var(--s) var(--chip), var(--pn));
+}
+.dx-r .sit.esperando { --s: var(--sinal); font-weight: 600; }
+.dx-r .sit.pausado { --s: var(--tx3); }
 .dx-r.on { background: var(--pn); color: var(--tx); }
 .dx-r.on i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
-.dx-r .t { margin-left: auto; font-size: 12px; color: var(--mu); }
-.dx-r.on .t { color: var(--ct); }
-.dx-r .p { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--tx2); flex-shrink: 0; }
+.dx-r .t { margin-left: auto; font-size: var(--f-14); color: var(--mu); }
+.dx-r.on .t { color: var(--tx); }
+.dx-r .p { width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--tx2); flex-shrink: 0; }
 .dx-r .p:hover { background: var(--btn-h); }
-.dx-r.on .p { background: var(--c); color: #fff; }
-.dx-r .p svg { width: 8px; height: 8px; }
+.dx-r.on .p { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
+.dx-r .p .ico { width: var(--ic-14); height: var(--ic-14); }
 /* ■ encerrar: neutro mesmo na linha acesa; sem nada para encerrar, só guarda o lugar (a coluna do play não anda) */
 .dx-r.on .p.enc { background: var(--btn); color: var(--tx2); }
 .dx-r .p.enc:hover { background: var(--btn-h); }
 .dx-r .p.enc:disabled { visibility: hidden; }
-.dx-r .p.enc svg, .dk .p.enc svg { width: 7px; height: 7px; }
-.dx-vazio { color: var(--mu); padding: 14px 4px; }
+.dx-vazio { color: var(--mu); padding: var(--e-3) var(--e-1); }
 
-.dx-asks { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.dx-ask { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: var(--pn2); font-size: 11.5px; color: var(--tx2); overflow-wrap: anywhere; }
-.dx-mais { display: block; margin-top: 7px; font-size: 10.5px; color: var(--mu); }
-.dx-aviso { margin: 6px 2px 0; font-size: 11px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dx-ask .ask-pasta { margin-top: 4px; padding: 2px 7px; font-size: 11px; background: var(--bg); }
-.dx-aviso + .dx-ask { margin-top: 5px; }
-.dx-lendo { margin: 8px 2px 0; font-size: 11px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-asks { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.dx-ask { margin-top: var(--e-2); padding: var(--e-2); border-radius: var(--r-md); background: var(--pn2); font-size: var(--f-12); color: var(--tx2); overflow-wrap: anywhere; }
+.dx-mais { display: block; margin-top: var(--e-2); font-size: var(--f-12); color: var(--mu); }
+.dx-aviso { margin: 2px 2px 0; padding: var(--e-1) 0; font-size: var(--f-12); color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dx-ask .ask-pasta { margin-top: var(--e-1); padding: 2px var(--e-2); font-size: var(--f-12); background: var(--bg); }
+.dx-aviso + .dx-ask { margin-top: var(--e-1); }
+.dx-lendo { margin: var(--e-2) 2px 0; font-size: var(--f-12); color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-lendo b { color: var(--tx2); font-weight: 550; }
 .dx-ask b { color: var(--tx); font-weight: 600; }
 .dx-ask .mu { color: var(--mu); }
-.dx-ask .o { margin-top: 6px; gap: 5px; }
-.dx-ask .o button { padding: 4px 8px; border-radius: 7px; }
-.dx-open { margin-top: 10px; flex-shrink: 0; text-align: center; font-size: 12px; font-weight: 600; padding: 8px; border-radius: 10px; background: var(--btn); color: var(--tx); }
+.dx-ask .o { margin-top: var(--e-1); gap: var(--e-1); }
+.dx-ask .o button { padding: var(--e-1) var(--e-2); border-radius: var(--r-sm); }
+.dx-open { margin-top: var(--e-2); flex-shrink: 0; text-align: center; font-size: var(--f-14); font-weight: 600; padding: var(--e-2); border-radius: var(--r-md); background: var(--btn); color: var(--tx); }
 .dx-open:hover { background: var(--btn-h); }
-.grip { position: absolute; right: 3px; bottom: 3px; width: 14px; height: 14px; cursor: nwse-resize; }
+/* o alvo de arrastar com 24 px no canto; a marca fica onde estava */
+.grip { position: absolute; right: 0; bottom: 0; width: 1.5rem; height: 1.5rem; cursor: nwse-resize; }
 .grip::after {
-  content: ''; position: absolute; right: 2px; bottom: 2px; width: 8px; height: 8px;
-  border-right: 2px solid var(--mu2); border-bottom: 2px solid var(--mu2); border-radius: 0 0 3px 0;
+  content: ''; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px;
+  border-right: 2px solid var(--mu2); border-bottom: 2px solid var(--mu2); border-radius: 0 0 var(--r-xs) 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -215,38 +250,41 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 }
 
 /* diálogo ("Outro…") dentro do dock expandido */
-.dlg-fundo { border-radius: 16px; padding: 12px; }
-.dlg h3 { padding: 14px 16px 2px; font-size: 14px; }
-.dlg-corpo { padding: 8px 16px 4px; }
-.dlg-pe { padding: 12px 16px 14px; }
+.dlg-fundo { border-radius: var(--r-lg); padding: var(--e-3); }
+.dlg h3 { padding: var(--e-3) var(--e-4) 2px; font-size: var(--f-14); }
+.dlg-corpo { padding: var(--e-2) var(--e-4) var(--e-1); }
+.dlg-pe { padding: var(--e-3) var(--e-4) var(--e-3); }
 
-/* 👥 reunião manual no expandido, ao lado do play; a etiqueta "reunião" no recolhido */
+/* 👥 reunião manual no expandido, ao lado do play (no recolhido, as pessoas ficam no selo) */
 .dx-r .p.reu { background: var(--btn); color: var(--tx2); }
 .dx-r .p.reu:hover { background: var(--btn-h); }
-.dx-r .p.reu svg { width: 10px; height: 8px; }
-.dx-r .p.reu.on, .dx-r.on .p.reu.on { background: var(--a, var(--acento)); color: #fff; }
-.dk .sit.reuniao, .dx-r .sit.reuniao { color: var(--ct); font-weight: 600; }
+.dx-r .p.reu.on, .dx-r.on .p.reu.on { background: var(--a, var(--sem-cor)); color: var(--a-sobre, var(--sobre-cor)); }
 
 /* ---- rodada 10 ---- */
-[style*="--a"] { --at: color-mix(in srgb, var(--a), #000 var(--texto-cor)); }
-/* a etiqueta da reunião (e "reunião + Claude") na cor da atividade */
-.dk .sit.reuniao, .dk .sit.reuniao_claude, .dx-r .sit.reuniao, .dx-r .sit.reuniao_claude { color: var(--at, var(--ct)); font-weight: 600; }
+/* a etiqueta da reunião (e "reunião + Claude"): neutra como as outras (spec 017; a cor da atividade
+   fica no 👥 aceso) */
+.dx-r .sit.reuniao, .dx-r .sit.reuniao_claude { font-weight: 600; }
 /* expandido: a sublinha com o tempo de cada atividade, embaixo da linha do timer */
-.dx-at { display: flex; flex-wrap: wrap; gap: 0 7px; margin: -3px 0 3px; padding-left: 23px; font-size: 10.5px; color: var(--mu); }
+/* recuada até o nome: o padding da linha, o ponto de 7 px e o gap */
+.dx-at { display: flex; flex-wrap: wrap; gap: 0 var(--e-2); margin: -3px 0 3px; padding-left: calc(2 * var(--e-2) + 7px); font-size: var(--f-12); color: var(--mu); }
 .dx-at:empty { display: none; }
-.dx-at span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.dx-at i { width: 7px; height: 3px; border-radius: 2px; background: var(--a); }
-.dx-at em { font-style: normal; color: var(--mu2); }
-/* rodada 13: o ▶ manual e o "segundo plano" (a sessão terminou o turno com uma tarefa ainda rodando) */
-.dk .sit.manual, .dx-r .sit.manual { color: var(--ct); }
-.dk .sit.segundo_plano, .dx-r .sit.segundo_plano { color: var(--tx3); font-style: italic; }
+.dx-at span { display: inline-flex; align-items: center; gap: var(--e-1); white-space: nowrap; }
+.dx-at i { width: 7px; height: 3px; border-radius: var(--r-xs); background: var(--a); }
+.dx-at em { font-style: normal; color: var(--mu); }
+/* rodada 13: o "segundo plano" (a sessão terminou o turno com uma tarefa ainda rodando) */
+.dx-r .sit.segundo_plano { --s: var(--tx3); font-style: italic; }
 
-/* rodada 14: as partes da etiqueta ("manual + esperando você"), cada uma na cor dela; a segunda,
-   sem espaço, vira um ponto na cor dela (a etiqueta inteira na dica) */
-.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--ct); }
-.s-reuniao { color: var(--at, var(--ct)); font-weight: 600; }
-.s-esperando { color: var(--acento); font-weight: 600; }
+/* rodada 14: as partes da etiqueta ("▶ ligado · esperando você"), cada uma no tom dela; a segunda,
+   sem espaço, vira o ícone do estado dela, no tom dela (spec 018, US 018.3: antes era um ponto, e o
+   estado ficava só na cor), com a etiqueta inteira na dica. Spec 017: neutras, e só o "esperando
+   você" no coral */
+.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--tx2); }
+.s-reuniao { color: var(--tx2); font-weight: 600; }
+.s-esperando { color: var(--sinal); font-weight: 600; }
 .s-segundo_plano { color: var(--tx3); font-style: italic; }
-.s-pausado { color: var(--mu); }
+.s-pausado { color: var(--tx3); }
 .mais { color: var(--mu); font-weight: 400; font-style: normal; }
-.pt2 { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+/* o " · " dentro do fundo tingido da etiqueta do expandido (ali o --mu não passa) */
+.dx-r .sit .mais { color: var(--tx3); }
+.pt2 { display: inline-block; margin-left: var(--e-1); vertical-align: middle; }
+.pt2 .ico { width: var(--ic-12); height: var(--ic-12); }

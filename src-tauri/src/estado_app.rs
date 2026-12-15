@@ -12,12 +12,16 @@ use nucleo::config::{
     ConfigApp, ConfigMotor, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
     INATIVIDADE_MAX_S, TEMPO_MAX_S, TEMPO_MIN_S,
 };
+use nucleo::claude_registros::LeitorDoNome;
 use nucleo::dados;
 use nucleo::fim_do_transcript::{LeitorDoTranscript, TAREFA_MAX_MS};
-use nucleo::modelo::{Atividade, Espaco, EstadoSessao, Grupo, Ligacao, Mudanca, Pergunta, Resposta, Timer};
+use nucleo::modelo::{
+    Atividade, Espaco, EstadoSessao, Grupo, Ligacao, MotivoFim, Mudanca, Origem, ParAberto, Pergunta, Resposta, Timer,
+    TrechoAberto,
+};
 use nucleo::motor::{chave_de_pasta, raiz_do_projeto, sugestao_de_pasta, Motor};
 use nucleo::snapshot::{self, SessaoDto, Snapshot};
-use nucleo::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms, MIN};
+use nucleo::tempo::{dia_de, inicio_do_dia, instante_aceitavel, proximo_corte, Ms, MIN};
 use serde::Serialize;
 
 pub const DIA_MS: Ms = 24 * 60 * MIN;
@@ -58,9 +62,17 @@ pub struct Nucleo {
     pub titulo_lido: HashMap<String, Ms>,
     /// Como estava o transcript na última leitura do título.
     pub titulo_arquivo: HashMap<String, Assinatura>,
+    /// O que já foi lido do transcript de cada sessão para o nome e a conta (spec 012, US 012.1):
+    /// até onde e o que achou. O laço leva o leitor (`titulos_a_ler`), lê fora da trava só o
+    /// acrescentado e o devolve (`aplicar_contas`).
+    pub leitores_do_nome: HashMap<String, LeitorDoNome>,
     /// O que já foi lido do transcript de cada sessão (o stop na conversa e as tarefas em segundo
     /// plano; rodada 13): até onde e as tarefas pendentes. Lido para a frente, só quando muda.
     pub leitores: HashMap<String, LeitorDoTranscript>,
+    /// A regra (b) da pasta-mãe ("vários projetos dentro") das pastas das perguntas de sessão nova,
+    /// lida pelo laço fora da trava (spec 008: `pastas_a_ler`, `aplicar_varios`). O snapshot e o
+    /// "+ Novo timer…" só consultam. Só em memória.
+    pub varios_lidos: nucleo::pastas::VariosLidos,
     /// O próximo instante em que uma etiqueta "esperando você" (ou "segundo plano") vence sem
     /// evento, ou a virada do dia (`snapshot::proximo_vencimento`): passado, a tela é avisada.
     pub vence_em: Option<Ms>,
@@ -90,6 +102,61 @@ pub struct Nucleo {
     /// O diagnóstico da leitura no app do Claude (spec 001): contadores por hora e "falhando
     /// desde", sem títulos. Em memória e num arquivo pequeno (`laco::diagnosticar`).
     pub diag_leitura: nucleo::diagnostico_leitura::DiagnosticoLeitura,
+    /// A conferência anterior dos abertos, banco × motor (spec 007, `conferir_abertos`); antes da
+    /// primeira, a abertura do núcleo. Só em memória.
+    pub conferido_em: Ms,
+    /// Os problemas da conferência que só vão para o log (o par com outro timer, o aberto no motor
+    /// sem linha no banco), já avisados: cada um sai uma vez enquanto durar. Só em memória.
+    /// O par (`ParAberto`: a sessão fica só em memória, nunca vai para o log) e o tipo do aviso.
+    pub conferencia_avisados: BTreeSet<(ParAberto, AvisoConferencia)>,
+}
+
+/// O tipo de um problema da conferência que só vai para o log (spec 007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AvisoConferencia {
+    /// O par aberto nos dois, cada um num timer.
+    OutroTimer,
+    /// Aberto no motor sem linha no banco.
+    SemLinha,
+}
+
+/// O que a conferência dos abertos fez ou viu (spec 007), só com números e a origem: nada de
+/// sessão, nome ou título. Cada um vira uma linha do `avisos.log` (`linha`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Conferido {
+    /// Uma linha aberta no banco sem par no motor (`repetida`: a mais velha de duas com o mesmo
+    /// par) foi fechada em `fim`.
+    Fechou { timer_id: Option<i64>, origem: Origem, inicio: Ms, fim: Ms, repetida: bool },
+    /// O par está aberto nos dois, cada um num timer: nada muda.
+    OutroTimer { timer_banco: Option<i64>, timer_motor: Option<i64>, origem: Origem, inicio: Ms },
+    /// Aberto no motor sem linha no banco: nada muda.
+    SemLinha { timer_id: Option<i64>, origem: Origem, inicio: Ms },
+}
+
+impl Conferido {
+    /// A linha do `avisos.log`, com as horas locais (fuso em minutos).
+    pub fn linha(&self, fuso_min: i32) -> String {
+        let hora = |t: Ms| {
+            chrono::DateTime::from_timestamp_millis(t + fuso_min as Ms * MIN).map_or_else(String::new, |d| d.format("%H:%M").to_string())
+        };
+        let timer = |t: &Option<i64>| t.map_or_else(|| "sem timer".to_string(), |t| format!("timer {t}"));
+        match self {
+            Conferido::Fechou { timer_id, origem, inicio, fim, repetida } => {
+                let como = if *repetida { "repetido no banco, ficou o mais novo" } else { "aberto no banco sem par no motor" };
+                format!("conferência: fechei um trecho {} {como} ({}, {} → {})", origem.as_str(), timer(timer_id), hora(*inicio), hora(*fim))
+            }
+            Conferido::OutroTimer { timer_banco, timer_motor, origem, inicio } => format!(
+                "conferência: trecho {} aberto com outro timer no banco (banco: {}, motor: {}, desde {})",
+                origem.as_str(),
+                timer(timer_banco),
+                timer(timer_motor),
+                hora(*inicio)
+            ),
+            Conferido::SemLinha { timer_id, origem, inicio } => {
+                format!("conferência: trecho {} aberto no motor sem linha no banco ({}, desde {})", origem.as_str(), timer(timer_id), hora(*inicio))
+            }
+        }
+    }
 }
 
 /// A chave do banco com até onde a fila da distro foi lida (rodada 28).
@@ -139,6 +206,44 @@ fn apagar_banco(p: &Path) -> std::io::Result<()> {
 }
 
 pub type Estado = Mutex<Nucleo>;
+
+/// As subpastas de `pasta` lidas do disco (a regra (b) da pasta-mãe), só onde ler pode: nunca a
+/// pasta de rede, nem a do WSL parado, nem a unidade que não é deste computador (spec 008;
+/// `nucleo::pastas::ler_varios`). `None`: não leu. Chamar sem a trava.
+pub fn ler_varios(pasta: &str) -> Option<bool> {
+    nucleo::pastas::ler_varios(pasta, unidade_local)
+}
+
+/// O "+ Novo timer…" pedido pela tela (spec 008): a pasta é achada com a trava, as subpastas dela
+/// são lidas sem a trava (`ler_varios`: a de rede e a do WSL parado, nunca), como no
+/// `conferir_regra`, e o pedido é montado com a trava de novo. Chamar fora da thread da interface.
+pub fn pedir_novo_timer(estado: &Estado, sessao_id: &str, pasta: Option<&str>, sempre: Option<bool>) -> Result<PedidoNovoTimer, String> {
+    let raiz = trava(estado).pasta_do_novo_timer(sessao_id, pasta)?;
+    let lida = ler_varios(&raiz);
+    trava(estado).pedido_novo_timer(sessao_id, pasta, sempre, lida.map(|v| (raiz.as_str(), v)))
+}
+
+/// A unidade de `pasta` é deste computador (spec 008): o disco fixo, o removível e o de RAM. A de
+/// rede, o CD, a que não existe e o caminho sem letra de unidade, não.
+#[cfg(windows)]
+pub fn unidade_local(pasta: &str) -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    // os tipos do `GetDriveTypeW` (`winbase.h`)
+    const REMOVIVEL: u32 = 2;
+    const FIXA: u32 = 3;
+    const RAM: u32 = 6;
+    let Some(raiz) = nucleo::pastas::raiz_da_unidade(pasta) else { return false };
+    // só pergunta ao Windows o tipo da unidade, sem tocar a pasta
+    let tipo = unsafe { GetDriveTypeW(&HSTRING::from(raiz)) };
+    matches!(tipo, REMOVIVEL | FIXA | RAM)
+}
+
+/// Fora do Windows, as pastas são do disco.
+#[cfg(not(windows))]
+pub fn unidade_local(_pasta: &str) -> bool {
+    true
+}
 
 /// O que o "Descartar o tempo de hoje" (o antigo "Zerar hoje") descartou, para o "Desfazer".
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -290,6 +395,18 @@ pub fn texto<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+/// Os eventos lidos de uma fila (a do Windows ou a de uma distro) com o instante na faixa aceita
+/// em volta de `agora` (spec 007, N09: `tempo::instante_aceitavel`). Os de fora são pulados (a
+/// linha foi lida: o offset anda como sempre), com uma linha no log só com quantos foram.
+pub fn eventos_aceitos(evs: Vec<fila::EventoHook>, agora: Ms) -> Vec<fila::EventoHook> {
+    let lidos = evs.len();
+    let aceitos: Vec<fila::EventoHook> = evs.into_iter().filter(|ev| instante_aceitavel(ev.t, agora)).collect();
+    if aceitos.len() < lidos {
+        log_debug!("worktimer: {} evento(s) da fila fora da faixa de tempo, pulados", lidos - aceitos.len());
+    }
+    aceitos
+}
+
 /// A resposta de uma pergunta: "contar", "retomar", "pausado", "nao", "certo", "ligar:<timer>"
 /// (só esta sessão), "ligar:<timer>:regra" (a regra na pasta da sessão) ou, desde a rodada 27,
 /// "ligar:<timer>:pasta:<caminho>" (a regra numa das pastas da sessão: `pasta_pedida`).
@@ -359,9 +476,22 @@ impl Nucleo {
             motor.restaurar_encerrados(&dia, &timers);
         }
         let mut mud = vec![];
+        let abertos = banco.abertos().map_err(texto)?;
+        let ultimo_tique = banco
+            .valor("ultimo_tique")
+            .map_err(texto)?
+            .and_then(|v| v.parse::<Ms>().ok())
+            .or_else(|| abertos.iter().map(|t| t.inicio).max())
+            .unwrap_or(agora);
+        // reaberto logo (a atualização; spec 007): a regra do motor, a mesma do `ao_reabrir`
+        let retoma = motor.retoma(ultimo_tique, agora);
+        // o relógio que voltou com o app fechado (revisão M1): o primeiro ciclo percebe a volta
+        motor.relogio_visto = ultimo_tique;
         for mut s in banco.sessoes_desde(agora - DIAS_RECENTES * DIA_MS).map_err(texto)? {
-            // O trecho dela fecha no ao_reabrir; o próximo evento a religa.
-            if s.estado == EstadoSessao::Trabalhando {
+            // O trecho dela fecha no ao_reabrir; o próximo evento a religa. Na retomada, a que tem o
+            // trecho do Claude aberto segue trabalhando, com ele (spec 007).
+            let segue = retoma && abertos.iter().any(|t| t.origem == Origem::Claude && t.sessao_id.as_deref() == Some(s.id.as_str()));
+            if s.estado == EstadoSessao::Trabalhando && !segue {
                 s.estado = EstadoSessao::Parada;
                 mud.push(Mudanca::Sessao(s.clone()));
             }
@@ -374,13 +504,6 @@ impl Nucleo {
             motor.sessoes.insert(s.id.clone(), s);
         }
         let fila_offset = banco.valor("fila_offset").map_err(texto)?.and_then(|v| v.parse().ok()).unwrap_or(0);
-        let abertos = banco.abertos().map_err(texto)?;
-        let ultimo_tique = banco
-            .valor("ultimo_tique")
-            .map_err(texto)?
-            .and_then(|v| v.parse::<Ms>().ok())
-            .or_else(|| abertos.iter().map(|t| t.inicio).max())
-            .unwrap_or(agora);
         // a saida da conversa lida que esperava confirmacao quando o app fechou (troca suave)
         let saida_leitura = banco.valor(CHAVE_SAIDA_LEITURA).map_err(texto)?.and_then(|v| v.parse::<Ms>().ok());
         mud.extend(motor.ao_reabrir(abertos, ultimo_tique, saida_leitura, agora));
@@ -410,7 +533,9 @@ impl Nucleo {
             fuso_dia,
             titulo_lido: HashMap::new(),
             titulo_arquivo: HashMap::new(),
+            leitores_do_nome: HashMap::new(),
             leitores: HashMap::new(),
+            varios_lidos: Default::default(),
             vence_em: None,
             tique_gravado: agora,
             saida_gravada: None,
@@ -422,6 +547,8 @@ impl Nucleo {
             wsl_sem_hooks: BTreeSet::new(),
             hooks: Default::default(),
             diag_leitura: Default::default(),
+            conferido_em: agora,
+            conferencia_avisados: BTreeSet::new(),
         };
         // com o "Zerar sozinho na virada" ligado e o app fechado num corte: vale o mais recente
         n.zerar_na_virada(agora)?;
@@ -587,14 +714,15 @@ impl Nucleo {
     /// encolhida recomeça do zero e a lida inteira e grande demais é esvaziada. Cada evento entra
     /// no motor com o `cwd` traduzido para o Windows e a origem `wsl` (`nucleo::wsl::evento_da_distro`):
     /// as regras de pasta, as pastas ignoradas (a defesa em dobro, para um `hook.json` velho) e a
-    /// raiz do projeto valem como hoje. A distro não vai para o banco. Devolve se algo mudou.
-    pub fn ler_fila_da_distro(&mut self, distro: &str, fila: &Path) -> Result<bool, String> {
+    /// raiz do projeto valem como hoje. A distro não vai para o banco. O evento com o instante fora
+    /// da faixa em volta de `agora` é pulado (spec 007). Devolve se algo mudou.
+    pub fn ler_fila_da_distro(&mut self, distro: &str, fila: &Path, agora: Ms) -> Result<bool, String> {
         self.checar_banco()?;
         let gravado = self.offset_da_distro(distro)?;
         // sem a fila (ainda não houve evento) ou sem acesso a ela (a distro parou no meio): nada
         // muda, nem o offset (um erro passageiro não pode fazer a fila ser relida do zero)
         let Some((evs, novo)) = crate::wsl_app::ler_fila_fora(fila, gravado)? else { return Ok(false) };
-        let mudou = self.aplicar_fila_da_distro(distro, evs, novo)?;
+        let (mudou, _) = self.aplicar_fila_da_distro(distro, evs, novo, agora)?;
         if let Ok(true) = fila::esvaziar_se_lida(fila, novo, fila::LIMITE_FILA) {
             self.definir_offset_da_distro(distro, 0)?;
         }
@@ -621,10 +749,15 @@ impl Nucleo {
     }
 
     /// Os eventos lidos da fila da distro (fora da trava; 0.6.1) entram no motor com o `cwd`
-    /// traduzido e a origem `wsl`, e o offset passa a `novo`. A distro fica "quente" pelo último
-    /// evento. Devolve se algo mudou.
-    pub fn aplicar_fila_da_distro(&mut self, distro: &str, evs: Vec<fila::EventoHook>, novo: u64) -> Result<bool, String> {
+    /// traduzido e a origem `wsl`, e o offset passa a `novo`. O evento com o instante fora da faixa
+    /// em volta de `agora` é pulado (spec 007, `eventos_aceitos`). O relógio que voltou para trás
+    /// fica com o laço principal (revisão I2: o `agora` da thread do WSL pode ser velho). A distro
+    /// fica "quente" pelo último evento. Devolve se algo mudou e quantos eventos foram pulados.
+    pub fn aplicar_fila_da_distro(&mut self, distro: &str, evs: Vec<fila::EventoHook>, novo: u64, agora: Ms) -> Result<(bool, usize), String> {
         self.checar_banco()?;
+        let lidos = evs.len();
+        let evs = eventos_aceitos(evs, agora);
+        let pulados = lidos - evs.len();
         if let Some(ultimo) = evs.last() {
             self.wsl_ultimo_evento.insert(distro.to_string(), (std::time::Instant::now(), ultimo.evento == "SessionEnd"));
         }
@@ -634,7 +767,7 @@ impl Nucleo {
         }
         self.aplicar(&mud)?;
         self.definir_offset_da_distro(distro, novo)?;
-        Ok(!mud.is_empty())
+        Ok((!mud.is_empty(), pulados))
     }
 
     /// A distro teve evento há menos de `quente` e o último não foi o fim da sessão (0.6.1): a
@@ -739,9 +872,97 @@ impl Nucleo {
         self.banco.aplicar(mud).map_err(texto)
     }
 
+    /// A conferência por minuto dos trechos abertos, banco × motor (spec 007; o laço chama). O par é
+    /// o do `Fechou` no banco (`ParAberto`): a sessão e a origem no trecho de sessão, o timer e a
+    /// origem no ▶.
+    /// - Linha aberta no banco sem par no motor: fecha (um `Fechou`, pelo caminho de sempre) na
+    ///   conferência anterior, o último instante em que o par ainda existia (nunca antes do início):
+    ///   melhor faltar até um minuto do que inventar. Motivo: `SessaoParou` no de sessão, `Pausa`
+    ///   no ▶ (nada de texto novo no banco).
+    /// - Duas ou mais linhas do mesmo par com ele no motor: a de início maior fica intacta; cada
+    ///   outra fecha só ela (`FechouLinha`) no último instante em que se sabe que valia: a
+    ///   conferência anterior ou, se a mais nova começou antes dela, o início da mais nova (sem
+    ///   contar duas vezes).
+    /// - O par com outro timer, ou aberto no motor sem linha no banco: nada muda; entra no que a
+    ///   função devolve uma vez enquanto durar (`conferencia_avisados`).
+    ///
+    /// Devolve o que fez e viu, só com números e a origem (`Conferido`).
+    pub fn conferir_abertos(&mut self, agora: Ms) -> Result<Vec<Conferido>, String> {
+        self.checar_banco()?;
+        let antes = self.conferido_em;
+        let mut grupos: std::collections::BTreeMap<ParAberto, Vec<TrechoAberto>> = std::collections::BTreeMap::new();
+        // em ordem de início (`abertos`): a última de cada par é a mais nova
+        for t in self.banco.abertos().map_err(texto)? {
+            grupos.entry(t.par()).or_default().push(t);
+        }
+        let no_banco: BTreeSet<ParAberto> = grupos.keys().cloned().collect();
+        let mut out = vec![];
+        let mut mud = vec![];
+        let mut problemas: BTreeSet<(ParAberto, AvisoConferencia)> = BTreeSet::new();
+        for (par, mut linhas) in grupos {
+            let no_motor = self.motor.abertos.iter().find(|t| t.par() == par);
+            let motivo = match par {
+                ParAberto::Sessao { .. } => MotivoFim::SessaoParou,
+                ParAberto::Timer { .. } => MotivoFim::Pausa,
+            };
+            match no_motor {
+                // sem par no motor: todas as linhas do par fecham na conferência anterior (o grupo
+                // tem uma linha ao menos)
+                None => {
+                    let p = &linhas[0];
+                    mud.push(Mudanca::Fechou { timer_id: p.timer_id, sessao_id: p.sessao_id.clone(), origem: p.origem, fim: antes, motivo });
+                    for l in &linhas {
+                        out.push(Conferido::Fechou { timer_id: l.timer_id, origem: l.origem, inicio: l.inicio, fim: antes.max(l.inicio), repetida: false });
+                    }
+                }
+                // com par no motor: a mais nova fica; as mais velhas fecham uma a uma
+                Some(m) => {
+                    let Some(nova) = linhas.pop() else { continue };
+                    let ate = antes.min(nova.inicio);
+                    for l in &linhas {
+                        let fim = l.inicio.max(ate);
+                        mud.push(Mudanca::FechouLinha {
+                            timer_id: l.timer_id,
+                            sessao_id: l.sessao_id.clone(),
+                            origem: l.origem,
+                            inicio: l.inicio,
+                            fim,
+                            motivo,
+                        });
+                        out.push(Conferido::Fechou { timer_id: l.timer_id, origem: l.origem, inicio: l.inicio, fim, repetida: true });
+                    }
+                    if m.timer_id != nova.timer_id {
+                        let chave = (par.clone(), AvisoConferencia::OutroTimer);
+                        if !self.conferencia_avisados.contains(&chave) {
+                            out.push(Conferido::OutroTimer { timer_banco: nova.timer_id, timer_motor: m.timer_id, origem: nova.origem, inicio: nova.inicio });
+                        }
+                        problemas.insert(chave);
+                    }
+                }
+            }
+        }
+        for m in &self.motor.abertos {
+            let par = m.par();
+            if !no_banco.contains(&par) {
+                let chave = (par, AvisoConferencia::SemLinha);
+                if !self.conferencia_avisados.contains(&chave) {
+                    out.push(Conferido::SemLinha { timer_id: m.timer_id, origem: m.origem, inicio: m.inicio });
+                }
+                problemas.insert(chave);
+            }
+        }
+        self.aplicar(&mud)?;
+        self.conferido_em = agora;
+        // o problema que sumiu sai do conjunto (e volta a avisar se aparecer de novo)
+        self.conferencia_avisados = problemas;
+        Ok(out)
+    }
+
     pub fn snapshot(&self, agora: Ms) -> Result<Snapshot, String> {
         self.checar_banco()?;
-        let mut s = snapshot::montar(&self.banco, &self.motor, agora).map_err(texto)?;
+        // o "vários projetos" das pastas da pergunta pela leitura do laço, guardada (spec 008: o
+        // disco nunca é lido aqui, com a trava)
+        let mut s = snapshot::montar_com(&self.banco, &self.motor, agora, &self.varios_lidos).map_err(texto)?;
         // as distros ligadas sem os hooks (0.6.1), só as que seguem na config
         let cfg = self.banco.config_app().unwrap_or_default();
         let ligadas = &cfg.wsl_distros;
@@ -1289,7 +1510,8 @@ impl Nucleo {
     pub fn salvar_regra(&mut self, pasta: &str, timer_id: i64, trocar: Option<i64>) -> Result<(), String> {
         self.checar_banco()?;
         self.checar_timer(timer_id)?;
-        let c = self.conferir_regra(pasta, Some(timer_id))?.conferencia;
+        // a pasta-mãe não importa aqui (só onde fica, o erro e o outro timer)
+        let c = self.conferir_regra(pasta, Some(timer_id), false)?.conferencia;
         if let Some(e) = c.erro {
             return Err(e);
         }
@@ -1310,7 +1532,7 @@ impl Nucleo {
     /// timer, a não ser que, no meio-tempo, a pasta tenha virado regra de outro timer; aí não faz
     /// nada e diz de quem ela é.
     pub fn restaurar_regra(&mut self, pasta: &str, timer_id: i64) -> Result<(), String> {
-        if let Some(nome) = self.conferir_regra(pasta, Some(timer_id))?.outro_timer_nome {
+        if let Some(nome) = self.conferir_regra(pasta, Some(timer_id), false)?.outro_timer_nome {
             return Err(tfa("erro.pasta_ja_e_de", &[&nome]));
         }
         self.salvar_regra(pasta, timer_id, None)
@@ -1418,17 +1640,21 @@ impl Nucleo {
             .into_iter()
             .find(|p| chave_de_pasta(p) == chave)
             .ok_or(ta("erro.pasta_fora_da_lista"))?;
-        let c = self.conferir_regra(&pasta, Some(timer_id))?.conferencia;
+        let c = self.conferir_regra(&pasta, Some(timer_id), false)?.conferencia;
         match c.erro {
             Some(e) => Err(e),
             None => Ok(c.pasta),
         }
     }
 
-    /// O "+ Novo timer…" da sessão: nome e pasta pela pasta dela (a da pergunta, se a sessão já
-    /// saiu do motor). `pasta` e `sempre`: o "Sempre que for na pasta" da pergunta de sessão nova
-    /// (rodada 27), com a pasta escolhida na lista (conferida: uma das pastas da sessão).
-    pub fn pedido_novo_timer(&self, sessao_id: &str, pasta: Option<&str>, sempre: Option<bool>) -> Result<PedidoNovoTimer, String> {
+    /// A pasta do "+ Novo timer…" da sessão: a escolhida na lista (conferida: uma das pastas da
+    /// sessão) ou a raiz do projeto dela. O comando lê as subpastas dela fora da trava (spec 008).
+    pub fn pasta_do_novo_timer(&self, sessao_id: &str, pasta: Option<&str>) -> Result<String, String> {
+        self.cwd_e_pasta_do_novo_timer(sessao_id, pasta).map(|(_, raiz)| raiz)
+    }
+
+    /// O cwd da sessão (o da pergunta, se a sessão já saiu do motor) e a pasta do "+ Novo timer…".
+    fn cwd_e_pasta_do_novo_timer(&self, sessao_id: &str, pasta: Option<&str>) -> Result<(String, String), String> {
         let cwd = match self.motor.sessoes.get(sessao_id) {
             Some(s) => s.cwd.clone(),
             None => self
@@ -1458,8 +1684,28 @@ impl Nucleo {
             }
             None => None,
         };
-        let raiz = escolhida.as_deref().unwrap_or_else(|| raiz_do_projeto(&cwd));
-        let c = self.conferir_regra(raiz, None)?;
+        let raiz = escolhida.unwrap_or_else(|| raiz_do_projeto(&cwd).to_string());
+        Ok((cwd, raiz))
+    }
+
+    /// O "+ Novo timer…" da sessão: nome e pasta pela pasta dela (`pasta_do_novo_timer`). `pasta`
+    /// e `sempre`: o "Sempre que for na pasta" da pergunta de sessão nova (rodada 27), com a pasta
+    /// escolhida na lista. `lida`: as subpastas lidas fora da trava (spec 008; o comando,
+    /// `pedir_novo_timer`), com a pasta lida; sem ela (ou de outra pasta), a leitura do laço.
+    pub fn pedido_novo_timer(
+        &self,
+        sessao_id: &str,
+        pasta: Option<&str>,
+        sempre: Option<bool>,
+        lida: Option<(&str, bool)>,
+    ) -> Result<PedidoNovoTimer, String> {
+        let (cwd, raiz) = self.cwd_e_pasta_do_novo_timer(sessao_id, pasta)?;
+        let raiz = raiz.as_str();
+        let varios = match lida {
+            Some((p, v)) if chave_de_pasta(p) == chave_de_pasta(raiz) => v,
+            _ => self.varios_lidos.valor(raiz),
+        };
+        let c = self.conferir_regra(raiz, None, varios)?;
         // a regra só é oferecida onde o "ligar" com a pasta vai passar (`regra_na_pasta_da_sessao`)
         let chave = chave_de_pasta(raiz);
         let pode_regra = c.conferencia.erro.is_none()
@@ -1477,7 +1723,9 @@ impl Nucleo {
 
     /// Confere uma regra para `pasta` no timer `timer_id` (nenhum: o timer ainda não existe):
     /// onde ela fica, se a pasta é uma pasta-mãe, se a regra já é de outro timer e se pode.
-    pub fn conferir_regra(&self, pasta: &str, timer_id: Option<i64>) -> Result<ConferenciaRegra, String> {
+    /// `varios`: as subpastas de `pastas::pasta_da_regra(pasta)` lidas antes de pegar a trava
+    /// (`ler_varios`; spec 008: aqui nada lê o disco); quem não usa a pasta-mãe passa `false`.
+    pub fn conferir_regra(&self, pasta: &str, timer_id: Option<i64>, varios: bool) -> Result<ConferenciaRegra, String> {
         let perfil = std::env::var("USERPROFILE").ok();
         let c = nucleo::pastas::conferir(
             pasta,
@@ -1485,6 +1733,7 @@ impl Nucleo {
             &self.motor.regras_pasta,
             &self.motor.cfg.pastas_ignoradas,
             perfil.as_deref(),
+            varios,
         );
         let outro_timer_nome = match c.outro_timer {
             Some(id) => self.banco.timers().map_err(texto)?.into_iter().find(|t| t.id == id).map(|t| t.nome),
@@ -1586,8 +1835,9 @@ impl Nucleo {
     /// Posição, tamanho e etapa do dock ficam como estão no banco: só o dock muda esses
     /// campos (`guardar_dock`), e a config que vem da janela principal pode estar velha.
     /// Sem o modo desenvolvedor, os tempos que vierem valem os padrões (desligar o modo dev os
-    /// devolve aos padrões); com ele, são conferidos.
-    pub fn salvar_config(&mut self, cfg: &ConfigApp, hook_json: &Path) -> Result<(), String> {
+    /// devolve aos padrões); com ele, são conferidos. O corte do dia novo muda o dia do motor em
+    /// `agora` (`Motor::mudar_corte`, spec 007).
+    pub fn salvar_config(&mut self, cfg: &ConfigApp, hook_json: &Path, agora: Ms) -> Result<(), String> {
         self.checar_banco()?;
         if cfg.modo_dev {
             // tempo zero desligaria a detecção (uso, inatividade, sessão parada)
@@ -1638,7 +1888,14 @@ impl Nucleo {
         .normalizada();
         self.banco.salvar_config_app(cfg).map_err(texto)?;
         gravar_hook_json(cfg, hook_json)?;
+        // o corte novo muda o dia do motor na hora, sem corte no passado (spec 007). O `cfg`
+        // inteiro entra antes de aplicar: se o banco falhar, o motor não fica com metade da config
+        let corte_mudou = cfg.corte_min != self.motor.cfg.corte_min;
         self.motor.cfg = ConfigMotor::de(cfg, self.fuso_min);
+        if corte_mudou {
+            let mud = self.motor.mudar_corte(cfg.corte_min, agora);
+            self.aplicar(&mud)?;
+        }
         Ok(())
     }
 
@@ -1739,12 +1996,43 @@ impl Nucleo {
             .collect())
     }
 
+    /// As pastas das perguntas de sessão nova abertas (as que o snapshot mostra) cuja leitura das
+    /// subpastas venceu ou não existe (spec 008): o laço as lê fora da trava (`ler_varios`) e
+    /// devolve em `aplicar_varios`. A leitura das pastas que saíram das perguntas é esquecida.
+    pub fn pastas_a_ler(&mut self, agora: Ms) -> Vec<String> {
+        let pastas: Vec<String> = self
+            .motor
+            .perguntas
+            .iter()
+            .filter_map(|(_, p)| match p {
+                Pergunta::SessaoNova { sessao_id, cwd, .. } => Some(self.motor.pastas_da_sessao(sessao_id, cwd)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        self.varios_lidos.a_ler(&pastas, agora)
+    }
+
+    /// Guarda o que o laço leu das pastas (`None`: não leu, a pasta de rede ou a do WSL parado).
+    /// Devolve se o "vários projetos" de alguma mudou (a tela precisa saber).
+    pub fn aplicar_varios(&mut self, lidas: Vec<(String, Option<bool>)>, agora: Ms) -> bool {
+        let mut mudou = false;
+        for (pasta, v) in lidas {
+            if let Some(v) = v {
+                mudou |= self.varios_lidos.guardar(&pasta, v, agora);
+            }
+        }
+        mudou
+    }
+
     /// Sessões cujo título precisa ser lido agora; marca a conferência no cache.
     /// Nunca conferida nesta execução: confere se não tem nome ou está ativa; a parada com nome só
     /// guarda como está o transcript (sem ler). Depois: ativa (trabalhando ou com evento nos últimos
     /// 5 min) 1×/min; parada a cada 10 min (pega a renomeada no app). Conferir é olhar tamanho e
-    /// data do transcript; o arquivo só é lido se mudou desde a última leitura.
-    pub fn titulos_a_ler(&mut self, agora: Ms) -> Vec<(String, PathBuf, bool)> {
+    /// data do transcript; o arquivo só é lido se mudou desde a última leitura. Cada uma vem com
+    /// o leitor do nome dela (spec 012: o laço lê para a frente, fora da trava, e devolve o leitor
+    /// em `aplicar_contas`), e com `quer_conta` (ainda sem conta).
+    pub fn titulos_a_ler(&mut self, agora: Ms) -> Vec<(String, PathBuf, bool, LeitorDoNome)> {
         let mut conferir = vec![];
         let mut so_marcar = vec![];
         for s in self.motor.sessoes.values() {
@@ -1780,7 +2068,8 @@ impl Nucleo {
                 Some(a) => self.titulo_arquivo.insert(id.clone(), a),
                 None => self.titulo_arquivo.remove(&id),
             };
-            v.push((id, caminho, quer_conta));
+            let leitor = self.leitores_do_nome.get(&id).cloned().unwrap_or_default();
+            v.push((id, caminho, quer_conta, leitor));
         }
         v
     }
@@ -1836,6 +2125,11 @@ impl Nucleo {
         }
         let mut mud = self.atualizar_segundo_plano(agora);
         for (id, em) in interrupcoes {
+            // o instante fora da faixa em volta de agora (a data errada no arquivo) não vale (spec 007)
+            if !instante_aceitavel(em, agora) {
+                log_debug!("worktimer: uma interrupção fora da faixa de tempo, ignorada");
+                continue;
+            }
             if self.motor.sessoes.get(&id).is_some_and(|s| s.estado == EstadoSessao::Trabalhando) {
                 mud.extend(self.motor.interromper(&id, em));
             }
@@ -1858,12 +2152,16 @@ impl Nucleo {
         self.motor.definir_tarefas(m, agora)
     }
 
-    /// A conta lida do transcript (a linha `session-owner`, só o resumo; 0.6.1) das sessões que
-    /// ainda não têm conta: a do hook, quando veio, vence. A conta passa a ser conhecida
-    /// (`contas`), com a origem e o último evento da sessão.
-    pub fn aplicar_contas(&mut self, lidas: Vec<(String, Option<String>)>) -> Vec<Mudanca> {
+    /// Os leitores do nome que o laço levou (`titulos_a_ler`) voltam, com o que leram (spec 012),
+    /// e a conta lida do transcript (a linha `session-owner`, só o resumo; 0.6.1) vale para as
+    /// sessões que ainda não têm conta: a do hook, quando veio, vence. A conta passa a ser
+    /// conhecida (`contas`), com a origem e o último evento da sessão. Os leitores das sessões que
+    /// saíram do motor são esquecidos.
+    pub fn aplicar_contas(&mut self, lidos: Vec<(String, LeitorDoNome)>) -> Vec<Mudanca> {
         let mut mud = vec![];
-        for (id, conta) in lidas {
+        for (id, leitor) in lidos {
+            let conta = leitor.registro().conta;
+            self.leitores_do_nome.insert(id.clone(), leitor);
             let Some(conta) = fila::conta_valida(conta.as_deref()) else { continue };
             let Some(s) = self.motor.sessoes.get_mut(&id) else { continue };
             if s.conta.is_some() {
@@ -1873,6 +2171,7 @@ impl Nucleo {
             mud.push(Mudanca::Sessao(s.clone()));
             mud.push(Mudanca::Conta { id: conta, origem: s.origem.clone(), visto_em: s.ultimo_evento });
         }
+        self.leitores_do_nome.retain(|id, _| self.motor.sessoes.contains_key(id));
         mud
     }
 
@@ -2134,7 +2433,7 @@ pub(crate) mod testes {
         // ligar não zera na hora: conta a partir do corte de hoje
         let cfg = ConfigApp { zerar_na_virada: true, ..n.banco.config_app().unwrap() };
         let dir = tempfile::tempdir().unwrap();
-        n.salvar_config(&cfg, &dir.path().join("hook.json")).unwrap();
+        n.salvar_config(&cfg, &dir.path().join("hook.json"), h(9, 0)).unwrap();
         assert!(!n.zerar_na_virada(h(23, 0)).unwrap());
         assert_eq!(n.banco.zerados().unwrap()[&t], h(0, 0));
         assert!(!n.zerar_na_virada(h(23, 59)).unwrap(), "ainda o mesmo dia");
@@ -2151,7 +2450,7 @@ pub(crate) mod testes {
         // desligar tira a marca: ligar de novo conta a partir do próximo corte
         let mut n = n;
         let cfg = ConfigApp { zerar_na_virada: false, ..n.banco.config_app().unwrap() };
-        n.salvar_config(&cfg, &dir.path().join("hook.json")).unwrap();
+        n.salvar_config(&cfg, &dir.path().join("hook.json"), h(9, 0)).unwrap();
         assert!(!n.zerar_na_virada(ms_local(2026, 11, 20, 9, 1, F)).unwrap());
         assert_eq!(n.banco.valor(CHAVE_ZERADO_AUTO).unwrap().as_deref(), Some(""));
     }
@@ -2627,7 +2926,7 @@ pub(crate) mod testes {
         // a virada: o zerado da reunião (antes do corte) sai junto
         let cfg = ConfigApp { zerar_na_virada: true, ..n.banco.config_app().unwrap() };
         let dir = tempfile::tempdir().unwrap();
-        n.salvar_config(&cfg, &dir.path().join("hook.json")).unwrap();
+        n.salvar_config(&cfg, &dir.path().join("hook.json"), h(9, 0)).unwrap();
         assert!(!n.zerar_na_virada(h(11, 0)).unwrap());
         let d18 = |hh, mm| ms_local(2026, 11, 18, hh, mm, F);
         assert!(n.zerar_na_virada(d18(0, 0) + 1000).unwrap());
@@ -2726,14 +3025,14 @@ pub(crate) mod testes {
             ["D:\\Projetos", "D:\\Projetos\\cliente", "D:\\Projetos\\cliente\\app"]
         );
         // o "+ Novo timer…" com a caixa marcada leva a pasta escolhida (o nome sai dela)
-        let pedido = n.pedido_novo_timer("s1", Some("d:/projetos/cliente"), Some(true)).unwrap();
+        let pedido = n.pedido_novo_timer("s1", Some("d:/projetos/cliente"), Some(true), None).unwrap();
         assert_eq!(
             (pedido.nome.as_str(), pedido.pasta.as_str(), pedido.sempre),
             ("cliente", "D:\\Projetos\\cliente", Some(true))
         );
-        assert!(n.pedido_novo_timer("s1", Some("D:\\Outra"), Some(true)).is_err());
+        assert!(n.pedido_novo_timer("s1", Some("D:\\Outra"), Some(true), None).is_err());
         // sem a caixa: a pasta onde a sessão começou, como antes
-        let pedido = n.pedido_novo_timer("s1", None, Some(false)).unwrap();
+        let pedido = n.pedido_novo_timer("s1", None, Some(false), None).unwrap();
         assert_eq!((pedido.pasta.as_str(), pedido.sempre), ("D:\\Projetos", Some(false)));
         // a do meio
         n.responder(p.id, &format!("ligar:{t}:pasta:D:\\Projetos\\cliente"), h(9, 3)).unwrap();
@@ -2880,7 +3179,7 @@ pub(crate) mod testes {
         let p = &s.perguntas[0];
         assert!(p.opcoes.iter().any(|(v, r)| v == "novo" && r == "+ Novo timer…"));
         assert!(resposta_de("novo").is_err(), "não é resposta: a página trata");
-        let pedido = n.pedido_novo_timer("s1", None, None).unwrap();
+        let pedido = n.pedido_novo_timer("s1", None, None, None).unwrap();
         assert_eq!(
             pedido,
             PedidoNovoTimer {
@@ -2893,7 +3192,7 @@ pub(crate) mod testes {
                 pode_regra: true,
             }
         );
-        assert!(n.pedido_novo_timer("nada", None, None).is_err());
+        assert!(n.pedido_novo_timer("nada", None, None, None).is_err());
         // a página cria o timer e responde a pergunta com ele ("sempre nesta pasta" marcado)
         let t = n.banco.criar_timer(None, &pedido.nome, "#a00").unwrap();
         n.responder(p.id, &format!("ligar:{t}:regra"), h(9, 2)).unwrap();
@@ -2914,7 +3213,7 @@ pub(crate) mod testes {
             let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", &id, cwd));
             n.aplicar(&mud).unwrap();
             let p = n.snapshot(h(9, 1)).unwrap().perguntas[0].clone();
-            let pedido = n.pedido_novo_timer(&id, None, None).unwrap();
+            let pedido = n.pedido_novo_timer(&id, None, None, None).unwrap();
             assert!(!pedido.pode_regra, "{cwd}");
             assert_eq!(pedido.sempre, Some(false), "a caixa não vem marcada");
             // a página cria o timer e responde sem a pasta: liga, sem regra e sem erro
@@ -2930,7 +3229,7 @@ pub(crate) mod testes {
         let mut n = nucleo(h(9, 0));
         let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", "s1", "G:\\Projeto A"));
         n.aplicar(&mud).unwrap();
-        assert!(n.pedido_novo_timer("s1", None, None).unwrap().pode_regra);
+        assert!(n.pedido_novo_timer("s1", None, None, None).unwrap().pode_regra);
     }
 
     #[test]
@@ -2948,7 +3247,7 @@ pub(crate) mod testes {
         n.ligar_sessao_com("chat:0a1b", t, true, false, true, None, h(9, 1)).unwrap();
         assert_eq!(n.motor.sessoes["chat:0a1b"].timer_id, Some(t));
         assert!(n.motor.regras_pasta.is_empty());
-        assert!(!n.pedido_novo_timer("chat:0a1b", None, None).unwrap().pode_regra);
+        assert!(!n.pedido_novo_timer("chat:0a1b", None, None, None).unwrap().pode_regra);
     }
 
     #[test]
@@ -2966,9 +3265,11 @@ pub(crate) mod testes {
         let p = n.snapshot(h(9, 1)).unwrap().perguntas[0].clone();
         // o botão liga só esta conversa
         assert_eq!(p.opcoes[0], (format!("ligar:{t}"), "Contar em Projetos".to_string()));
-        // conferida quando a pergunta nasceu: o snapshot não lê o disco de novo (revisão)
-        assert!(matches!(n.motor.perguntas[0].1, Pergunta::SessaoNova { pasta_mae: true, .. }));
-        let pedido = n.pedido_novo_timer("s1", None, None).unwrap();
+        // spec 008: nada lê o disco com a trava; a pasta-mãe vem da leitura do laço, fora dela
+        assert!(!p.pastas[0].varios && !n.pedido_novo_timer("s1", None, None, None).unwrap().pasta_mae);
+        assert!(ler_pastas(&mut n, h(9, 1)));
+        assert!(n.snapshot(h(9, 1)).unwrap().perguntas[0].pastas[0].varios);
+        let pedido = n.pedido_novo_timer("s1", None, None, None).unwrap();
         assert!(pedido.pasta_mae);
         assert_eq!(pedido.outro_timer_nome, None);
         std::fs::remove_dir_all(mae.join("Cliente A")).unwrap();
@@ -2978,13 +3279,111 @@ pub(crate) mod testes {
         assert_eq!(n.motor.sessoes["s1"].timer_id, Some(t));
         // pasta-mãe pela regra (a): ancestral da pasta de outra regra
         n.criar_regra("G:\\Empresa\\Projeto\\Flow", t).unwrap();
-        let c = n.conferir_regra("G:\\Empresa\\Projeto", Some(t)).unwrap();
+        let c = n.conferir_regra("G:\\Empresa\\Projeto", Some(t), false).unwrap();
         assert!(c.conferencia.pasta_mae);
         // a regra desta pasta já é de outro timer: o nome dele
         let outro = n.banco.criar_timer(None, "Outro", "#0a0").unwrap();
-        let c = n.conferir_regra("g:/empresa/projeto/flow", Some(outro)).unwrap();
+        let c = n.conferir_regra("g:/empresa/projeto/flow", Some(outro), false).unwrap();
         assert_eq!((c.conferencia.outro_timer, c.outro_timer_nome.as_deref()), (Some(t), Some("Projetos")));
-        assert_eq!(n.conferir_regra("G:\\Empresa\\Projeto\\Flow", Some(t)).unwrap().outro_timer_nome, None);
+        assert_eq!(n.conferir_regra("G:\\Empresa\\Projeto\\Flow", Some(t), false).unwrap().outro_timer_nome, None);
+    }
+
+    /// O que o laço faz com as pastas das perguntas (spec 008): pede, lê fora da trava e guarda.
+    fn ler_pastas(n: &mut Nucleo, agora: Ms) -> bool {
+        let lidas = n.pastas_a_ler(agora).into_iter().map(|p| {
+            let v = ler_varios(&p);
+            (p, v)
+        });
+        n.aplicar_varios(lidas.collect(), agora)
+    }
+
+    /// Spec 008 (revisão, I1): o "+ Novo timer…" de uma conversa nova (a pergunta da regra de uma
+    /// pasta de cima) lê as subpastas da pasta dela fora da trava, como o `conferir_regra`: a pasta
+    /// com vários projetos traz o aviso de pasta-mãe, sem esperar o laço (que só lê as pastas das
+    /// perguntas de sessão nova).
+    #[test]
+    fn o_novo_timer_da_conversa_nova_le_as_subpastas_fora_da_trava() {
+        let d = tempfile::tempdir().unwrap();
+        let x = d.path().join("Clientes").join("Cliente X");
+        for p in ["site-novo", "app"] {
+            std::fs::create_dir_all(x.join(p).join(".git")).unwrap();
+        }
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Clientes", "#a00").unwrap();
+        n.criar_regra(&d.path().join("Clientes").to_string_lossy(), t).unwrap();
+        let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", "s1", &x.to_string_lossy()));
+        n.aplicar(&mud).unwrap();
+        assert!(n.motor.perguntas.iter().any(|(_, p)| matches!(p, Pergunta::ConversaNova { .. })));
+        assert!(n.pastas_a_ler(h(9, 0)).is_empty(), "o laço não lê a pasta da conversa nova");
+        let e: Estado = Mutex::new(n);
+        let pedido = pedir_novo_timer(&e, "s1", None, None).unwrap();
+        assert_eq!(pedido.pasta, x.to_string_lossy());
+        assert!(pedido.pasta_mae, "o aviso de pasta-mãe");
+        // a pasta sem vários projetos: sem o aviso
+        std::fs::remove_dir_all(x.join("app")).unwrap();
+        assert!(!pedir_novo_timer(&e, "s1", None, None).unwrap().pasta_mae);
+    }
+
+    /// Spec 008: o `conferir_regra` recebe a leitura das subpastas feita antes da trava.
+    #[test]
+    fn conferir_regra_usa_a_leitura_feita_fora_da_trava() {
+        let d = tempfile::tempdir().unwrap();
+        for p in ["site-novo", "app"] {
+            std::fs::create_dir_all(d.path().join(p).join(".git")).unwrap();
+        }
+        let pasta = d.path().to_string_lossy().to_string();
+        let n = nucleo(h(9, 0));
+        assert!(!n.conferir_regra(&pasta, None, false).unwrap().conferencia.pasta_mae, "não lê o disco");
+        let varios = ler_varios(nucleo::pastas::pasta_da_regra(&pasta)).unwrap();
+        assert!(n.conferir_regra(&pasta, None, varios).unwrap().conferencia.pasta_mae);
+    }
+
+    /// Spec 008: a unidade de outro computador (ou que não existe) nunca é lida; a do disco, sim.
+    #[test]
+    fn so_a_unidade_deste_computador_e_lida() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("a").join(".git")).unwrap();
+        let pasta = d.path().to_string_lossy().to_string();
+        assert!(unidade_local(&pasta), "a pasta temporária fica no disco");
+        assert_eq!(ler_varios(&pasta), Some(false));
+        // uma letra sem unidade nenhuma (ou de uma unidade de rede desligada): nem lê
+        if let Some(l) = ('D'..='Z').rev().find(|l| !Path::new(&format!("{l}:\\")).exists()) {
+            let fora = format!("{l}:\\Projetos\\site-novo");
+            assert!(!unidade_local(&fora), "{fora}");
+            assert_eq!(ler_varios(&fora), None);
+        }
+        // sem letra de unidade (a pasta de rede): nunca
+        assert!(!unidade_local(r"\\servidor\projetos"));
+        assert_eq!(ler_varios(r"\\servidor\projetos"), None);
+    }
+
+    /// Spec 008: o guardado das pastas sai com a pergunta; o laço só lê as pastas das perguntas.
+    #[test]
+    fn as_pastas_a_ler_sao_as_das_perguntas_de_sessao_nova() {
+        let d = tempfile::tempdir().unwrap();
+        let mae = d.path().join("Projetos");
+        for p in ["site-novo", "app"] {
+            std::fs::create_dir_all(mae.join(p).join(".git")).unwrap();
+        }
+        let cwd = mae.to_string_lossy().to_string();
+        let mut n = nucleo(h(9, 0));
+        assert!(n.pastas_a_ler(h(9, 0)).is_empty(), "sem pergunta, nada");
+        let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", "s1", &cwd));
+        n.aplicar(&mud).unwrap();
+        // a sessão anda para dentro de um projeto: as duas pastas da lista
+        let mud = n.motor.evento(&ev(h(9, 1), "PostToolUse", "s1", &format!("{cwd}\\app")));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(n.pastas_a_ler(h(9, 1)), [cwd.clone(), format!("{cwd}\\app")]);
+        assert!(ler_pastas(&mut n, h(9, 1)), "a mãe mudou para vários projetos");
+        let s = n.snapshot(h(9, 1)).unwrap();
+        assert_eq!(s.perguntas[0].pastas.iter().map(|x| x.varios).collect::<Vec<_>>(), [true, false]);
+        assert!(n.pastas_a_ler(h(9, 1) + 30_000).is_empty(), "lidas há menos de 1 min");
+        assert!(!ler_pastas(&mut n, h(9, 2)), "relidas depois de 1 min, iguais: nada muda");
+        // respondida, o guardado sai
+        let id = n.motor.perguntas[0].0;
+        n.responder(id, "nao", h(9, 3)).unwrap();
+        assert!(n.pastas_a_ler(h(9, 10)).is_empty());
+        assert!(!n.varios_lidos.valor(&cwd));
     }
 
     fn regras_de(n: &Nucleo) -> Vec<(String, i64)> {
@@ -3014,7 +3413,7 @@ pub(crate) mod testes {
         let mut cfg = n.banco.config_app().unwrap();
         cfg.pastas_ignoradas = vec!["G:\\Pessoal".into()];
         let d = tempfile::tempdir().unwrap();
-        n.salvar_config(&cfg, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&cfg, &d.path().join("hook.json"), h(9, 0)).unwrap();
         for p in ["G:\\", "C:\\Users\\alguem", "G:\\Pessoal\\x"] {
             assert!(n.salvar_regra(p, be, None).is_err(), "{p}");
         }
@@ -3057,7 +3456,7 @@ pub(crate) mod testes {
         // o "Salvar" dos Ajustes, com a config velha, não volta as vistas
         let velha = nucleo::config::ConfigApp::default();
         let d = tempfile::tempdir().unwrap();
-        n.salvar_config(&velha, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&velha, &d.path().join("hook.json"), h(9, 0)).unwrap();
         assert_eq!(n.banco.config_app().unwrap().dicas_vistas, ["zerar", "pergunta"]);
         // desligadas: nenhuma
         n.guardar_dock(|c| c.dicas_ligadas = false).unwrap();
@@ -3081,7 +3480,7 @@ pub(crate) mod testes {
         n.guardar_dock(|c| c.tour_visto = true).unwrap();
         // a página manda a config que tinha (velha): o tour visto fica
         let d = tempfile::tempdir().unwrap();
-        n.salvar_config(&velha, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&velha, &d.path().join("hook.json"), h(9, 0)).unwrap();
         assert!(n.banco.config_app().unwrap().tour_visto);
     }
 
@@ -3219,6 +3618,84 @@ pub(crate) mod testes {
         assert_eq!(s.perguntas[0].texto, format!("O {} ficou fechado 40 min com Cliente F ligado. Retomar?", nucleo::APP_NOME));
     }
 
+    /// Revisão I2 (spec 007): a thread do WSL aplica a fila com o relógio lido antes de esperar a
+    /// trava e o `wsl.exe`; se ela conferisse o relógio, um `agora` velho parecia o relógio voltando
+    /// (o último evento das sessões rebaixado, o dia desfeito). Só o laço principal confere.
+    #[test]
+    fn a_fila_da_distro_nao_confere_o_relogio() {
+        let mut n = nucleo(h(9, 0));
+        n.motor.tique(h(9, 10));
+        let mud = n.motor.evento(&ev(h(9, 9), "UserPromptSubmit", "s1", "G:\\Projeto A"));
+        n.aplicar(&mud).unwrap();
+        // o relógio da thread do WSL lido 5 min antes (a trava presa, o PC dormindo no meio)
+        n.aplicar_fila_da_distro("Ubuntu", vec![], 0, h(9, 5)).unwrap();
+        assert_eq!(n.motor.relogio_visto, h(9, 10));
+        assert_eq!(n.motor.sessoes["s1"].ultimo_evento, h(9, 9));
+    }
+
+    /// Revisão M1 (spec 007): o relógio que voltou com o app fechado (o último tique depois de
+    /// agora) não é retomada, e o primeiro ciclo percebe a volta (o motor começa com o último tique
+    /// como o maior instante visto).
+    #[test]
+    fn reabrir_com_o_relogio_atras_do_ultimo_tique() {
+        let b = Banco::abrir_memoria().unwrap();
+        let mut n = Nucleo::abrir(b, h(12, 0), F, dia()).unwrap();
+        let mud = n.motor.evento(&ev(h(12, 0), "UserPromptSubmit", "s1", "G:\\Projeto A"));
+        n.aplicar(&mud).unwrap();
+        n.gravar_tique(h(12, 5)).unwrap();
+        let mut n = Nucleo::abrir(n.banco, h(9, 0), F, dia()).unwrap();
+        assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::Parada, "não é retomada");
+        assert!(n.motor.abertos.is_empty());
+        assert_eq!(n.motor.relogio_visto, h(12, 5));
+        let v = n.motor.relogio(h(9, 0));
+        assert!(n.motor.sessoes["s1"].ultimo_evento < h(9, 0) && v.iter().any(|m| matches!(m, Mudanca::Sessao(_))));
+    }
+
+    /// N15 (spec 007): a atualização que reabria o app em menos de 2 min no meio de um turno fechava
+    /// o trecho do Claude no último tique e passava a sessão a parada: o resto do comando longo não
+    /// contava, e o `Stop` seguinte não trazia o "esperando você".
+    #[test]
+    fn reabrir_em_menos_de_2_min_perde_o_claude_trabalhando() {
+        // o turno começa em `inicio`, um comando longo 2 min depois; o app fecha 5 min depois do
+        // início e reabre em `reabre`
+        let cenario = |inicio: Ms, reabre: Ms, dia_reabre: NaiveDate| {
+            let b = Banco::abrir_memoria().unwrap();
+            let t = b.criar_timer(None, "Flow", "#a00").unwrap();
+            b.criar_regra_pasta("G:\\Projeto A", t).unwrap();
+            let mut n = Nucleo::abrir(b, inicio, F, dia()).unwrap();
+            for (hora, evento) in [(inicio, "UserPromptSubmit"), (inicio + 2 * MIN, "PostToolUse")] {
+                let mud = n.motor.evento(&ev(hora, evento, "s1", "G:\\Projeto A"));
+                n.aplicar(&mud).unwrap();
+            }
+            n.gravar_tique(inicio + 5 * MIN).unwrap();
+            Nucleo::abrir(n.banco, reabre, F, dia_reabre).unwrap()
+        };
+        let mut n = cenario(h(9, 0), h(9, 6), dia());
+        assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::Trabalhando);
+        let abertos = n.banco.abertos().unwrap();
+        assert_eq!(abertos.iter().map(|x| (x.origem, x.inicio)).collect::<Vec<_>>(), [(Origem::Claude, h(9, 0))], "desde o início real");
+        assert_eq!(n.motor.abertos.iter().map(|x| (x.origem, x.inicio)).collect::<Vec<_>>(), [(Origem::Claude, h(9, 0))]);
+        // o PostToolUse do fim do comando e o Stop fecham normal, e o "esperando você" aparece
+        for (hora, evento) in [(h(9, 10), "PostToolUse"), (h(9, 12), "Stop")] {
+            let mud = n.motor.evento(&ev(hora, evento, "s1", "G:\\Projeto A"));
+            n.aplicar(&mud).unwrap();
+        }
+        let tr = n.banco.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        assert_eq!(tr.iter().map(|x| (x.inicio, x.fim)).collect::<Vec<_>>(), [(h(9, 0), Some(h(9, 12)))]);
+        assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::EsperandoVoce);
+        assert_eq!(n.snapshot(h(9, 13)).unwrap().grupos[0].timers[0].situacao.as_deref(), Some("esperando"));
+        // reaberto 3 min depois, ou noutro dia (30 s depois da meia-noite): fecha no último tique,
+        // como antes
+        let amanha = dia().succ_opt().unwrap();
+        for (inicio, reabre, d) in [(h(9, 0), h(9, 8), dia()), (h(23, 54), ms_local(2026, 11, 18, 0, 0, F) + 30_000, amanha)] {
+            let n = cenario(inicio, reabre, d);
+            assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::Parada);
+            assert!(n.banco.abertos().unwrap().is_empty() && n.motor.abertos.is_empty());
+            let tr = n.banco.trechos_entre(h(0, 0), reabre).unwrap();
+            assert_eq!(tr.iter().map(|x| (x.inicio, x.fim)).collect::<Vec<_>>(), [(inicio, Some(inicio + 5 * MIN))]);
+        }
+    }
+
     #[test]
     fn encerrar_vale_depois_de_reabrir_no_mesmo_dia_e_cai_no_dia_seguinte() {
         let b = Banco::abrir_memoria().unwrap();
@@ -3275,7 +3752,7 @@ pub(crate) mod testes {
             modo_dev: true,
             ..ConfigApp::default()
         };
-        n.salvar_config(&cfg, &p).unwrap();
+        n.salvar_config(&cfg, &p, h(9, 0)).unwrap();
         let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         assert_eq!(j, serde_json::json!({"pastas_ignoradas": ["G:\\pessoal"]}));
         assert_eq!(n.motor.cfg.inatividade_ms, 300_000);
@@ -3292,7 +3769,7 @@ pub(crate) mod testes {
         let p = d.path().join("hook.json");
         let mut n = nucleo(h(9, 0));
         let bons = ConfigApp { uso_s: 60, inatividade_s: 60, sessao_parada_s: 60, modo_dev: true, ..ConfigApp::default() };
-        n.salvar_config(&bons, &p).unwrap();
+        n.salvar_config(&bons, &p, h(9, 0)).unwrap();
         let ruins = [
             ConfigApp { uso_s: 0, ..bons.clone() },
             ConfigApp { inatividade_s: 59, ..bons.clone() },
@@ -3300,7 +3777,7 @@ pub(crate) mod testes {
             ConfigApp { inatividade_s: 30 * 60 + 1, ..bons.clone() },
             ConfigApp { sessao_parada_s: 24 * 3600 + 1, ..bons.clone() },
         ];
-        let erros: Vec<String> = ruins.iter().map(|r| n.salvar_config(r, &p).unwrap_err()).collect();
+        let erros: Vec<String> = ruins.iter().map(|r| n.salvar_config(r, &p, h(9, 0)).unwrap_err()).collect();
         assert_eq!(
             erros,
             [
@@ -3313,14 +3790,14 @@ pub(crate) mod testes {
         );
         let dois = ConfigApp { uso_s: 0, sessao_parada_s: 0, ..bons.clone() };
         assert_eq!(
-            n.salvar_config(&dois, &p).unwrap_err(),
+            n.salvar_config(&dois, &p, h(9, 0)).unwrap_err(),
             "Os tempos precisam ser de pelo menos 1 minuto (uso recente, sessão parada)"
         );
         // nada mudou: nem banco nem motor
         assert_eq!(n.banco.config_app().unwrap(), bons);
         assert_eq!(n.motor.cfg.uso_ms, 60_000);
         // 30 min ainda vale
-        n.salvar_config(&ConfigApp { inatividade_s: 30 * 60, ..bons.clone() }, &p).unwrap();
+        n.salvar_config(&ConfigApp { inatividade_s: 30 * 60, ..bons.clone() }, &p, h(9, 0)).unwrap();
         assert_eq!(n.motor.cfg.inatividade_ms, 30 * 60_000);
     }
 
@@ -3330,17 +3807,17 @@ pub(crate) mod testes {
         let p = d.path().join("hook.json");
         let mut n = nucleo(h(9, 0));
         let dev = ConfigApp { modo_dev: true, uso_s: 60, inatividade_s: 120, sessao_parada_s: 3600, ..ConfigApp::default() };
-        n.salvar_config(&dev, &p).unwrap();
+        n.salvar_config(&dev, &p, h(9, 0)).unwrap();
         assert_eq!(n.motor.cfg.inatividade_ms, 120_000);
-        n.salvar_config(&ConfigApp { modo_dev: false, ..dev.clone() }, &p).unwrap();
+        n.salvar_config(&ConfigApp { modo_dev: false, ..dev.clone() }, &p, h(9, 0)).unwrap();
         let c = n.banco.config_app().unwrap();
         assert_eq!((c.modo_dev, c.uso_s, c.inatividade_s, c.sessao_parada_s), (false, 180, 600, 600));
         assert_eq!((n.motor.cfg.uso_ms, n.motor.cfg.inatividade_ms, n.motor.cfg.sessao_parada_ms), (180_000, 600_000, 600_000));
         // sem modo dev, tempos fora dos limites nem dão erro: valem os padrões
-        n.salvar_config(&ConfigApp { inatividade_s: 0, uso_s: 99_999, ..ConfigApp::default() }, &p).unwrap();
+        n.salvar_config(&ConfigApp { inatividade_s: 0, uso_s: 99_999, ..ConfigApp::default() }, &p, h(9, 0)).unwrap();
         assert_eq!(n.banco.config_app().unwrap().inatividade_s, 600);
         // religar não traz os tempos de antes: começa dos padrões
-        n.salvar_config(&ConfigApp { modo_dev: true, ..n.banco.config_app().unwrap() }, &p).unwrap();
+        n.salvar_config(&ConfigApp { modo_dev: true, ..n.banco.config_app().unwrap() }, &p, h(9, 0)).unwrap();
         assert_eq!(n.banco.config_app().unwrap().inatividade_s, 600);
     }
 
@@ -3481,11 +3958,146 @@ pub(crate) mod testes {
     fn ajuste_com_corte_do_dia_vai_para_o_dia_de_trabalho() {
         let d = tempfile::tempdir().unwrap();
         let mut n = nucleo(h(9, 0));
-        n.salvar_config(&ConfigApp { corte_min: 180, ..ConfigApp::default() }, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&ConfigApp { corte_min: 180, ..ConfigApp::default() }, &d.path().join("hook.json"), h(9, 0)).unwrap();
         let t = n.banco.criar_timer(None, "A", "#a00").unwrap();
         // 01:30 do dia 18, com corte às 03:00, ainda é o dia 17
         n.ajustar_hoje(t, None, 30 * MIN, None, ms_local(2026, 11, 18, 1, 30, F)).unwrap();
         assert_eq!(n.banco.ajustes_do_dia("2026-11-17").unwrap().len(), 1);
+    }
+
+    /// Spec 007 (N04): o corte novo muda o dia do motor na hora, sem corte no passado, e o ■ de
+    /// hoje continua (gravado com o dia novo, para valer ao reabrir).
+    #[test]
+    fn salvar_config_com_corte_novo_muda_o_dia_do_motor_e_o_encerrar_fica() {
+        let d = tempfile::tempdir().unwrap();
+        let d18 = |hh, mm| ms_local(2026, 11, 18, hh, mm, F);
+        let mut n = nucleo(d18(1, 0));
+        let t = n.banco.criar_timer(None, "A", "#a00").unwrap();
+        let outro = n.banco.criar_timer(None, "B", "#b00").unwrap();
+        let mud = n.motor.encerrar(t, d18(1, 10));
+        n.aplicar(&mud).unwrap();
+        let mud = n.motor.play(outro, d18(1, 20));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(n.banco.encerrados().unwrap(), Some(("2026-11-18".to_string(), vec![t])));
+        // à 01:30 o corte passa para 03:00: o dia de trabalho volta a ser o 17
+        n.salvar_config(&ConfigApp { corte_min: 180, ..ConfigApp::default() }, &d.path().join("hook.json"), d18(1, 30)).unwrap();
+        assert_eq!(n.motor.dia, dia());
+        assert!(n.motor.encerrado(Some(t)), "o ■ de hoje continua");
+        assert_eq!(n.banco.encerrados().unwrap(), Some(("2026-11-17".to_string(), vec![t])));
+        assert_eq!(n.motor.abertos.iter().map(|x| (x.timer_id, x.inicio)).collect::<Vec<_>>(), [(Some(outro), d18(1, 20))]);
+        // e de volta para 00:00: o dia 18, sem fechar nem reabrir nada
+        n.salvar_config(&ConfigApp { corte_min: 0, ..ConfigApp::default() }, &d.path().join("hook.json"), d18(1, 40)).unwrap();
+        assert_eq!(n.motor.dia, dia().succ_opt().unwrap());
+        assert_eq!(n.banco.encerrados().unwrap(), Some(("2026-11-18".to_string(), vec![t])));
+        assert_eq!(n.banco.abertos().unwrap().iter().map(|x| (x.timer_id, x.inicio)).collect::<Vec<_>>(), [(Some(outro), d18(1, 20))]);
+    }
+
+    /// Spec 007 (N05): a conferência fecha a linha aberta no banco sem par no motor na conferência
+    /// anterior (na primeira, na abertura do núcleo) e não mexe no que tem par.
+    #[test]
+    fn conferencia_fecha_o_orfao_na_conferencia_anterior() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "A", "#a00").unwrap();
+        // um ▶ aberto no banco sem par no motor, de antes da abertura: fecha nela
+        n.banco
+            .aplicar(&[Mudanca::Abriu { timer_id: Some(t), sessao_id: None, origem: Origem::Manual, inicio: h(8, 0), atividade_id: ATIVIDADE_TRABALHO }])
+            .unwrap();
+        let v = n.conferir_abertos(h(9, 1)).unwrap();
+        assert_eq!(v, vec![Conferido::Fechou { timer_id: Some(t), origem: Origem::Manual, inicio: h(8, 0), fim: h(9, 0), repetida: false }]);
+        let tr = n.banco.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        assert_eq!((tr[0].fim, tr[0].motivo_fim), (Some(h(9, 0)), Some(MotivoFim::Pausa)));
+        // o Claude aberto nos dois: nada muda
+        let mud = n.motor.evento(&ev(h(9, 5), "UserPromptSubmit", "s1", "D:\\x"));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(n.conferir_abertos(h(9, 10)).unwrap(), vec![]);
+        assert_eq!(n.banco.abertos().unwrap().len(), 1);
+        // o motor fecha sem o banco saber: na conferência seguinte, a linha fecha na anterior
+        n.motor.abertos.clear();
+        let v = n.conferir_abertos(h(9, 11)).unwrap();
+        assert_eq!(v, vec![Conferido::Fechou { timer_id: None, origem: Origem::Claude, inicio: h(9, 5), fim: h(9, 10), repetida: false }]);
+        assert_eq!(v[0].linha(F), "conferência: fechei um trecho claude aberto no banco sem par no motor (sem timer, 09:05 → 09:10)");
+        assert!(n.banco.abertos().unwrap().is_empty());
+        let tr = n.banco.trechos_entre(h(9, 5), h(23, 0)).unwrap();
+        assert_eq!((tr[0].inicio, tr[0].fim, tr[0].motivo_fim), (h(9, 5), Some(h(9, 10)), Some(MotivoFim::SessaoParou)));
+        assert_eq!(n.conferir_abertos(h(9, 12)).unwrap(), vec![]);
+    }
+
+    /// Spec 007: duas linhas abertas do mesmo par, com ele no motor: fica a de início maior.
+    #[test]
+    fn conferencia_com_duas_linhas_do_mesmo_par_fica_a_mais_nova() {
+        let mut n = nucleo(h(9, 0));
+        let a = n.banco.criar_timer(None, "A", "#a00").unwrap();
+        let mud = n.motor.play(a, h(9, 5));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(n.conferir_abertos(h(9, 10)).unwrap(), vec![]);
+        // o motor fecha o ▶ às 9:12 sem o banco saber e abre de novo às 9:15
+        n.motor.pausar(a, h(9, 12));
+        let mud = n.motor.play(a, h(9, 15));
+        n.aplicar(&mud).unwrap();
+        assert_eq!(n.banco.abertos().unwrap().len(), 2);
+        let v = n.conferir_abertos(h(9, 16)).unwrap();
+        assert_eq!(v, vec![Conferido::Fechou { timer_id: Some(a), origem: Origem::Manual, inicio: h(9, 5), fim: h(9, 10), repetida: true }]);
+        assert_eq!(v[0].linha(F), format!("conferência: fechei um trecho manual repetido no banco, ficou o mais novo (timer {a}, 09:05 → 09:10)"));
+        assert_eq!(
+            n.banco.abertos().unwrap().iter().map(|t| (t.timer_id, t.origem, t.inicio, t.atividade_id)).collect::<Vec<_>>(),
+            [(Some(a), Origem::Manual, h(9, 15), ATIVIDADE_TRABALHO)]
+        );
+        // revisão I1: a mais nova não é tocada (nenhuma linha de duração zero)
+        let tr = n.banco.trechos_entre(h(9, 0), h(23, 0)).unwrap();
+        assert_eq!(tr.iter().map(|t| (t.inicio, t.fim)).collect::<Vec<_>>(), [(h(9, 5), Some(h(9, 10))), (h(9, 15), None)]);
+        assert_eq!(tr[0].motivo_fim, Some(MotivoFim::Pausa));
+        assert_eq!(n.conferir_abertos(h(9, 17)).unwrap(), vec![]);
+    }
+
+    /// Spec 007 (revisão M5): a mais nova começou antes da conferência anterior: a velha fecha no
+    /// início da mais nova (sem contar o mesmo tempo duas vezes) e a mais nova fica intacta.
+    #[test]
+    fn conferencia_com_a_mais_nova_de_antes_da_anterior_fecha_a_velha_no_inicio_dela() {
+        let mut n = nucleo(h(9, 0));
+        let a = n.banco.criar_timer(None, "A", "#a00").unwrap();
+        // o Claude de s1 aberto no motor e no banco desde as 8:30, e uma linha velha das 8:00 em A
+        let mut mud = n.motor.evento(&ev(h(8, 30), "UserPromptSubmit", "s1", "D:\\x"));
+        mud.insert(0, Mudanca::Abriu { timer_id: Some(a), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(8, 0), atividade_id: ATIVIDADE_TRABALHO });
+        n.aplicar(&mud).unwrap();
+        // a primeira conferência: a anterior é a abertura (9:00), depois do início da mais nova
+        let v = n.conferir_abertos(h(9, 1)).unwrap();
+        assert_eq!(v, vec![Conferido::Fechou { timer_id: Some(a), origem: Origem::Claude, inicio: h(8, 0), fim: h(8, 30), repetida: true }]);
+        let tr = n.banco.trechos_entre(h(0, 0), h(23, 0)).unwrap();
+        assert_eq!(
+            tr.iter().map(|t| (t.timer_id, t.inicio, t.fim, t.motivo_fim)).collect::<Vec<_>>(),
+            [(Some(a), h(8, 0), Some(h(8, 30)), Some(MotivoFim::SessaoParou)), (None, h(8, 30), None, None)]
+        );
+        // a velha estava em A e a mais nova sem timer, como no motor: nada de "outro timer"
+        assert_eq!(n.conferir_abertos(h(9, 2)).unwrap(), vec![]);
+    }
+
+    /// Spec 007: o par com outro timer e o aberto no motor sem linha no banco não mudam nada e saem
+    /// no log uma vez enquanto durarem.
+    #[test]
+    fn conferencia_avisa_uma_vez_o_par_com_outro_timer_e_o_sem_linha() {
+        let mut n = nucleo(h(9, 0));
+        let a = n.banco.criar_timer(None, "A", "#a00").unwrap();
+        let b = n.banco.criar_timer(None, "B", "#b00").unwrap();
+        // o Claude de s1 sem timer no banco e em B no motor
+        let mud = n.motor.evento(&ev(h(9, 5), "UserPromptSubmit", "s1", "D:\\x"));
+        n.aplicar(&mud).unwrap();
+        n.motor.abertos[0].timer_id = Some(b);
+        let outro = Conferido::OutroTimer { timer_banco: None, timer_motor: Some(b), origem: Origem::Claude, inicio: h(9, 5) };
+        assert_eq!(n.conferir_abertos(h(9, 10)).unwrap(), vec![outro.clone()]);
+        assert_eq!(outro.linha(F), format!("conferência: trecho claude aberto com outro timer no banco (banco: sem timer, motor: timer {b}, desde 09:05)"));
+        assert_eq!(n.conferir_abertos(h(9, 11)).unwrap(), vec![], "já avisado");
+        // o problema some e volta: avisa de novo
+        n.motor.abertos[0].timer_id = None;
+        assert_eq!(n.conferir_abertos(h(9, 12)).unwrap(), vec![]);
+        n.motor.abertos[0].timer_id = Some(b);
+        assert_eq!(n.conferir_abertos(h(9, 13)).unwrap(), vec![outro]);
+        // o ▶ aberto no motor sem linha no banco: uma vez, e nada muda
+        n.motor.play(a, h(9, 14));
+        let sem = Conferido::SemLinha { timer_id: Some(a), origem: Origem::Manual, inicio: h(9, 14) };
+        assert_eq!(n.conferir_abertos(h(9, 15)).unwrap(), vec![sem.clone()]);
+        assert_eq!(sem.linha(F), format!("conferência: trecho manual aberto no motor sem linha no banco (timer {a}, desde 09:14)"));
+        assert_eq!(n.conferir_abertos(h(9, 16)).unwrap(), vec![]);
+        assert_eq!(n.banco.abertos().unwrap().iter().map(|t| (t.timer_id, t.origem)).collect::<Vec<_>>(), [(None, Origem::Claude)]);
     }
 
     #[test]
@@ -3499,7 +4111,7 @@ pub(crate) mod testes {
         let mut c = n.banco.config_app().unwrap();
         assert_eq!(c.inatividade_s, 60);
         c.tema = "claro".into();
-        n.salvar_config(&c, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&c, &d.path().join("hook.json"), h(9, 0)).unwrap();
         assert_eq!(n.banco.config_app().unwrap().tema, "claro");
     }
 
@@ -3525,7 +4137,7 @@ pub(crate) mod testes {
         // a config velha da janela principal não desfaz o dock
         let mut n = n;
         let velha = ConfigApp { tema: "claro".into(), ..ConfigApp::default() };
-        n.salvar_config(&velha, &d.path().join("hook.json")).unwrap();
+        n.salvar_config(&velha, &d.path().join("hook.json"), h(9, 0)).unwrap();
         let c = n.banco.config_app().unwrap();
         assert_eq!(c.tema, "claro");
         assert_eq!(
@@ -3648,6 +4260,29 @@ pub(crate) mod testes {
         acrescentar(&tr, &linha_resultado("ok", h(8, 59)));
         assert_eq!(conferir_fins(&mut n, h(9, 0)), 1);
         assert_eq!(n.banco.abertos().unwrap().len(), 1);
+    }
+
+    /// N09 (spec 007): a interrupção lida no fim do transcript com um instante fora da faixa
+    /// (a data errada no arquivo) levava o dia do motor e fechava o trecho lá.
+    #[test]
+    fn interrupcao_com_instante_absurdo_e_ignorada() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Flow", "#a00").unwrap();
+        n.criar_regra("G:\\Projeto A", t).unwrap();
+        let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", "s1", "G:\\Projeto A"));
+        n.aplicar(&mud).unwrap();
+        let ano = 365 * DIA_MS;
+        for em in [h(9, 1) + ano, h(9, 1) - 31 * DIA_MS, h(9, 1) + 6 * MIN] {
+            let mud = n.aplicar_fins(vec![("s1".into(), LeitorDoTranscript::default(), Some(Some(em)))], h(9, 1));
+            n.aplicar(&mud).unwrap();
+        }
+        assert_eq!(n.motor.dia, dia(), "o dia do motor fica");
+        assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::Trabalhando);
+        assert_eq!(n.banco.abertos().unwrap().len(), 1, "o trecho segue aberto");
+        // dentro da faixa, fecha como sempre
+        let mud = n.aplicar_fins(vec![("s1".into(), LeitorDoTranscript::default(), Some(Some(h(9, 2))))], h(9, 2));
+        n.aplicar(&mud).unwrap();
+        assert!(n.banco.abertos().unwrap().is_empty());
     }
 
     #[test]
@@ -3868,8 +4503,12 @@ pub(crate) mod testes {
         e.transcript = Some(r"\\wsl.localhost\ParadaDoTesteI4\home\u\.claude\projects\p\w1.jsonl".into());
         n.motor.evento(&e);
         assert!(n.transcripts_a_conferir(h(9, 2)).is_empty(), "nem o fim do transcript");
-        // o "+ Novo timer…" da sessão do WSL: a conferência da pasta não lê o disco
-        let p = n.pedido_novo_timer("w1", None, None).unwrap();
+        // a pasta da pergunta: o laço a pede, mas não a lê
+        assert_eq!(n.pastas_a_ler(h(9, 2)), [r"\\wsl.localhost\ParadaDoTesteI4\home\u\proj"]);
+        assert_eq!(ler_varios(r"\\wsl.localhost\ParadaDoTesteI4\home\u\proj"), None);
+        // o "+ Novo timer…" da sessão do WSL, pelo caminho do comando: a pasta não é lida
+        let estado: Estado = Mutex::new(n);
+        let p = pedir_novo_timer(&estado, "w1", None, None).unwrap();
         assert!(!p.pasta_mae, "{p:?}");
     }
 
@@ -3897,6 +4536,51 @@ pub(crate) mod testes {
         assert!(n.titulos_a_ler(h(9, 15)).is_empty(), "esperando há mais de 5 min: 10 min de folga");
         assert_eq!(n.titulos_a_ler(h(9, 20)).len(), 1, "parada e renomeada: relê com folga");
         assert!(n.titulos_a_ler(h(9, 31)).is_empty(), "parada e igual: não relê");
+    }
+
+    /// Spec 012 (US 012.1): o leitor do nome fica no núcleo, por sessão; o laço o leva, lê fora da
+    /// trava só o acrescentado e o devolve. O da sessão que saiu do motor é esquecido.
+    #[test]
+    fn o_leitor_do_nome_de_cada_sessao_fica_no_nucleo_e_le_para_a_frente() {
+        let d = tempfile::tempdir().unwrap();
+        let tr = d.path().join("s.jsonl");
+        let ia = |t: &str| format!("{}\n", serde_json::json!({"type": "ai-title", "aiTitle": t}));
+        std::fs::write(&tr, ia("Primeiro")).unwrap();
+        let mut n = nucleo(h(9, 0));
+        let mut e = ev(h(9, 0), "UserPromptSubmit", "s1", "C:\\p");
+        e.transcript = Some(tr.to_string_lossy().into_owned());
+        n.motor.evento(&e);
+        // o que o laço faz com o que `titulos_a_ler` devolve: lê fora da trava e devolve os leitores
+        let ler = |n: &mut Nucleo, v: Vec<(String, PathBuf, bool, LeitorDoNome)>, agora: Ms| {
+            let lidos: Vec<(String, LeitorDoNome)> = v
+                .into_iter()
+                .map(|(id, caminho, quer_conta, mut leitor)| {
+                    leitor.ler(&caminho, quer_conta);
+                    (id, leitor)
+                })
+                .collect();
+            let titulos = lidos.iter().map(|(id, l)| (id.clone(), l.registro().titulo)).collect();
+            let mut mud = n.aplicar_contas(lidos);
+            mud.extend(n.aplicar_titulos(titulos, agora));
+            n.aplicar(&mud).unwrap();
+        };
+        let tamanho = || std::fs::metadata(&tr).unwrap().len();
+        let v = n.titulos_a_ler(h(9, 0));
+        ler(&mut n, v, h(9, 0));
+        assert_eq!(n.motor.sessoes["s1"].nome.as_deref(), Some("Primeiro"));
+        assert_eq!(n.leitores_do_nome["s1"].offset, Some(tamanho()));
+        // a leitura seguinte começa de onde a outra parou
+        let antes = tamanho();
+        std::fs::OpenOptions::new().append(true).open(&tr).unwrap().write_all(ia("Segundo").as_bytes()).unwrap();
+        let v = n.titulos_a_ler(h(9, 1));
+        assert_eq!(v.iter().map(|(id, _, _, l)| (id.as_str(), l.offset)).collect::<Vec<_>>(), [("s1", Some(antes))]);
+        ler(&mut n, v, h(9, 1));
+        assert_eq!(n.motor.sessoes["s1"].nome.as_deref(), Some("Segundo"));
+        assert_eq!(n.leitores_do_nome["s1"].offset, Some(tamanho()));
+        // a sessão saiu do motor: o leitor dela é esquecido
+        n.motor.sessoes.remove("s1");
+        n.aplicar_contas(vec![]);
+        assert!(n.leitores_do_nome.is_empty());
     }
 
     /// O caso do Cliente B (rodada 7): a 5ee991 foi ligada sozinha a Flow pela regra e movida à mão para
@@ -4085,7 +4769,7 @@ pub(crate) mod testes {
             // "Usar a regra direto": o aviso
             let mut cfg = n.banco.config_app().unwrap();
             cfg.conversa_nova = nucleo::config::CONVERSA_NOVA_REGRA.into();
-            n.salvar_config(&cfg, &d.path().join("hook.json")).unwrap();
+            n.salvar_config(&cfg, &d.path().join("hook.json"), h(9, 0)).unwrap();
             let mud = n.motor.evento(&ev(h(9, 1), "UserPromptSubmit", "s2", FLOW));
             n.aplicar(&mud).unwrap();
             assert_eq!(n.snapshot(h(9, 1)).unwrap().avisos.len(), 1);
@@ -4228,6 +4912,71 @@ pub(crate) mod testes {
         Nucleo::abrir(Banco::abrir(&fila::caminhos::banco_em(base)).unwrap(), agora, F, dia()).unwrap()
     }
 
+    /// Spec 008 (US 008.1, item 6): o backup das 6 h roda no laço com a trava. Medido num banco de
+    /// um ano de uso (20 timers, 15 mil trechos, 2 mil sessões), com a pasta de backups cheia (a
+    /// rotação apaga um a cada vez). Só medir: `cargo test -p work-timer --offline medir_o_backup --
+    /// --ignored --nocapture` (com `--release` para o tempo da build).
+    #[test]
+    #[ignore]
+    fn medir_o_backup_de_um_banco_de_um_ano() {
+        let d = tempfile::tempdir().unwrap();
+        let mut n = nucleo_em(&d.path().join("dados"), h(9, 0));
+        let timers: Vec<i64> = (0..20).map(|i| n.banco.criar_timer(None, &format!("Projeto {i}"), "#a00").unwrap()).collect();
+        let ano = 365 * DIA_MS;
+        let inicio = h(9, 0) - ano;
+        let mut mud = vec![];
+        for i in 0..2_000_i64 {
+            let em = inicio + i * (ano / 2_000);
+            mud.push(Mudanca::Sessao(nucleo::modelo::Sessao {
+                id: format!("sessao-{i:04}"),
+                cwd: format!("C:\\Users\\pessoa\\Projetos\\site-{}", i % 20),
+                nome: Some(format!("Sessão de trabalho número {i}")),
+                transcript: Some(format!("C:\\Users\\pessoa\\.claude\\projects\\p\\sessao-{i:04}.jsonl")),
+                timer_id: Some(timers[(i % 20) as usize]),
+                estado: EstadoSessao::Parada,
+                ultimo_evento: em + 30 * MIN,
+                terminou_em: Some(em + 30 * MIN),
+                criada_em: em,
+                ligacao: Some(Ligacao::Mao),
+                desligada_em: None,
+                origem: Some("cli".into()),
+                conta: None,
+            }));
+        }
+        for i in 0..15_000_i64 {
+            let em = inicio + i * (ano / 15_000);
+            let sessao = Some(format!("sessao-{:04}", i * 2_000 / 15_000));
+            let timer_id = Some(timers[(i % 20) as usize]);
+            mud.push(Mudanca::Abriu { timer_id, sessao_id: sessao.clone(), origem: Origem::Claude, inicio: em, atividade_id: ATIVIDADE_TRABALHO });
+            mud.push(Mudanca::Fechou { timer_id, sessao_id: sessao, origem: Origem::Claude, fim: em + 20 * MIN, motivo: MotivoFim::Terminou });
+        }
+        n.banco.aplicar(&mud).unwrap();
+        let banco = fila::caminhos::banco_em(&d.path().join("dados"));
+        let mb = |p: &Path| std::fs::metadata(p).map_or(0.0, |m| m.len() as f64 / 1e6);
+        // a pasta de backups como fica com o uso: a rotação apaga o mais velho a cada backup novo
+        let dir = d.path().join("backups");
+        let base = local(1, 0, 0);
+        for i in 0..(dados::MANTER_BACKUPS as i64 + 2) {
+            n.backup_agora(&dir, base + chrono::Duration::hours(6 * i)).unwrap();
+        }
+        let mut ultimo = base + chrono::Duration::hours(6 * (dados::MANTER_BACKUPS as i64 + 1));
+        let (mut tempos, mut copia) = (vec![], 0.0);
+        for _ in 0..5 {
+            ultimo += chrono::Duration::hours(6);
+            let t0 = std::time::Instant::now();
+            let p = n.backup_se_devido(&dir, ultimo, false).unwrap().expect("devido");
+            tempos.push(t0.elapsed().as_secs_f64() * 1000.0);
+            copia = mb(&p);
+        }
+        println!(
+            "backup_se_devido: banco de {:.1} MB (com o WAL {:.1} MB), cópia de {copia:.1} MB, {} backups na pasta: {:?} ms",
+            mb(&banco),
+            mb(&banco.with_extension("db-wal")),
+            dados::listar(&dir).len(),
+            tempos.iter().map(|t| format!("{t:.0}")).collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn backup_automatico_ao_abrir_e_a_cada_6_h_so_com_timers() {
         let d = tempfile::tempdir().unwrap();
@@ -4264,13 +5013,13 @@ pub(crate) mod testes {
         let hook_json = base.join("hook.json");
         let mut n = nucleo_em(&base, h(9, 0));
         n.banco.criar_timer(None, "Antes", "#a00").unwrap();
-        n.salvar_config(&ConfigApp { pastas_ignoradas: vec!["C:\\velha".into()], ..ConfigApp::default() }, &hook_json).unwrap();
+        n.salvar_config(&ConfigApp { pastas_ignoradas: vec!["C:\\velha".into()], ..ConfigApp::default() }, &hook_json, h(9, 0)).unwrap();
         let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
         // depois do backup: outro timer, outra pasta ignorada, o início com o Windows ligado e a
         // fila lida até 120
         n.banco.criar_timer(None, "Depois", "#a00").unwrap();
         let cfg = ConfigApp { pastas_ignoradas: vec!["C:\\nova".into()], iniciar_com_windows: true, ..ConfigApp::default() };
-        n.salvar_config(&cfg, &hook_json).unwrap();
+        n.salvar_config(&cfg, &hook_json, h(9, 0)).unwrap();
         n.fila_offset = 120;
         let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
 
@@ -4399,7 +5148,7 @@ pub(crate) mod testes {
         assert!(n.aplicar(&mud).is_err(), "nada vai para o banco em memória");
         assert!(n.backup_agora(&d.path().join("bk"), local(17, 9, 1)).is_err(), "nem backup do banco em memória");
         assert!(n.guardar_dock(|c| c.dock_x = Some(1)).is_err());
-        assert!(n.salvar_config(&ConfigApp::default(), &d.path().join("hook.json")).is_err());
+        assert!(n.salvar_config(&ConfigApp::default(), &d.path().join("hook.json"), h(9, 0)).is_err());
         assert!(n.ajustar_hoje(1, None, 60_000, None, h(9, 1)).is_err());
         // o arquivo de antes continua no disco, intacto
         assert_eq!(timers_de(&abrir_de_verdade(&banco).unwrap()), ["Atual"]);

@@ -40,6 +40,8 @@ pub const ROTULOS_A_CADA: Duration = Duration::from_secs(60);
 /// O passo seguinte quando um vigia espera o `settings.json` de uma distro ficar parado para
 /// religar sozinho (spec 036; `nucleo::religar::ESPERA_ESTAVEL_MS`).
 pub const RELIGAR_LOGO: Duration = Duration::from_secs(3);
+/// No máximo uma linha no `avisos.log` a cada isto por distro com eventos pulados (revisão M2).
+pub const AVISO_PULADOS_A_CADA: Duration = Duration::from_secs(60);
 
 /// As pastas do usuário de cada distro e os hooks confirmados nesta execução (comandos e laço).
 static HOMES: Mutex<Option<Homes>> = Mutex::new(None);
@@ -110,13 +112,44 @@ pub struct PassoWsl {
     /// Um vigia espera o `settings.json` de uma distro rodando ficar parado para religar sozinho
     /// (spec 036): o próximo passo vem em `RELIGAR_LOGO`.
     pub pressa: bool,
+    /// As distros com eventos pulados neste passo (o instante fora da faixa; spec 007) e quantos.
+    pub pulados: Vec<(String, usize)>,
+}
+
+/// O rastro dos eventos pulados do WSL na build instalada (revisão M2): no máximo uma linha no
+/// `avisos.log` a cada `AVISO_PULADOS_A_CADA` por distro, só com o número (os pulados no meio
+/// somam e saem na linha seguinte). Nunca o texto do evento, nem o nome da distro (que pode ser
+/// qualquer um).
+#[derive(Default)]
+pub struct AvisoDePulados {
+    distros: HashMap<String, (Option<Instant>, usize)>,
+}
+
+impl AvisoDePulados {
+    /// Soma os pulados do passo e devolve as linhas que já podem sair.
+    pub fn somar(&mut self, pulados: &[(String, usize)], agora: Instant) -> Vec<String> {
+        for (distro, n) in pulados {
+            self.distros.entry(distro.clone()).or_default().1 += n;
+        }
+        let mut linhas = vec![];
+        for (escrito, soma) in self.distros.values_mut() {
+            if *soma > 0 && escrito.is_none_or(|e| agora.duration_since(e) >= AVISO_PULADOS_A_CADA) {
+                linhas.push(format!("WSL: {soma} evento(s) da fila de uma distro com o instante fora da faixa de tempo (o relógio dela?), pulados"));
+                *escrito = Some(agora);
+                *soma = 0;
+            }
+        }
+        linhas
+    }
 }
 
 /// Um passo do laço do WSL: as distros ligadas e rodando (`ciclo_das_distros`, que pergunta ao
 /// WSL e confere o hook), e, logo em seguida, a fila de cada uma (só se o `rodando()` ainda vale:
 /// `VALIDADE_LEITURA`), lida fora da trava, e os hooks do `settings.json` de lá
 /// (`conferir_hooks`, spec 036: a cada passo). Com `rotulos` (a cada `ROTULOS_A_CADA`), também o
-/// `~/.claude.json` de cada uma. Sem distro ligada, o WSL nem é consultado.
+/// `~/.claude.json` de cada uma. Sem distro ligada, o WSL nem é consultado. `relogio`: o relógio
+/// do app, lido na hora de usar (revisão I2: depois da trava e do `wsl.exe`): o evento fora da
+/// faixa em volta dele é pulado (spec 007), e o tempo dos hooks.
 pub fn passo<W: Wsl>(
     w: &W,
     estado: &Estado,
@@ -124,11 +157,13 @@ pub fn passo<W: Wsl>(
     conferidas: &mut BTreeSet<String>,
     recurso: Option<&Path>,
     rotulos: Option<&mut LeitorDeRotulos>,
+    relogio: &dyn Fn() -> Ms,
 ) -> PassoWsl {
-    passo_com_limite(w, estado, homes, conferidas, recurso, rotulos, ::fila::LIMITE_FILA)
+    passo_com_limite(w, estado, homes, conferidas, recurso, rotulos, ::fila::LIMITE_FILA, relogio)
 }
 
 /// `passo` com o tamanho a partir do qual a fila lida inteira é esvaziada (os testes usam um menor).
+#[allow(clippy::too_many_arguments)]
 pub fn passo_com_limite<W: Wsl>(
     w: &W,
     estado: &Estado,
@@ -137,6 +172,7 @@ pub fn passo_com_limite<W: Wsl>(
     recurso: Option<&Path>,
     rotulos: Option<&mut LeitorDeRotulos>,
     limite_fila: u64,
+    relogio: &dyn Fn() -> Ms,
 ) -> PassoWsl {
     let cfg = trava(estado).banco.config_app().unwrap_or_default();
     if cfg.wsl_distros.is_empty() {
@@ -158,6 +194,7 @@ pub fn passo_com_limite<W: Wsl>(
     // a distro que parou deixa de ser quente (revisão C1)
     trava(estado).wsl_ultimo_evento.retain(|d, _| filas.iter().any(|(x, _)| x == d));
     let mut mudou = false;
+    let mut pulados = vec![];
     let mut lidos = vec![];
     let mut rotulos = rotulos;
     for (distro, caminho) in &filas {
@@ -175,10 +212,17 @@ pub fn passo_com_limite<W: Wsl>(
             Ok(Some((evs, novo))) => {
                 // a trava só para aplicar: solta antes de esvaziar a fila pelo 9P (re-revisão R1:
                 // segurada no `match`, o `trava` de baixo esperava por ela mesma para sempre)
-                let aplicado = trava(estado).aplicar_fila_da_distro(distro, evs, novo);
+                // o relógio lido com a trava na mão, na hora de aplicar (revisão I2)
+                let aplicado = {
+                    let mut n = trava(estado);
+                    n.aplicar_fila_da_distro(distro, evs, novo, relogio())
+                };
                 match aplicado {
-                    Ok(m) => {
+                    Ok((m, p)) => {
                         mudou |= m;
+                        if p > 0 {
+                            pulados.push((distro.clone(), p));
+                        }
                         // a fila lida inteira e grande demais é esvaziada (como a do Windows)
                         if let Ok(true) = ::fila::esvaziar_se_lida(caminho, novo, limite_fila) {
                             let zerado = trava(estado).definir_offset_da_distro(distro, 0);
@@ -204,7 +248,7 @@ pub fn passo_com_limite<W: Wsl>(
     let pressa = {
         let mut g = OLHADOR.lock().unwrap_or_else(|e| e.into_inner());
         let olhador = g.get_or_insert_with(Olhador::default);
-        let (m, pressa) = conferir_hooks(w, estado, homes, &filas, &cfg, olhador, crate::estado_app::agora_ms());
+        let (m, pressa) = conferir_hooks(w, estado, homes, &filas, &cfg, olhador, relogio());
         mudou |= m;
         pressa
     };
@@ -216,7 +260,7 @@ pub fn passo_com_limite<W: Wsl>(
     }
     let n = trava(estado);
     let quente = filas.iter().any(|(d, _)| n.distro_quente(d, QUENTE));
-    PassoWsl { mudou, quente, pressa }
+    PassoWsl { mudou, quente, pressa, pulados }
 }
 
 /// Os hooks de cada distro rodando (spec 036; antes, a cada 60 s): o `settings.json` de lá pela
@@ -292,6 +336,7 @@ pub fn iniciar(app: AppHandle) {
         let mut conferidas = BTreeSet::new();
         let mut rotulos = LeitorDeRotulos::default();
         let mut rotulos_em: Option<Instant> = None;
+        let mut aviso_pulados = AvisoDePulados::default();
         let homes = |f: &mut dyn FnMut(&mut Homes)| com_homes(|h| f(h));
         loop {
             let ler_rotulos = rotulos_em.is_none_or(|u| u.elapsed() >= ROTULOS_A_CADA);
@@ -300,10 +345,14 @@ pub fn iniciar(app: AppHandle) {
             }
             let feito = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let estado = app.state::<Estado>();
-                passo(&WslReal, &estado, &homes, &mut conferidas, recurso.as_deref(), ler_rotulos.then_some(&mut rotulos))
+                passo(&WslReal, &estado, &homes, &mut conferidas, recurso.as_deref(), ler_rotulos.then_some(&mut rotulos), &crate::estado_app::agora_ms)
             }));
             let espera = match feito {
                 Ok(p) => {
+                    // os eventos pulados deixam rastro na build instalada (revisão M2)
+                    for linha in aviso_pulados.somar(&p.pulados, Instant::now()) {
+                        crate::avisar_no_log(&linha);
+                    }
                     if p.mudou {
                         crate::laco::avisar(&app);
                     }
@@ -494,15 +543,18 @@ mod testes {
         let homes_proprio = Mutex::new(Homes::default());
         let homes = |f: &mut dyn FnMut(&mut Homes)| f(&mut homes_proprio.lock().unwrap());
         let mut conferidas = BTreeSet::new();
+        let t = ms_local(2026, 11, 17, 9, 1, -180);
+        // o relógio do app nos passos, depois dos eventos (spec 007: o evento longe dele é pulado),
+        // fixo
+        let agora = || t + 4 * 60_000;
         // sem distro ligada: nada, e o WSL nem é consultado
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl::default());
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None, &agora), PassoWsl::default());
         assert_eq!(w.1.load(Ordering::SeqCst), 0);
         trava(&e).guardar_dock(|c| c.wsl_distros.push("Ubuntu".into())).unwrap();
         let fila = d.path().join("Ubuntu/home/u/.worktimer/fila/eventos.jsonl");
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false, pressa: false }, "sem fila ainda");
-        let t = ms_local(2026, 11, 17, 9, 1, -180);
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None, &agora), PassoWsl { mudou: false, quente: false, pressa: false, pulados: vec![] }, "sem fila ainda");
         linha(&fila, serde_json::json!({"t": t, "evento": "UserPromptSubmit", "sessao": "w1", "cwd": "/home/u/proj", "origem": "cli"}));
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: true, quente: true, pressa: false });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None, &agora), PassoWsl { mudou: true, quente: true, pressa: false, pulados: vec![] });
         assert_eq!(w.1.load(Ordering::SeqCst), 2);
         {
             let n = trava(&e);
@@ -510,17 +562,17 @@ mod testes {
             assert_eq!(n.banco.valor("fila_offset_wsl:Ubuntu").unwrap(), Some(std::fs::metadata(&fila).unwrap().len().to_string()));
         }
         // a mesma linha não é relida
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: true, pressa: false });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None, &agora), PassoWsl { mudou: false, quente: true, pressa: false, pulados: vec![] });
         // a distro parou: a fila nem é aberta, e ela deixa de ser quente
         w.0.rodando.clear();
         linha(&fila, serde_json::json!({"t": t + 60_000, "evento": "Stop", "sessao": "w1", "cwd": "/home/u/proj", "origem": "cli"}));
-        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None), PassoWsl { mudou: false, quente: false, pressa: false });
+        assert_eq!(passo(&w, &e, &homes, &mut conferidas, None, None, &agora), PassoWsl { mudou: false, quente: false, pressa: false, pulados: vec![] });
         assert!(trava(&e).wsl_ultimo_evento.is_empty());
         assert_eq!(trava(&e).motor.sessoes["w1"].estado, nucleo::modelo::EstadoSessao::Trabalhando, "o Stop espera a distro voltar");
         // voltou: o Stop chega; o fim da sessão tira o "quente"
         w.0.rodando.push("Ubuntu".into());
         linha(&fila, serde_json::json!({"t": t + 120_000, "evento": "SessionEnd", "sessao": "w1", "cwd": "/home/u/proj", "origem": "cli"}));
-        let p = passo(&w, &e, &homes, &mut conferidas, None, None);
+        let p = passo(&w, &e, &homes, &mut conferidas, None, None, &agora);
         assert!(p.mudou && !p.quente, "{p:?}");
         // re-revisão R1: a fila lida inteira e maior que o limite é esvaziada sem travar (a trava
         // já foi solta), e o offset volta a 0
@@ -528,7 +580,7 @@ mod testes {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::scope(|sc| {
             sc.spawn(|| {
-                let p = passo_com_limite(&w, &e, &homes, &mut conferidas, None, None, 10);
+                let p = passo_com_limite(&w, &e, &homes, &mut conferidas, None, None, 10, &agora);
                 tx.send(p).unwrap();
             });
             let p = rx.recv_timeout(Duration::from_secs(10)).expect("o passo travou");
@@ -537,6 +589,29 @@ mod testes {
         assert_eq!(std::fs::metadata(&fila).unwrap().len(), 0, "esvaziada");
         assert_eq!(trava(&e).banco.valor("fila_offset_wsl:Ubuntu").unwrap().as_deref(), Some("0"));
         assert!(trava(&e).motor.sessoes.contains_key("w2"));
+        // revisão M2 (spec 007): o evento com o instante fora da faixa é pulado, e o passo diz
+        // quantos (o laço do WSL deixa o rastro no `avisos.log`)
+        linha(&fila, serde_json::json!({"t": t - 40 * 24 * 60 * 60_000, "evento": "UserPromptSubmit", "sessao": "w3", "cwd": "/home/u/proj", "origem": "cli"}));
+        let p = passo(&w, &e, &homes, &mut conferidas, None, None, &agora);
+        assert_eq!(p.pulados, [("Ubuntu".to_string(), 1)]);
+        assert!(!trava(&e).motor.sessoes.contains_key("w3"));
+    }
+
+    /// Revisão M2 (spec 007): os eventos pulados do WSL deixam uma linha no `avisos.log` no
+    /// máximo a cada minuto por distro, só com o número; os do meio somam na linha seguinte.
+    #[test]
+    fn o_aviso_dos_eventos_pulados_sai_no_maximo_uma_vez_por_minuto_por_distro() {
+        let linha = |n: usize| format!("WSL: {n} evento(s) da fila de uma distro com o instante fora da faixa de tempo (o relógio dela?), pulados");
+        let mut a = AvisoDePulados::default();
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        assert!(a.somar(&[], t0).is_empty());
+        assert_eq!(a.somar(&[("Ubuntu".into(), 2)], t0), [linha(2)]);
+        assert!(a.somar(&[("Ubuntu".into(), 3)], t0 + s(30)).is_empty());
+        assert_eq!(a.somar(&[("Debian".into(), 1)], t0 + s(30)), [linha(1)], "outra distro tem o próprio minuto");
+        assert!(a.somar(&[("Ubuntu".into(), 1)], t0 + s(59)).is_empty());
+        assert_eq!(a.somar(&[], t0 + s(60)), [linha(4)], "os do meio, somados");
+        assert!(a.somar(&[], t0 + s(200)).is_empty());
     }
 
     /// 0.6.1: outro programa regravou o `settings.json` da distro sem os nossos hooks: o passo põe
@@ -560,7 +635,7 @@ mod testes {
         let homes_proprio = Mutex::new(Homes::default());
         let homes = |f: &mut dyn FnMut(&mut Homes)| f(&mut homes_proprio.lock().unwrap());
         let mut conferidas = BTreeSet::new();
-        let p = passo(&w, &e, &homes, &mut conferidas, None, None);
+        let p = passo(&w, &e, &homes, &mut conferidas, None, None, &crate::estado_app::agora_ms);
         assert!(p.mudou && !p.pressa, "{p:?}");
         let snap = trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap();
         assert_eq!(snap.wsl_sem_hooks, ["Ubuntu"]);
@@ -573,15 +648,15 @@ mod testes {
         assert_eq!(conferir_hooks(&w, &e, &homes, &filas, &cfg, &mut olhador, crate::estado_app::agora_ms() + 3_500), (true, false));
         let snap = trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap();
         assert_eq!(snap.hooks_fora.iter().map(|f| (f.lugar.as_str(), f.religa_sozinho)).collect::<Vec<_>>(), [("Ubuntu", false)], "sem a opção: o dock pergunta");
-        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None).mudou, "igual: nada muda");
+        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None, &crate::estado_app::agora_ms).mudou, "igual: nada muda");
         // o "Ligar de novo" devolveu os hooks (e os do kit ficaram)
         let p = nucleo::wsl::PastasDaDistro { home: "/home/u".into() };
         nucleo::hooks_claude::instalar(&settings, &nucleo::wsl::comando_linux(&p)).unwrap();
         assert!(std::fs::read_to_string(&settings).unwrap().contains("node kit.mjs"));
-        assert!(passo(&w, &e, &homes, &mut conferidas, None, None).mudou);
+        assert!(passo(&w, &e, &homes, &mut conferidas, None, None, &crate::estado_app::agora_ms).mudou);
         assert!(trava(&e).wsl_sem_hooks.is_empty());
         assert!(trava(&e).snapshot(ms_local(2026, 11, 17, 9, 0, -180)).unwrap().hooks_fora.is_empty());
-        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None).mudou, "igual: nada muda");
+        assert!(!passo(&w, &e, &homes, &mut conferidas, None, None, &crate::estado_app::agora_ms).mudou, "igual: nada muda");
     }
 
     /// Spec 036: com a opção ligada, a distro ligada e rodando religa sozinha depois dos 3 s

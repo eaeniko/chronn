@@ -7,13 +7,21 @@ use chrono::NaiveDate;
 
 use crate::config::ConfigMotor;
 use crate::modelo::{
-    EstadoSessao, Ligacao, MotivoFim, Mudanca, Origem, Pergunta, RegraPasta, Resposta, Sessao, TrechoAberto,
-    ATIVIDADE_TRABALHO,
+    EstadoSessao, Ligacao, MotivoFim, Mudanca, Origem, ParAberto, Pergunta, RegraPasta, Resposta, Sessao,
+    TrechoAberto, ATIVIDADE_TRABALHO,
 };
 use crate::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms, MIN};
 
-/// App reaberto em menos que isto (reinicio, atualizacao): os manuais seguem sem perguntar.
+/// App reaberto em menos que isto (reinicio, atualizacao): os manuais seguem sem perguntar, e o
+/// Claude que trabalhava segue trabalhando (spec 007).
 pub const RETOMADA_MS: Ms = 2 * MIN;
+/// O "Contar" respondido até isto depois da volta (spec 007): o ▶ reabre desde a saída, num trecho
+/// só (sem dois trechos colados nem um buraco de segundos). Mais tarde, o tempo fora fica fechado e
+/// o ▶ volta na resposta.
+pub const CONTAR_LOGO_MS: Ms = MIN;
+/// O relógio do app que volta mais que isto para trás é um salto (spec 007: o dual boot, a correção
+/// do relógio à mão); menos que isto, nada muda.
+pub const RELOGIO_VOLTOU_MS: Ms = MIN;
 
 mod arquivo;
 mod chat;
@@ -70,6 +78,9 @@ pub struct Motor {
     /// Nesta amostra voce acabou de sair do app, onde tinha entrado neste instante.
     pub saiu_do_app: Option<Ms>,
     pub ultima_amostra: Option<Ms>,
+    /// O último uso do PC que a última amostra mostrou (`t - ocioso_ms`; spec 007): o sono fecha os
+    /// manuais nele, e não na amostra. Só em memória.
+    pub ultimo_uso: Option<Ms>,
     /// Ausencia por inatividade em curso: instante em que comecou, timers manuais que estavam
     /// rodando e a atividade do play manual de cada um (o "Contar" reabre nela).
     pub ausencia: Option<(Ms, Vec<i64>, BTreeMap<i64, i64>)>,
@@ -108,6 +119,9 @@ pub struct Motor {
     /// O maior instante já visto pelo fim por tarefa (revisão C1 da spec 035): um evento ou uma
     /// interrupção lidos com atraso nunca decidem o fim de outra sessão com o instante deles.
     pub agora_tarefas: Ms,
+    /// O maior instante já visto pelo relógio do app (`tique`, `amostra`; spec 007): o `relogio`
+    /// percebe por ele o relógio que voltou para trás. Só em memória.
+    pub relogio_visto: Ms,
     /// O instante da ação que pausou o play manual de cada timer (revisão da rodada 14): o clique
     /// do ⏸ e, na pausa por inatividade, a volta (quando você mexe de novo) ou a resposta "Deixar
     /// pausado". O tempo do pausado no dock recolhido conta dele. Sai no play, no ■ e na virada.
@@ -162,6 +176,7 @@ impl Motor {
             neutra_desde: None,
             saiu_do_app: None,
             ultima_amostra: None,
+            ultimo_uso: None,
             ausencia: None,
             atividades_padrao: BTreeMap::new(),
             voltar_para: BTreeMap::new(),
@@ -175,6 +190,7 @@ impl Motor {
             fechou_no_stop: BTreeMap::new(),
             calados: BTreeSet::new(),
             agora_tarefas: 0,
+            relogio_visto: Ms::MIN,
             pausado_desde: BTreeMap::new(),
             chat_trabalhando: BTreeMap::new(),
             pasta_agora: BTreeMap::new(),
@@ -276,6 +292,103 @@ impl Motor {
         self.encerrados.remove(&id).then(|| self.mudanca_encerrados())
     }
 
+    /// O corte do dia mudou nos Ajustes (spec 007): o dia de trabalho passa a ser o do corte novo
+    /// na hora, sem corte no passado (nada fecha nem reabre agora; a proxima virada e a do horario
+    /// novo). O ■ de hoje continua: o conjunto e regravado com o dia novo, para valer ao reabrir o
+    /// app. O pausado no dock e o desfazer ficam.
+    pub fn mudar_corte(&mut self, corte_min: u32, agora: Ms) -> Vec<Mudanca> {
+        self.cfg.corte_min = corte_min;
+        self.refazer_dia(agora)
+    }
+
+    /// O dia de trabalho passa a ser o de `agora` sem corte no passado (nada fecha nem reabre); o
+    /// ■ de hoje é regravado com o dia novo, para valer ao reabrir o app.
+    fn refazer_dia(&mut self, agora: Ms) -> Vec<Mudanca> {
+        self.dia = dia_de(agora, self.cfg.corte_min, self.cfg.fuso_min);
+        if self.encerrados.is_empty() {
+            vec![]
+        } else {
+            vec![self.mudanca_encerrados()]
+        }
+    }
+
+    /// O relógio do app voltou para trás mais que `RELOGIO_VOLTOU_MS` do maior instante já visto
+    /// (spec 007, N12)? Então as sessões com o último evento (e o fim do turno) depois de agora
+    /// passam a `RELOGIO_VOLTOU_MS` antes dele (os eventos seguintes voltam a valer, também os da
+    /// fila do mesmo ciclo, escritos logo antes; e a regra dos 10 min sem evento não fica negativa),
+    /// o fim por tarefa volta para agora e o dia do motor que tinha passado à frente volta, sem
+    /// cortes (como no `mudar_corte`). Os trechos abertos no relógio adiantado fecham no maior
+    /// instante visto, até onde rodaram de verdade, e o ▶ e o Claude de uma sessão trabalhando
+    /// seguem desde agora (revisão I1: sem isso, o trecho fechava com duração zero). O laço
+    /// principal chama no começo do ciclo, antes das filas; o `tique` também. Só ele: a thread do
+    /// WSL lê o relógio em outra hora, e um `agora` velho dela pareceria uma volta (revisão I2).
+    pub fn relogio(&mut self, agora: Ms) -> Vec<Mudanca> {
+        if agora.saturating_add(RELOGIO_VOLTOU_MS) >= self.relogio_visto {
+            self.relogio_visto = self.relogio_visto.max(agora);
+            return vec![];
+        }
+        let visto = std::mem::replace(&mut self.relogio_visto, agora);
+        let ate = agora.saturating_sub(RELOGIO_VOLTOU_MS);
+        let mut out = self.trechos_do_relogio_adiantado(visto, agora);
+        for s in self.sessoes.values_mut().filter(|s| s.ultimo_evento > agora) {
+            s.ultimo_evento = ate;
+            s.terminou_em = s.terminou_em.map(|t| t.min(ate));
+            out.push(Mudanca::Sessao(s.clone()));
+        }
+        // os instantes guardados no relógio adiantado (revisão I1): a pausa que segura o Claude,
+        // o fim de turno que a tarefa reabre, o pausado no dock, a última leitura, o ▶ armado fora
+        // da conversa e o fim por tarefa voltam para um minuto antes de agora, como as sessões
+        for t in self
+            .bloqueadas
+            .values_mut()
+            .chain(self.fechou_no_stop.values_mut())
+            .chain(self.pausado_desde.values_mut())
+            .chain(self.lida_em.values_mut())
+            .chain(self.play_armado.values_mut().flatten())
+            .chain(self.por_tarefa.values_mut().flat_map(|p| [&mut p.desde, &mut p.fim_turno]))
+        {
+            *t = (*t).min(ate);
+        }
+        self.agora_tarefas = self.agora_tarefas.min(agora);
+        if dia_de(agora, self.cfg.corte_min, self.cfg.fuso_min) < self.dia {
+            out.extend(self.refazer_dia(agora));
+        }
+        out
+    }
+
+    /// Os trechos abertos que começaram depois de `agora` (no relógio adiantado; revisão I1): fecham
+    /// em `visto`, o maior instante visto antes da volta. O ▶ e o Claude de uma sessão trabalhando
+    /// reabrem em `agora` (o trecho é dividido, como na virada, com o mesmo motivo); a leitura e os
+    /// outros, que a amostra reabre, só fecham (`SemUso`; a leitura, com a troca suave junto).
+    fn trechos_do_relogio_adiantado(&mut self, visto: Ms, agora: Ms) -> Vec<Mudanca> {
+        let trabalhando = |id: &Option<String>| {
+            id.as_ref().and_then(|id| self.sessoes.get(id)).is_some_and(|s| s.estado == EstadoSessao::Trabalhando)
+        };
+        let seguem: Vec<TrechoAberto> = self
+            .abertos
+            .iter()
+            .filter(|t| t.inicio > agora && (t.origem == Origem::Manual || (t.origem == Origem::Claude && trabalhando(&t.sessao_id))))
+            .cloned()
+            .collect();
+        let mut out = vec![];
+        if self.abertos.iter().any(|t| t.inicio > agora && t.origem == Origem::Leitura) {
+            out.extend(self.leitura_acaba_no_buraco(visto));
+        }
+        out.extend(self.fechar_se(visto, MotivoFim::CorteDoDia, |t| seguem.contains(t)));
+        out.extend(self.fechar_se(visto, MotivoFim::SemUso, |t| t.inicio > agora));
+        for t in seguem {
+            out.push(Mudanca::Abriu {
+                timer_id: t.timer_id,
+                sessao_id: t.sessao_id.clone(),
+                origem: t.origem,
+                inicio: agora,
+                atividade_id: t.atividade_id,
+            });
+            self.abertos.push(TrechoAberto { inicio: agora, ..t });
+        }
+        out
+    }
+
     /// Ao abrir o app: os encerramentos gravados so valem no mesmo dia de trabalho.
     pub fn restaurar_encerrados(&mut self, dia: &str, timers: &[i64]) {
         if dia == self.dia_texto() {
@@ -296,8 +409,25 @@ impl Motor {
         let mut out = vec![];
         let hoje = dia_de(agora, self.cfg.corte_min, self.cfg.fuso_min);
         while self.dia < hoje {
-            let prox = self.dia.succ_opt().expect("data fora do intervalo");
+            // no limite do chrono, para (spec 007: sem pânico)
+            let Some(prox) = self.dia.succ_opt() else { break };
             let corte = inicio_do_dia(prox, self.cfg.corte_min, self.cfg.fuso_min);
+            // O PC dormiu antes do corte sem a amostra ver (spec 007, N11: um evento, um sinal do
+            // Chat ou um clique antes da primeira amostra depois de acordar): primeiro o que o sono
+            // faria, como na amostra, com os mesmos limites; depois o corte, como sempre. A amostra
+            // seguinte acha a ausência e pergunta a volta (uma vez só).
+            // - sem amostra por mais que o tempo de uso: a leitura acaba na última, e o trecho que
+            //   uma tarefa segurava também (revisões I3 e M5)
+            if let Some(p) = self.ultima_amostra.filter(|p| p.saturating_add(self.cfg.uso_ms) < corte) {
+                out.extend(self.leitura_acaba_no_buraco(p));
+                out.extend(self.fechar_por_tarefa_no_buraco(p, agora));
+            }
+            // - por mais que a inatividade: os manuais fecham no último uso e viram a ausência
+            if let Some(p) = self.ultima_amostra.filter(|p| p.saturating_add(self.cfg.inatividade_ms) < corte)
+                && self.ausencia.is_none()
+            {
+                out.extend(self.dormiu(p, self.ultimo_uso));
+            }
             // No app desde antes da virada: a leitura fecha quando voce entrou nele (nao conta o
             // tempo neutro no dia velho nem deixa um trecho vazio no novo). Voltar a ela reabre.
             if let Some(desde) = self.neutra_desde.filter(|d| *d < corte) {
@@ -307,13 +437,15 @@ impl Motor {
             // nao e dividida agora. Confirmada, ela acaba antes da virada; voltando a ela, e dividida
             // entao (`dividir_leitura_adiada`).
             let adiar = self.troca.as_ref().and_then(|tr| tr.saiu).is_some_and(|(s, _)| s < corte);
-            let fica = |t: &TrechoAberto| adiar && t.origem == Origem::Leitura;
+            // O trecho que comecou no corte ou depois dele fica como esta (rede, spec 007): o corte
+            // nunca fecha um trecho antes do inicio dele nem o reabre para tras.
+            let fica = |t: &TrechoAberto| t.inicio >= corte || (adiar && t.origem == Origem::Leitura);
             let seguem: Vec<TrechoAberto> =
                 self.abertos.iter().filter(|t| t.origem != Origem::Manual && !fica(t)).cloned().collect();
             out.extend(self.fechar_se(corte, MotivoFim::CorteDoDia, |t| !fica(t)));
             if let Some(tr) = &mut self.troca {
                 tr.cortes.push(corte);
-                if adiar && self.abertos.iter().any(|t| t.origem == Origem::Leitura) {
+                if adiar && self.abertos.iter().any(|t| t.origem == Origem::Leitura && t.inicio < corte) {
                     tr.adiados.push(corte);
                 }
             }
@@ -352,10 +484,12 @@ impl Motor {
     }
 
     pub fn tique(&mut self, agora: Ms) -> Vec<Mudanca> {
+        // o relógio que voltou para trás (spec 007), para quem não passa pelo laço
+        let mut out = self.relogio(agora);
         // o relógio do app: o fim por tarefa anda até ele (spec 035, re-revisão N2)
         self.agora_tarefas = self.agora_tarefas.max(agora);
         // Sessoes sem evento fecham no ultimo evento, antes do corte (que reabriria o trecho).
-        let mut out = self.sessoes_sem_evento(agora);
+        out.extend(self.sessoes_sem_evento(agora));
         out.extend(self.corte_do_dia(agora));
         // os avisos vencidos saem
         self.ligadas_sozinhas.retain(|_, l| agora < l.em + AVISO_LIGADA_MS);
@@ -378,8 +512,10 @@ impl Motor {
                 // oferece "Deixar pausado".
                 // A que atravessou o corte: o "Contar" conta so de 00:00 ate a volta (um trecho
                 // fechado, o timer fica parado, como na virada); o "Retomar agora" nao religa.
-                // No mesmo dia: o "Contar" reabre desde que parou e o "Retomar agora" a partir de
-                // agora, sem o tempo fora.
+                // No mesmo dia: o "Retomar agora" religa a partir de agora, sem o tempo fora; o
+                // "Contar" grava o tempo fora fechado (de a ate) e religa a partir de agora, como o
+                // "Retomar agora" (spec 007: a espera entre a volta e a resposta nao conta). Logo
+                // depois da volta (`CONTAR_LOGO_MS`), um trecho so, desde que parou.
                 let atividade_de = |m: &Motor, id: i64| atividades.get(&id).copied().unwrap_or_else(|| m.atividade_padrao(Some(id)));
                 // "Deixar pausado": o pausado fica no dock recolhido a partir da resposta
                 if r == Resposta::DeixarPausado {
@@ -423,9 +559,10 @@ impl Motor {
                         }
                     }
                 } else {
+                    let logo = agora - ate <= CONTAR_LOGO_MS;
                     let desde = match r {
-                        Resposta::Contar => Some(de),
-                        Resposta::RetomarAgora => Some(agora),
+                        Resposta::Contar if logo => Some(de),
+                        Resposta::Contar | Resposta::RetomarAgora => Some(agora),
                         _ => None,
                     };
                     if let Some(desde) = desde {
@@ -456,6 +593,11 @@ impl Motor {
                                 }
                                 self.pausado_desde.insert(id, agora);
                                 continue;
+                            }
+                            // o "Contar" respondido tarde: o tempo fora fica fechado (spec 007)
+                            if r == Resposta::Contar && !logo && self.manual_aberto(id).is_none() && ate > de {
+                                out.push(Mudanca::Abriu { timer_id: Some(id), sessao_id: None, origem: Origem::Manual, inicio: de, atividade_id: atividade });
+                                out.push(Mudanca::Fechou { timer_id: Some(id), sessao_id: None, origem: Origem::Manual, fim: ate, motivo: MotivoFim::Pausa });
                             }
                             out.extend(self.desencerrar(Some(id)));
                             out.extend(self.pausar_outros_manuais(id, agora));
@@ -493,8 +635,20 @@ impl Motor {
         out
     }
 
+    /// A retomada ao abrir o app (reinicio, atualizacao): fechado ha menos de `RETOMADA_MS`, no
+    /// mesmo dia de trabalho. A regra e uma so para o `ao_reabrir` e para quem carrega as sessoes
+    /// antes dele (o app), para as duas pontas nao divergirem (spec 007). O ultimo tique depois de
+    /// agora (o relogio voltou com o app fechado) nao e retomada (revisao M1); a conta saturada
+    /// nao estoura com um tique estragado no banco.
+    pub fn retoma(&self, ultimo_tique: Ms, agora: Ms) -> bool {
+        (0..RETOMADA_MS).contains(&agora.saturating_sub(ultimo_tique))
+            && dia_de(ultimo_tique, self.cfg.corte_min, self.cfg.fuso_min) == self.dia
+    }
+
     /// Chamado ao abrir o app: tudo que ficou aberto no banco fecha no ultimo tique.
-    /// Excecao: fechado por menos de `RETOMADA_MS` no mesmo dia, os manuais seguem abertos, sem pergunta.
+    /// Excecao: na retomada (`retoma`), os manuais seguem abertos, sem pergunta, e o trecho do
+    /// Claude de uma sessao que segue trabalhando tambem (spec 007, desde o inicio real; o app
+    /// deixa trabalhando a sessao com o trecho aberto). A leitura fecha como sempre.
     /// `saida_leitura`: o app fechou com uma saida da conversa lida esperando confirmacao (troca
     /// suave, `saida_esperando`): a leitura fecha nela, nao no ultimo tique.
     pub fn ao_reabrir(
@@ -507,17 +661,41 @@ impl Motor {
         let mut timers: Vec<i64> = vec![];
         let mut atividades: BTreeMap<i64, i64> = BTreeMap::new();
         let mut out = vec![];
-        let retoma = agora - ultimo_tique < RETOMADA_MS
-            && dia_de(ultimo_tique, self.cfg.corte_min, self.cfg.fuso_min) == self.dia;
+        let retoma = self.retoma(ultimo_tique, agora);
         // um ▶ por vez (spec 003): na retomada, só o manual mais recente segue; os outros fecham
         // no último tique e entram na pergunta, na ordem em que abriram
         let mut abertos_no_banco = abertos_no_banco;
         abertos_no_banco.sort_by_key(|t| t.inicio);
         let mais_recente = abertos_no_banco.iter().rposition(|t| t.origem == Origem::Manual);
+        // a mais nova de cada par (o `Fechou` do banco fecha todas as linhas abertas do par)
+        let mais_nova: BTreeMap<ParAberto, usize> = abertos_no_banco.iter().enumerate().map(|(i, t)| (t.par(), i)).collect();
         for (i, t) in abertos_no_banco.into_iter().enumerate() {
+            // Duas linhas abertas do mesmo par (so com sobra de erro; spec 007): as mais velhas
+            // fecham no proprio inicio, sem contar (nao se sabe quando pararam: melhor faltar); a
+            // mais nova segue o caminho de sempre.
+            if mais_nova.get(&t.par()) != Some(&i) {
+                out.push(Mudanca::FechouLinha {
+                    timer_id: t.timer_id,
+                    sessao_id: t.sessao_id,
+                    origem: t.origem,
+                    inicio: t.inicio,
+                    fim: t.inicio,
+                    motivo: MotivoFim::AppFechado,
+                });
+                continue;
+            }
             let segue = !self.cfg.um_play_por_vez || Some(i) == mais_recente;
             if retoma && t.origem == Origem::Manual && segue {
                 if !self.abertos.iter().any(|a| a.origem == Origem::Manual && a.timer_id == t.timer_id) {
+                    self.abertos.push(t);
+                }
+                continue;
+            }
+            // o Claude no meio de um turno (spec 007, N15): segue aberto, e o `PostToolUse` e o
+            // `Stop` seguintes valem; a regra dos 10 min sem evento ainda protege do `Stop` perdido
+            let trabalhando = |id: &str| self.sessoes.get(id).is_some_and(|s| s.estado == EstadoSessao::Trabalhando);
+            if retoma && t.origem == Origem::Claude && t.sessao_id.as_deref().is_some_and(trabalhando) {
+                if !self.abertos.iter().any(|a| a.par() == t.par()) {
                     self.abertos.push(t);
                 }
                 continue;

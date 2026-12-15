@@ -479,10 +479,10 @@ impl Motor {
         out
     }
 
-    /// Fecha em `de` os manuais abertos (com `so_anteriores`, so os que ja rodavam em `de`)
-    /// e guarda a ausencia para perguntar na volta.
-    fn pausar_manuais_por_inatividade(&mut self, de: Ms, so_anteriores: bool) -> Vec<Mudanca> {
-        let alvo = |t: &TrechoAberto| t.origem == Origem::Manual && (!so_anteriores || t.inicio <= de);
+    /// Fecha em `de` (nunca antes do inicio) os manuais abertos (com `rodando_em`, so os que ja
+    /// rodavam nesse instante) e guarda a ausencia para perguntar na volta.
+    fn pausar_manuais_por_inatividade(&mut self, de: Ms, rodando_em: Option<Ms>) -> Vec<Mudanca> {
+        let alvo = |t: &TrechoAberto| t.origem == Origem::Manual && rodando_em.is_none_or(|r| t.inicio <= r);
         let ids: Vec<i64> = self.abertos.iter().filter(|t| alvo(t)).filter_map(|t| t.timer_id).collect();
         if ids.is_empty() {
             return vec![];
@@ -491,6 +491,28 @@ impl Motor {
             self.abertos.iter().filter(|t| alvo(t)).filter_map(|t| Some((t.timer_id?, t.atividade_id))).collect();
         self.ausencia = Some((de, ids, atividades));
         self.fechar_se(de, MotivoFim::Inatividade, alvo)
+    }
+
+    /// Buraco entre amostras maior que o tempo de uso (PC dormiu, laco travou): a leitura aberta
+    /// acaba na amostra anterior `p`, em vez de contar o buraco. A troca suave esperando confirmacao
+    /// nao atravessa o buraco (a saida dela vale, se foi antes).
+    pub(super) fn leitura_acaba_no_buraco(&mut self, p: Ms) -> Vec<Mudanca> {
+        let fim = self.troca.as_ref().and_then(|tr| tr.saiu).map_or(p, |(s, _)| s.min(p));
+        let out = self.fechar_se(fim, MotivoFim::SemUso, |t| t.origem == Origem::Leitura);
+        self.troca = None;
+        self.escrevendo_desde = None;
+        out
+    }
+
+    /// O PC dormiu depois da amostra `p`, cujo ultimo uso foi `uso`: os manuais que ja rodavam em
+    /// `p` fecham no ultimo uso (spec 007, N10: nunca depois de `p` nem antes do inicio do trecho)
+    /// e viram a ausencia, perguntada na volta desde esse instante. Antes, o ▶ armado com a saida
+    /// anotada ate la fecha nela, e nao vira tempo fora (spec 009).
+    pub(super) fn dormiu(&mut self, p: Ms, uso: Option<Ms>) -> Vec<Mudanca> {
+        let de = uso.map_or(p, |u| u.min(p));
+        let mut out = self.fechar_armados_fora(de);
+        out.extend(self.pausar_manuais_por_inatividade(de, Some(p)));
+        out
     }
 
     pub fn amostra(&mut self, a: &Amostra) -> Vec<Mudanca> {
@@ -511,19 +533,18 @@ impl Motor {
         // a amostra fica guardada (uns 45 s) para ligar a sessão do terminal à janela (rodada 28)
         self.guardar_amostra_da_janela(a);
         let onde = self.onde_da_amostra(a);
+        // o maior instante já visto pelo relógio do app (spec 007, `relogio`)
+        self.relogio_visto = self.relogio_visto.max(a.t);
         let anterior = self.ultima_amostra;
         self.ultima_amostra = Some(a.t);
         let inat = self.cfg.inatividade_ms;
         let ultimo_uso = a.t - a.ocioso_ms;
+        // o ultimo uso da amostra anterior: o sono fecha nele (spec 007)
+        let uso_anterior = self.ultimo_uso.replace(ultimo_uso);
 
-        // Buraco entre amostras maior que o tempo de uso (PC dormiu, laco travou): a leitura aberta
-        // acaba na amostra anterior, em vez de contar o buraco.
-        // A troca suave esperando confirmacao nao atravessa o buraco (a saida dela vale, se foi antes).
+        // Buraco entre amostras maior que o tempo de uso: a leitura acaba na amostra anterior.
         if let Some(p) = anterior.filter(|p| a.t - p > self.cfg.uso_ms) {
-            let fim = self.troca.as_ref().and_then(|tr| tr.saiu).map_or(p, |(s, _)| s.min(p));
-            out.extend(self.fechar_se(fim, MotivoFim::SemUso, |t| t.origem == Origem::Leitura));
-            self.troca = None;
-            self.escrevendo_desde = None;
+            out.extend(self.leitura_acaba_no_buraco(p));
             // o trecho que só uma tarefa em segundo plano segurava também não conta o buraco
             // (spec 035, revisão I1)
             out.extend(self.fechar_por_tarefa_no_buraco(p, a.t));
@@ -533,9 +554,7 @@ impl Motor {
         if self.ausencia.is_none() && !a.reuniao_ativa {
             if let Some(p) = anterior {
                 if ultimo_uso - p > inat {
-                    // o ▶ armado com a saída anotada fecha nela, e não vira tempo fora (spec 009)
-                    out.extend(self.fechar_armados_fora(p));
-                    out.extend(self.pausar_manuais_por_inatividade(p, true));
+                    out.extend(self.dormiu(p, uso_anterior));
                 }
             }
         }
@@ -543,7 +562,7 @@ impl Motor {
         if a.ocioso_ms >= inat {
             if self.ausencia.is_none() && !a.reuniao_ativa {
                 out.extend(self.fechar_armados_fora(ultimo_uso));
-                out.extend(self.pausar_manuais_por_inatividade(ultimo_uso, false));
+                out.extend(self.pausar_manuais_por_inatividade(ultimo_uso, None));
             }
         } else if let Some((de, timer_ids, atividades)) = self.ausencia.take() {
             // Voltou: o pausado fica no dock recolhido a partir da volta (revisão da rodada 14)
@@ -639,6 +658,31 @@ mod testes {
         assert!(r.contains(&Mudanca::PerguntaResolvida(id)));
         assert!(m.perguntas.is_empty());
     }
+    /// N06: o "Contar" respondido 2 h depois da volta reabria o ▶ desde a saída e contava a espera.
+    #[test] fn contar_respondido_tarde_conta_a_espera() {
+        let mut m = Motor::novo(cfg_teste(), h(8, 0));
+        let id = pergunta_de(&volta(&mut m));
+        let r = trechos(&m.responder(id, Resposta::Contar, h(11, 35)));
+        // 09:00–09:09 já fechou na saída; o tempo fora (09:09–09:35) fica fechado e o ▶ volta na
+        // resposta: nada entre 09:35 e 11:35
+        assert_eq!(r, vec![abriu_manual(1, h(9, 9)), fechou_manual(1, h(9, 35), MotivoFim::Pausa), abriu_manual(1, h(11, 35))]);
+        assert_eq!(m.abertos.iter().map(|t| (t.timer_id, t.inicio)).collect::<Vec<_>>(), [(Some(1), h(11, 35))]);
+        assert!(m.perguntas.is_empty());
+    }
+    #[test] fn contar_logo_depois_da_volta_e_um_trecho_so() {
+        let mut m = Motor::novo(cfg_teste(), h(8, 0));
+        let id = pergunta_de(&volta(&mut m));
+        assert_eq!(trechos(&m.responder(id, Resposta::Contar, h(9, 35) + 30_000)), vec![abriu_manual(1, h(9, 9))]);
+        assert_eq!(m.abertos.iter().map(|t| (t.timer_id, t.inicio)).collect::<Vec<_>>(), [(Some(1), h(9, 9))]);
+    }
+    #[test] fn contar_do_app_fechado_respondido_tarde_conta_so_o_tempo_fechado() {
+        let ab = TrechoAberto { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, inicio: h(9, 0), atividade_id: 1 };
+        let mut m = Motor::novo(cfg_teste(), h(12, 0));
+        let id = pergunta_de(&m.ao_reabrir(vec![ab], h(10, 0), None, h(12, 0)));
+        let r = trechos(&m.responder(id, Resposta::Contar, h(14, 0)));
+        assert_eq!(r, vec![abriu_manual(1, h(10, 0)), fechou_manual(1, h(12, 0), MotivoFim::Pausa), abriu_manual(1, h(14, 0))]);
+        assert_eq!(m.abertos.iter().map(|t| (t.timer_id, t.inicio)).collect::<Vec<_>>(), [(Some(1), h(14, 0))]);
+    }
     #[test] fn deixar_pausado_nao_reabre() {
         let mut m = Motor::novo(cfg_teste(), h(8, 0));
         let v = volta(&mut m);
@@ -707,13 +751,14 @@ mod testes {
         assert_eq!(m.pausar(2, h(9, 36)), vec![]);
         assert!(matches!(&m.perguntas[0].1, Pergunta::VoltaInatividade { timer_ids, .. } if timer_ids == &vec![1]));
         let r = m.responder(id, Resposta::Contar, h(9, 37));
-        assert_eq!(trechos(&r), vec![abriu_manual(1, h(9, 9))]);
+        // spec 007: respondido 2 min depois da volta, o tempo fora fica fechado e o ▶ volta na resposta
+        assert_eq!(trechos(&r), vec![abriu_manual(1, h(9, 9)), fechou_manual(1, h(9, 35), MotivoFim::Pausa), abriu_manual(1, h(9, 37))]);
     }
     #[test] fn pausar_tudo_resolve_as_perguntas_de_contar() {
         let mut m = Motor::novo(cfg_teste(), h(8, 0));
         let v = volta(&mut m);
         let id = pergunta_de(&v);
-        m.perguntas.push((99, Pergunta::SessaoNova { sessao_id: "s".into(), cwd: "D:\\x".into(), sugestao: "x".into(), pasta_mae: false }));
+        m.perguntas.push((99, Pergunta::SessaoNova { sessao_id: "s".into(), cwd: "D:\\x".into(), sugestao: "x".into() }));
         assert_eq!(m.pausar_tudo(h(9, 40)), vec![Mudanca::PerguntaResolvida(id)]);
         assert_eq!(m.perguntas.iter().map(|p| p.0).collect::<Vec<_>>(), [99]);
     }
@@ -725,9 +770,19 @@ mod testes {
             TrechoAberto { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: h(9, 30), atividade_id: 1 },
         ];
         let v = m.ao_reabrir(abertos.clone(), h(10, 0), None, h(10, 1));
+        // a s1 não está trabalhando no motor: o trecho do Claude dela fecha, como antes da spec 007
         assert_eq!(v, vec![Mudanca::Fechou { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Claude, fim: h(10, 0), motivo: MotivoFim::AppFechado }]);
         assert_eq!(m.abertos, vec![abertos[0].clone()]);
         assert!(m.perguntas.is_empty());
+        // revisão M1 (spec 007): o relógio que voltou com o app fechado (o último tique depois de
+        // agora) não é retomada, e o tique estragado no banco não estoura a conta
+        assert!(m.retoma(h(10, 0), h(10, 1)));
+        assert!(!m.retoma(h(10, 1), h(10, 0)) && !m.retoma(Ms::MIN, h(10, 0)) && !m.retoma(Ms::MAX, h(10, 0)));
+        // spec 007 (N15): com a s1 trabalhando, o trecho do Claude dela também segue aberto
+        let mut m = Motor::novo(cfg_teste(), h(10, 1));
+        m.sessoes.insert("s1".into(), Sessao { id: "s1".into(), cwd: "x".into(), nome: None, transcript: None, timer_id: Some(2), estado: EstadoSessao::Trabalhando, ultimo_evento: h(9, 58), terminou_em: None, criada_em: h(9, 30), ligacao: None, desligada_em: None, origem: None, conta: None });
+        assert_eq!(m.ao_reabrir(abertos.clone(), h(10, 0), None, h(10, 1)), vec![]);
+        assert_eq!(m.abertos, abertos);
         // 2 min ou mais: fecha e pergunta
         let mut m = Motor::novo(cfg_teste(), h(10, 2));
         let v = m.ao_reabrir(abertos, h(10, 0), None, h(10, 2));
@@ -787,6 +842,90 @@ mod testes {
         assert!(v.contains(&Mudanca::Fechou { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, fim: h(23, 5), motivo: MotivoFim::Inatividade }));
         assert!(!v.iter().any(|x| matches!(x, Mudanca::Fechou { motivo: MotivoFim::CorteDoDia, .. })));
         assert!(v.iter().any(|x| matches!(x, Mudanca::Pergunta(_, Pergunta::VoltaInatividade { de, ate, .. }) if *de == h(23, 5) && *ate == t)));
+    }
+    // N10 (spec 007): no sono, o ▶ fechava na última amostra (09:08), contando 8 min sem uso.
+    #[test] fn sono_conta_o_ocioso_antes_de_dormir() {
+        let mut m = Motor::novo(cfg_teste(), h(8, 0));
+        m.play(1, h(8, 30));
+        m.amostra(&am(h(9, 0), 0));
+        m.amostra(&am(h(9, 8), 8 * MIN));
+        let v = m.amostra(&am(h(11, 0), 0));
+        assert_eq!(trechos(&v), vec![fechou_manual(1, h(9, 0), MotivoFim::Inatividade)]);
+        assert!(v.iter().any(|x| matches!(x, Mudanca::Pergunta(_, Pergunta::VoltaInatividade { timer_ids, de, ate, .. }) if timer_ids == &vec![1] && *de == h(9, 0) && *ate == h(11, 0))));
+        // o ▶ que começou depois do último uso (a retomada do app) fecha no início dele, nunca antes
+        let mut m = Motor::novo(cfg_teste(), h(8, 0));
+        m.amostra(&am(h(9, 0), 0));
+        m.play(1, h(9, 3));
+        m.amostra(&am(h(9, 8), 8 * MIN));
+        let v = m.amostra(&am(h(11, 0), 0));
+        assert_eq!(trechos(&v), vec![fechou_manual(1, h(9, 3), MotivoFim::Inatividade)]);
+    }
+    // N11 (spec 007): o evento lido antes da primeira amostra depois do sono rodava o corte do dia
+    // antes de o sono ser visto: o ▶ contava o sono até a meia-noite, e a volta não perguntava nada.
+    #[test] fn evento_antes_da_amostra_depois_do_sono_conta_ate_meia_noite() {
+        let mut m = Motor::novo(cfg_teste(), h(21, 0));
+        com_sessao(&mut m, 2);
+        m.play(1, h(22, 0));
+        m.amostra(&am(h(22, 59), 0));
+        m.amostra(&am(h(23, 0), MIN));
+        let acorda = ms_local(2026, 11, 18, 8, 0, F);
+        let v = prompt(&mut m, acorda + 2_000);
+        assert_eq!(
+            trechos(&v),
+            vec![
+                fechou_manual(1, h(22, 59), MotivoFim::Inatividade),
+                Mudanca::Abriu { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Claude, inicio: acorda + 2_000, atividade_id: W },
+            ],
+            "nada conta até a meia-noite"
+        );
+        assert!(!v.iter().any(|x| matches!(x, Mudanca::Pergunta(..))));
+        // a amostra seguinte pergunta a volta, uma vez só
+        let v = m.amostra(&am(acorda + 5_000, 0));
+        let perguntas: Vec<Pergunta> = v.iter().filter_map(|x| if let Mudanca::Pergunta(_, p) = x { Some(p.clone()) } else { None }).collect();
+        assert!(matches!(&perguntas[..], [Pergunta::VoltaInatividade { timer_ids, de, ate, .. }] if timer_ids == &vec![1] && *de == h(22, 59) && *ate == acorda + 5_000), "{perguntas:?}");
+        assert!(trechos(&v).is_empty());
+        assert!(!m.amostra(&am(acorda + 10_000, 0)).iter().any(|x| matches!(x, Mudanca::Pergunta(..))));
+    }
+    // N11 (spec 007): a leitura aberta no sono contava até a meia-noite e reabria no dia novo.
+    #[test] fn evento_antes_da_amostra_depois_do_sono_fecha_a_leitura_na_ultima_amostra() {
+        let mut m = Motor::novo(cfg_teste(), h(21, 0));
+        com_sessao(&mut m, 2);
+        m.abertos.push(TrechoAberto { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Leitura, inicio: h(22, 0), atividade_id: W });
+        m.ultima_amostra = Some(h(23, 0));
+        let acorda = ms_local(2026, 11, 18, 8, 0, F);
+        let outra = EventoHook { t: acorda + 2_000, evento: "UserPromptSubmit".into(), sessao: "s2".into(), cwd: "G:\\Outra".into(), transcript: None, notificacao: None, origem: None, conta: None, aviso_de_tarefa: false };
+        let v = m.evento(&outra);
+        let leitura: Vec<&Mudanca> = v.iter().filter(|x| matches!(x, Mudanca::Abriu { origem: Origem::Leitura, .. } | Mudanca::Fechou { origem: Origem::Leitura, .. })).collect();
+        assert_eq!(leitura, [&Mudanca::Fechou { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Leitura, fim: h(23, 0), motivo: MotivoFim::SemUso }], "sem pedaço até a meia-noite");
+        assert!(m.lendo_agora().is_none());
+        // revisão M5: a leitura usa o tempo de uso (3 min), como o buraco da amostra; o sono 5 min
+        // antes da meia-noite (menos que a inatividade) também não conta até ela
+        let mut m = Motor::novo(cfg_teste(), h(21, 0));
+        com_sessao(&mut m, 2);
+        m.abertos.push(TrechoAberto { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Leitura, inicio: h(22, 0), atividade_id: W });
+        m.ultima_amostra = Some(h(23, 55));
+        let v = m.evento(&outra);
+        let leitura: Vec<&Mudanca> = v.iter().filter(|x| matches!(x, Mudanca::Abriu { origem: Origem::Leitura, .. } | Mudanca::Fechou { origem: Origem::Leitura, .. })).collect();
+        assert_eq!(leitura, [&Mudanca::Fechou { timer_id: Some(2), sessao_id: Some("s1".into()), origem: Origem::Leitura, fim: h(23, 55), motivo: MotivoFim::SemUso }]);
+    }
+    // Sem sono (amostras de 5 em 5 s atravessando a meia-noite), o corte segue igual: o ▶ para à
+    // meia-noite, mesmo com um evento antes da primeira amostra do dia novo.
+    #[test] fn sem_sono_o_evento_depois_da_meia_noite_corta_o_play_no_corte() {
+        let mut m = Motor::novo(cfg_teste(), h(23, 0));
+        com_sessao(&mut m, 2);
+        m.play(1, h(23, 50));
+        let meia_noite = ms_local(2026, 11, 18, 0, 0, F);
+        let mut t = h(23, 50);
+        while t < meia_noite {
+            m.amostra(&am(t, 0));
+            t += 5_000;
+        }
+        let v = prompt(&mut m, meia_noite + 2_000);
+        assert!(v.contains(&fechou_manual(1, meia_noite, MotivoFim::CorteDoDia)));
+        assert!(!v.iter().any(|x| matches!(x, Mudanca::Fechou { motivo: MotivoFim::Inatividade, .. })));
+        let v = m.amostra(&am(meia_noite + 5_000, 0));
+        assert!(!v.iter().any(|x| matches!(x, Mudanca::Pergunta(..))));
+        assert!(m.ausencia.is_none());
     }
     #[test] fn inatividade_detectada_depois_da_meia_noite() {
         let mut m = Motor::novo(cfg_teste(), h(22, 0));

@@ -173,7 +173,7 @@ test('↺ Zerar sem diálogo, "Zerar todos" e o descarte de hoje no "Ajustar hoj
   // só uma atividade com tempo: o ↺ zera direto (com duas ou mais, abre o menu: rodada19.test.js)
   const so = cliente_a({ trechos: cliente_a().trechos.filter((t) => t.atividade_id === TRABALHO), acumulado_antes: [] });
   const c = controles(so, AGORA);
-  assert.match(c, /<button data-acao="zerar" data-timer="7" title="Zerar: o número volta a 0:00 agora[^"]*Nada é apagado[^"]*" aria-label="Zerar Cliente A">↺<\/button>/);
+  assert.match(c, /<button data-acao="zerar" data-timer="7" title="Zerar: o número volta a 0:00 agora[^"]*Nada é apagado[^"]*" aria-label="Zerar Cliente A"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.equal(textoDaFaixaZerado('Cliente A'), 'Cliente A zerado.');
   assert.equal(TEXTO_ZERADOS_TODOS, 'Todos os timers zerados.');
   assert.match(campoAjuste(cliente_a(), ATIVIDADES), /<button type="button" class="am-desc" data-descartar>Descartar o tempo de hoje…<\/button>\n<\/fieldset>/);

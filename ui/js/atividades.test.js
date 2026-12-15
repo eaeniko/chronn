@@ -114,7 +114,7 @@ test('divisão por atividade: só com mais de uma, na ordem da lista', () => {
 
 test('👥: ao lado do ▶, aceso com a reunião, some sem a atividade Reunião ou quando ela é a padrão', () => {
   const parado = cliente_a({ trechos: [] });
-  assert.match(botaoReuniao(parado, 'pe'), /class="pe reu" data-acao="reuniao" data-timer="7" title="Reunião: conta este tempo como reunião neste timer"[^>]*aria-pressed="false" style="--a:#e8a23a"/);
+  assert.match(botaoReuniao(parado, 'pe'), /class="pe reu" data-acao="reuniao" data-timer="7" title="Reunião: conta este tempo como reunião neste timer"[^>]*aria-pressed="false" style="--a:#e8a23a;--a-sobre:var\(--sobre-cor\)"/);
   assert.match(botaoReuniao(cliente_a({ rodando: true, manual_atividade_id: TRABALHO }), 'pe'), /title="Reunião: troca o ▶ por reunião agora"/);
   const on = botaoReuniao(cliente_a({ rodando: true, manual_atividade_id: REUNIAO }), 'pe');
   assert.match(on, /class="pe reu on" data-acao="parar-reuniao"[^>]*aria-pressed="true"/);
@@ -123,7 +123,7 @@ test('👥: ao lado do ▶, aceso com a reunião, some sem a atividade Reunião 
   assert.equal(botaoReuniao(parado, 'pe'), '', 'Reunião arquivada');
   usarAtividades(ATIVIDADES);
   // no cartão, no canto de cima (ao lado do nome); nos controles do painel e do Foco, antes do ▶ grande
-  assert.match(cartaoTimer(parado, 0, false), /<div class="h"><i><\/i><span class="nm">Cliente A<\/span><button class="km" data-acao="menu-timer"[^>]*>⋯<\/button><button class="pe reu" data-acao="reuniao"/);
+  assert.match(cartaoTimer(parado, 0, false), /<div class="h"><i><\/i><span class="nm">Cliente A<\/span><button class="km" data-acao="menu-timer"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button><button class="pe reu" data-acao="reuniao"/);
   assert.match(controles(parado), /data-acao="zerar"[\s\S]*data-acao="reuniao"[\s\S]*class="big"/);
   assert.deepEqual(SITUACAO.reuniao, { curta: 'reunião', longa: 'reunião' });
 });

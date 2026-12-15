@@ -5,13 +5,14 @@
 // Também mora aqui o "Conectar o Claude Code" (prévia exata → Conectar), usado no primeiro uso.
 import { chamar, iniciarComWindows } from './api.js';
 import { esc, cor } from './componentes.js';
-import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco } from './editar.js';
+import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco, corDoSeletor } from './editar.js';
 import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
 import { podeApagarEspaco, textoAoApagar } from './espacos.js';
 import { htmlArquivados, cliqueNosArquivados, arquivarGrupo } from './arquivados.js';
 import { htmlAtualizacao, textoDaVersao, linhaDaVerificacao, textoDaUltima, abrirAtualizar } from './atualizacao.js';
+import { icone, ICONE_DO_ESTADO } from './icones.js';
 
 // Os textos fixos que outros módulos (e os testes) leem daqui, no idioma de agora: refeitos a cada
 // troca de idioma (rodada 23; os `export let` acompanham, pelo vínculo vivo dos módulos).
@@ -175,9 +176,10 @@ const campoPastas = (pastas, rotulo) => `<label class="campo">${rotulo ? `<span>
  * A faixa dos hooks na janela principal, ou nula: com os hooks da versão antiga, "Atualizar" (e o
  * ×); desligados com timers (uma reinstalação, alguém tirou à mão), "Ligar" e "Agora não". Sem
  * timers, quem liga é o primeiro uso. As duas somem até a próxima abertura pelo × ou "Agora não".
+ * `esconder`: o texto do botão de esconder, ou nulo para o × (o ícone `x` do conjunto).
  */
 export function faixaDosHooks(estado, temTimers, encontrado = true) {
-  if (estado === 'antigo') return { texto: HOOKS_ANTIGOS, botao: TEXTOS.atualizar, atualizar: true, esconder: '×' };
+  if (estado === 'antigo') return { texto: HOOKS_ANTIGOS, botao: TEXTOS.atualizar, atualizar: true, esconder: null };
   // sem o Claude Code neste PC, a faixa não oferece conectar (rodada 18)
   if (estado === 'desligado' && temTimers && encontrado) return { texto: HOOKS_DESLIGADOS, botao: TEXTOS.conectar, atualizar: false, esconder: TEXTOS.agoraNao };
   return null;
@@ -362,16 +364,17 @@ export const campoConversaNova = (atual) => `<div class="campo"><span id="aj-con
 
 /**
  * "Espaço no dock recolhido" (rodada 24): as três formas, cada uma com uma prévia pequena da linha
- * do dock (um ponto, a linha da situação e o nome). As cores da prévia são fixas: o timer azul e o
- * espaço rosa, para a diferença aparecer.
+ * do dock: o selo com o ícone do estado (o D2 da spec 018; aqui, "escrevendo"), a linha do espaço
+ * (só no "Espaço em texto") e o nome. As cores da prévia são fixas: o timer azul e o espaço rosa,
+ * para a diferença aparecer.
  */
 export function campoDockEspaco(atual) {
   const { timer, espaco } = TEXTOS.dockEspacoPrevia;
-  const sit = TEXTOS.situacao.escrevendo.curta;
+  const selo = (classe) => `<i class="${classe}">${icone(ICONE_DO_ESTADO.escrevendo)}</i>`;
   const previa = {
-    timer: `<i></i><b><strong>${esc(timer)}</strong></b>`,
-    texto: `<i></i><b><small><u>${esc(espaco)}</u> · ${esc(sit)}</small><strong>${esc(timer)}</strong></b>`,
-    cor: `<i class="e"></i><b><strong>${esc(timer)}</strong></b>`,
+    timer: `${selo('selo')}<b><strong>${esc(timer)}</strong></b>`,
+    texto: `${selo('selo')}<b><small><u>${esc(espaco)}</u></small><strong>${esc(timer)}</strong></b>`,
+    cor: `${selo('selo e')}<b><strong>${esc(timer)}</strong></b>`,
   };
   const valor = TEXTOS.dockEspacoOps.some(([v]) => v === atual) ? atual : 'timer';
   const ops = TEXTOS.dockEspacoOps.map(
@@ -687,17 +690,18 @@ export function htmlEspacos(snap) {
     const uso = `<small>${TEXTOS.nGrupos(nGrupos)} · ${TEXTOS.nTimers(nTimers)}</small>`;
     const ultimo = !e.arquivado && ativos.length === 1;
     const desab = (cond, dica) => (cond ? ` disabled title="${esc(dica)}"` : '');
+    // subir e descer: só o ícone (spec 017, US 017.4), com a dica sempre (desabilitado ou não)
     const ordem = e.arquivado
       ? ''
-      : `<button type="button" class="bt mini ic-ord" data-aj="espaco-subir" data-id="${e.id}" aria-label="${esc(TEXTOS.subir)}: ${esc(e.nome)}"${desab(i === 0, TEXTOS.subir)}>↑</button>` +
-        `<button type="button" class="bt mini ic-ord" data-aj="espaco-descer" data-id="${e.id}" aria-label="${esc(TEXTOS.descer)}: ${esc(e.nome)}"${desab(i === ativos.length - 1, TEXTOS.descer)}>↓</button>`;
+      : `<button type="button" class="bt mini ic-ord" data-aj="espaco-subir" data-id="${e.id}" title="${esc(TEXTOS.subir)}" aria-label="${esc(TEXTOS.subir)}: ${esc(e.nome)}"${i === 0 ? ' disabled' : ''}>${icone('setaCima')}</button>` +
+        `<button type="button" class="bt mini ic-ord" data-aj="espaco-descer" data-id="${e.id}" title="${esc(TEXTOS.descer)}" aria-label="${esc(TEXTOS.descer)}: ${esc(e.nome)}"${i === ativos.length - 1 ? ' disabled' : ''}>${icone('seta')}</button>`;
     const arquivar = e.arquivado
       ? `<button type="button" class="bt mini" data-aj="desarquivar-espaco" data-id="${e.id}">${esc(TEXTOS.desarquivar)}</button>`
       : `<button type="button" class="bt mini" data-aj="arquivar-espaco" data-id="${e.id}"${desab(ultimo, TEXTOS.ultimoEspaco)}>${esc(TEXTOS.arquivar)}</button>`;
     // o mesmo que o núcleo decide (revisão da rodada 20): sem nada à vista e nunca o último
     const ap = podeApagarEspaco(snap, e);
     const apagar = `<button type="button" class="bt mini" data-aj="apagar-espaco" data-id="${e.id}"${desab(!ap.pode, ap.dica)}>${esc(TEXTOS.apagar)}</button>`;
-    return `<li class="aj-at aj-esp${e.arquivado ? ' arq' : ''}"><input type="color" name="esp_cor" data-id="${e.id}" value="${esc(cor(e.cor))}" aria-label="${esc(TEXTOS.corDe(e.nome))}"><input type="text" class="aj-at-nome" name="esp_nome" data-id="${e.id}" value="${esc(e.nome)}" maxlength="${ESPACO_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDoEspaco}"${e.arquivado ? ' disabled' : ''}>${uso}${ordem}${arquivar}${apagar}</li>`;
+    return `<li class="aj-at aj-esp${e.arquivado ? ' arq' : ''}"><input type="color" name="esp_cor" data-id="${e.id}" value="${esc(corDoSeletor(e.cor))}" aria-label="${esc(TEXTOS.corDe(e.nome))}"><input type="text" class="aj-at-nome" name="esp_nome" data-id="${e.id}" value="${esc(e.nome)}" maxlength="${ESPACO_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDoEspaco}"${e.arquivado ? ' disabled' : ''}>${uso}${ordem}${arquivar}${apagar}</li>`;
   };
   return `<h4>${esc(TEXTOS.espacosTitulo)}</h4><p class="aj-dica">${esc(TEXTOS.espacosDica)}</p><ul class="aj-lista" data-lista="espacos">${todos
     .map((e) => item(e, ativos.indexOf(e)))
@@ -744,7 +748,7 @@ export function htmlAtividades(snap) {
     const bt = a.arquivada
       ? `<button type="button" class="bt mini" data-aj="desarquivar-atividade" data-id="${a.id}">${TEXTOS.desarquivar}</button>`
       : `<button type="button" class="bt mini" data-aj="arquivar-atividade" data-id="${a.id}"${ultima ? ` disabled title="${TEXTOS.ultimaAtividade}"` : ''}>${TEXTOS.arquivar}</button>`;
-    return `<li class="aj-at${a.arquivada ? ' arq' : ''}"><input type="color" name="at_cor" data-id="${a.id}" value="${esc(cor(a.cor))}" aria-label="${esc(TEXTOS.corDe(a.nome))}"><input type="text" class="aj-at-nome" name="at_nome" data-id="${a.id}" value="${esc(a.nome)}" maxlength="${ATIVIDADE_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDaAtividade}"${a.arquivada ? ' disabled' : ''}>${uso}${bt}</li>`;
+    return `<li class="aj-at${a.arquivada ? ' arq' : ''}"><input type="color" name="at_cor" data-id="${a.id}" value="${esc(corDoSeletor(a.cor))}" aria-label="${esc(TEXTOS.corDe(a.nome))}"><input type="text" class="aj-at-nome" name="at_nome" data-id="${a.id}" value="${esc(a.nome)}" maxlength="${ATIVIDADE_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDaAtividade}"${a.arquivada ? ' disabled' : ''}>${uso}${bt}</li>`;
   };
   return `<ul class="aj-lista" data-lista="atividades">${[...ativas, ...todas.filter((a) => a.arquivada)].map(item).join('')}</ul>
 <button type="button" class="bt" data-aj="nova-atividade">${TEXTOS.acrescentarAtividade}</button>`;
@@ -762,7 +766,7 @@ function html(snap) {
   const auto = dados.autostart;
   return `<div class="aj">
 <nav class="aj-nav" aria-label="${TEXTOS.secoesRotulo}">
-  <button type="button" class="aj-voltar" data-aj="voltar">${TEXTOS.voltar}</button>
+  <button type="button" class="aj-voltar" data-aj="voltar">${icone('voltar')}<span>${TEXTOS.voltarBt}</span></button>
   ${SECOES.map(([id, t]) => `<a href="#aj-${id}" data-aj="ir" data-id="${id}">${t}</a>`).join('')}
 </nav>
 <div class="aj-corpo" data-rolagem="ajustes">

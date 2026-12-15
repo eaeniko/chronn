@@ -7,6 +7,7 @@
 import { chamar } from './api.js';
 import { NOME_APP } from './nome.js';
 import { TEXTOS } from './textos.js';
+import { icone } from './icones.js';
 
 /**
  * Um passo com o título e o texto no idioma de agora (rodada 23): `grupo` e `id` acham o par
@@ -206,7 +207,7 @@ export function htmlDoBalao(i, contexto = {}) {
   const acao = semClaudeNoPasso(p, contexto)
     ? `<div class="tour-acao"><button type="button" class="bt" data-tour="acao" data-acao="${esc(p.semClaude.acao)}">${esc(p.semClaude.botao)}</button></div>`
     : '';
-  return `<button type="button" class="tour-x" data-tour="fechar" title="${esc(TEXTOS.fecharTour)}" aria-label="${esc(TEXTOS.fecharTour)}">×</button>
+  return `<button type="button" class="tour-x" data-tour="fechar" title="${esc(TEXTOS.fecharTour)}" aria-label="${esc(TEXTOS.fecharTour)}">${icone('x')}</button>
 <small class="tour-n">${esc(TEXTOS.passoNDe(i + 1, passos.length))}</small>
 <h3 id="tour-t">${esc(p.titulo)}</h3>
 <p id="tour-d">${esc(textoDoPasso(p, contexto))}</p>

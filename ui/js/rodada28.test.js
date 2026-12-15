@@ -59,8 +59,8 @@ test('a pergunta da conta nova: o sobre, o título, Vem de e Pasta, um botão po
   // no Chat: sem a pasta; sem origem: sem o bloco
   assert.doesNotMatch(perguntaContaNova(pergunta({ pasta: null, pasta_curta: null, origem: 'claude-desktop' })), /<dt>Pasta<\/dt>/);
   assert.doesNotMatch(perguntaContaNova(pergunta({ pasta: null, pasta_curta: null, origem: null })), /sn-info/);
-  // a cor que não é cor vira a neutra
-  assert.match(perguntaContaNova(pergunta({ cores: ['red;x', null, null] })), /--c:#8b8e98/);
+  // a cor que não é cor vira a neutra (spec 017: o token do cinza da paleta)
+  assert.match(perguntaContaNova(pergunta({ cores: ['red;x', null, null] })), /--c:var\(--sem-cor\)"/);
   // no dock: o cartão grande, como a sessão nova
   assert.equal(perguntaGrande(pergunta()), true);
   assert.equal(perguntaGrande({ tipo: 'sessao_nova' }), true);

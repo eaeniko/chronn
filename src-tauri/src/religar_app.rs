@@ -254,7 +254,7 @@ mod testes {
         let mut velha = snap.config.clone();
         velha.hooks_religados_em = None;
         velha.hooks_windows_ligados = false;
-        trava(&e).salvar_config(&velha, &d.path().join("hook.json")).unwrap();
+        trava(&e).salvar_config(&velha, &d.path().join("hook.json"), t + 65_000).unwrap();
         let c = trava(&e).banco.config_app().unwrap();
         assert_eq!((c.hooks_religados_em, c.hooks_windows_ligados), (Some(t + 64_000), true));
         // o religado some da tela depois de 2 min

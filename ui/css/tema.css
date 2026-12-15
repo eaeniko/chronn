@@ -1,48 +1,145 @@
 /* Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE. */
-/* Tokens de cor e tipografia. O <html> leva data-tema="escuro|claro". */
+/* Tokens de cor e tipografia. O <html> leva data-tema="escuro|claro".
+   Spec 017 (US 017.2, 017.5 e 017.6): a paleta 4, "Grafite com um sinal só". A moldura é de cinza
+   puro; o botão principal e o anel de foco são neutros; o coral (--sinal) só quer dizer "agora" e
+   "sua vez", e nunca é cor de timer; o verde (--ok) fica no "N rodando", no "Conectado" e no ok do
+   primeiro uso; o vermelho (--perigo), só para apagar e para erro. Toda cor da interface sai daqui:
+   o teste spec017-cores calcula o contraste destes valores e não deixa cor fixa nos outros CSS. */
 :root,
 :root[data-tema="escuro"] {
   color-scheme: dark;
-  --bg: #101114;
-  --pn: #16171b;
-  --pn2: #1c1d22;
-  --bd: #1f2126;
-  --ln: #1d1f24;
-  --tx: #e8e8eb;
-  --tx2: #b4b6bd;
-  --tx3: #8b8e98;
-  --mu: #6f717a;
-  --mu2: #4a4d55;
-  --btn: #1f2126;
-  --btn-h: #26282e;
-  --glow: rgba(255, 107, 74, .10);
-  --agora: #ff3b5c;
-  --texto-cor: 0%;
+  --bg: #111113;
+  --pn: #18181b;
+  --pn2: #1f1f23;
+  --bd: #2a2a2f;
+  --tx: #ededf0;
+  --tx2: #b8b8bf;
+  --tx3: #9c9ca5;
+  --mu: #88888f;
+  /* o botão principal e o foco do teclado: neutros (o rótulo do botão em --ac-on) */
+  --acento: #ededf0;
+  --ac-on: #111113;
+  --foco: #ededf0;
+  /* o coral: o texto do "esperando você" (--sinal); o ponto e a linha do agora (--sinal-cheio) */
+  --sinal: #ff8a5c;
+  --sinal-cheio: #ff6b4a;
+  --ok: #34d07f;
+  --perigo: #ff5c6c;
+  /* quanto do tom do estado tinge o fundo da etiqueta */
+  --chip: 16%;
+  /* fora da paleta 4, no mesmo cinza puro: a linha fina, a borda e o enfeite (--mu2 nunca é
+     texto), o fundo dos botões e o do hover */
+  --ln: #222226;
+  --mu2: #3a3a40;
+  --btn: #212125;
+  --btn-h: #2a2a2f;
+  /* a borda da pílula e do expandido do dock: no escuro, a mesma do --bd */
+  --bd-dock: #2a2a2f;
+  /* os avisos (hooks antigos, o risco do modo desenvolvedor, a pasta-mãe) */
+  --aviso: #f2b63c;
 }
 
 :root[data-tema="claro"] {
   color-scheme: light;
-  --bg: #f6f5f2;
+  --bg: #f5f5f7;
   --pn: #ffffff;
-  --pn2: #f1efea;
-  --bd: #e7e4dd;
-  --ln: #e7e4dd;
-  --tx: #1d1c1a;
-  --tx2: #4a4843;
-  --tx3: #6b6862;
-  --mu: #8d8a83;
-  --mu2: #bdb9b0;
-  --btn: #efede8;
-  --btn-h: #e6e3dc;
-  --glow: rgba(255, 107, 74, .08);
-  --agora: #f0284a;
-  /* cores dos timers escurecidas quando viram texto no fundo claro */
-  --texto-cor: 22%;
+  --pn2: #efeff2;
+  --bd: #e3e3e8;
+  --tx: #1c1c1e;
+  --tx2: #46464b;
+  --tx3: #5c5c63;
+  --mu: #68686f;
+  --acento: #1c1c1e;
+  --ac-on: #ffffff;
+  --foco: #1c1c1e;
+  --sinal: #ad3f16;
+  --sinal-cheio: #e04e27;
+  --ok: #127a45;
+  --perigo: #c8283c;
+  --chip: 10%;
+  --ln: #e3e3e8;
+  --mu2: #d1d1d6;
+  --btn: #ebebef;
+  --btn-h: #e3e3e8;
+  /* US 017.5: um tom mais escuro que o --bd, para o dock não sumir sobre uma janela clara (sem
+     sombra para fora da janela, que pediria uma margem transparente em volta dela) */
+  --bd-dock: #cfcfd6;
+  --aviso: #8a5700;
 }
 
 :root {
-  --acento: #ff6b4a;
-  --acento2: #ff9a5c;
+  /* a linha do "agora" (linha do tempo): o coral cheio */
+  --agora: var(--sinal-cheio);
+  /* o ícone do botão aceso, sobre a cor do timer ou da atividade: quase preto (D15); numa cor
+     escura (a livre de uma atividade), onde ele não dá 3:1, o claro. Quem escolhe é o iconeSobre()
+     do componentes.js, que põe o --c-sobre e o --a-sobre ao lado da cor */
+  --sobre-cor: #111113;
+  --sobre-cor-claro: #ffffff;
+  /* um timer sem cor válida: o cinza da paleta dos timers (o último da PALETA do editar.js; o
+     --ex-timer e o --ex-espaco também são dela, e o teste da spec 017 confere) */
+  --sem-cor: #7d808a;
+  /* as sombras e o fundo escurecido atrás dos diálogos (com a transparência em cada lugar) */
+  --sombra: #000000;
+  /* a marca do perfil de teste no dock */
+  --teste: #754ed1;
+  --teste-tx: #ffffff;
+  /* a prévia do dock nos Ajustes: um timer e um espaço de exemplo, da paleta dos timers */
+  --ex-timer: #7b88ff;
+  --ex-espaco: #e86fa6;
   --fonte: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  /* Spec 018 (US 018.1): a escala de fonte em rem, com piso de 12 px e sem o degrau de 13. O 1rem é
+     o padrão do navegador (16 px): nenhum font-size em px, nem no html. Interface em 14, leitura e
+     títulos de espaço e de timer em 16. O teste spec018-escala não deixa tamanho fora daqui. */
+  --f-12: .75rem;   /* etiquetas de estado, legendas, horas da linha do tempo, rótulos de campo */
+  --f-14: .875rem;  /* toda a interface: nomes dos timers, botões, tempos das linhas */
+  --f-16: 1rem;     /* leitura (diálogos, ajuda) e títulos de espaço e de timer */
+  --f-20: 1.25rem;  /* títulos de seção e o total compacto */
+  --f-28: 1.75rem;  /* o total do dia */
+  /* os relógios grandes: crescem com a janela (o vw), entre dois tamanhos em rem. O do painel do
+     timer é o da spec (no mockup, o 6cqw é da janela inteira, o mesmo que o 6vw aqui); o do Foco
+     fica no tamanho de antes (56 a 84 px) */
+  --f-relogio: clamp(2.5rem, 6vw, 3.5rem);
+  --f-relogio-foco: clamp(3.5rem, 8vw, 5.25rem);
+  /* Spec 018 (US 018.5): o espaço (4, 8, 12, 16, 24 e 32 px) e o raio. O --r-xs é das marcas
+     pequenas (o quadradinho do espaço, as barras da linha do tempo, de 5 a 10 px), que com o
+     --r-sm virariam bolinhas. O --r-xl da tabela da spec (1.25rem) não entra: nenhuma superfície
+     do app tem esse raio (nos mockups, é só a moldura da página); volta quando uma tiver */
+  --e-1: .25rem;
+  --e-2: .5rem;
+  --e-3: .75rem;
+  --e-4: 1rem;
+  --e-5: 1.5rem;
+  --e-6: 2rem;
+  /* dois respiros fora dos degraus, cada um com um papel só: o da borda das telas e dos diálogos
+     (20 px, entre o --e-4 e o --e-5; a spec 025 decide se vai a um degrau) e o do dock recolhido,
+     o do mockup D2 (6 px) */
+  --e-borda: 1.25rem;
+  --e-dock: .375rem;
+  --r-xs: .125rem;
+  --r-sm: .375rem;
+  --r-md: .625rem;
+  --r-lg: .875rem;
+  --r-pill: 999px;
+  /* Spec 017 (US 017.4): o tamanho dos ícones do conjunto (icones.js, 16 × 16), em rem. O de 14 é o
+     dos botões de 28 px, como nos mockups */
+  --ic-12: .75rem;
+  --ic-14: .875rem;
+  --ic-16: 1rem;
+  --ic-20: 1.25rem;
+  --ic-24: 1.5rem;
 }
+
+/* os ícones do conjunto: em currentColor, no tamanho de um token (cada lugar escolhe o seu) */
+.ico { display: block; width: var(--ic-16); height: var(--ic-16); flex-shrink: 0; }
+
+/* Spec 018 (US 018.6, D50): toda área que rola (o Painel, as listas, os diálogos, os Ajustes, o
+   html e o body, o dock expandido) com a barra fina, no cinza do enfeite, sem as setas do Windows.
+   É o caminho do ::-webkit-scrollbar (o WebView2 é Chromium). O scrollbar-width e o
+   scrollbar-color não entram em lugar nenhum: com qualquer um deles, o Chromium ignora estas
+   regras e volta a desenhar a barra do sistema, com as setas (D50) */
+::-webkit-scrollbar { width: .5rem; height: .5rem; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+/* a borda transparente afina o desenho para dentro (a área de pegar segue com a largura toda) */
+::-webkit-scrollbar-thumb { background: var(--mu2); background-clip: padding-box; border: 2px solid transparent; border-radius: var(--r-pill); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }

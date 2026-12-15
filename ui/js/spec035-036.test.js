@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { definirIdioma } from './textos.js';
 import { etiquetaComposta, dicaDaTarefa, ehLembrete, podeEncerrar, avisosDosHooks, ultimaVezDosHooks } from './formato.js';
 import { etiquetaSituacao, motivoNaTela } from './componentes.js';
+import { ICONE_DO_ESTADO } from './icones.js';
 
 const fonte = (nome) => readFileSync(new URL(nome, import.meta.url), 'utf8');
 
@@ -71,11 +72,18 @@ test('spec 035: o cartão, o painel e o dock mostram a dica; a cor é a de quem 
   const p = motivoNaTela(comTarefa(), as(10, 20));
   assert.match(p, /Claude: tarefa rodando/);
   assert.match(p, /title="Uma tarefa do Claude/);
-  // o dock usa a dica nas duas etiquetas
-  assert.equal(fonte('./dock.js').match(/title="\$\{esc\(e\.dica \?\? e\.texto\)\}"/g).length, 2);
+  // o dock usa a dica nas duas etiquetas: a do expandido e a do selo do recolhido (spec 018, D2)
+  const dock = fonte('./dock.js');
+  assert.equal(dock.match(/title="\$\{esc\(e\.dica \?\? e\.texto\)\}"/g).length, 1);
+  assert.match(dock, /return nome \? \{ icone: nome, dica: e\.dica \?\? porExtenso\(e\) \} : null;/);
   for (const css of ['../css/app.css', '../css/dock.css']) assert.match(fonte(css), /\.s-tarefa/, css);
-  assert.match(fonte('../css/app.css'), /\.ksit\.tarefa/);
-  assert.match(fonte('../css/dock.css'), /\.dk \.sit\.tarefa/);
+  // spec 017: a etiqueta da tarefa é a neutra do .ksit, a mesma do "trabalhando" (nenhuma regra muda o tom das duas)
+  assert.match(fonte('../css/app.css'), /\n\.ksit \{\s*--s: var\(--tx2\);/);
+  assert.doesNotMatch(fonte('../css/app.css'), /\.ksit\.(tarefa|trabalhando)\b/);
+  // no dock recolhido (spec 018, D2), a tarefa tem o ícone do "trabalhando" (o brilho), e nenhuma
+  // regra escreve um estado além do "esperando você"
+  assert.equal(ICONE_DO_ESTADO.tarefa, ICONE_DO_ESTADO.trabalhando);
+  assert.deepEqual(fonte('../css/dock.css').match(/\.dk \.sit\.\w+/g), ['.dk .sit.esperando']);
 });
 
 // ---- spec 036 ----

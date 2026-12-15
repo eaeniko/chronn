@@ -354,10 +354,10 @@ mod testes {
         assert_eq!(estado(&m, "chat:abc"), EstadoSessao::Trabalhando);
         // sem timer: a pergunta de sessão nova, sem pasta
         let p = m.perguntas.iter().find_map(|(_, p)| match p {
-            Pergunta::SessaoNova { sessao_id, cwd, sugestao, pasta_mae } => Some((sessao_id.clone(), cwd.clone(), sugestao.clone(), *pasta_mae)),
+            Pergunta::SessaoNova { sessao_id, cwd, sugestao } => Some((sessao_id.clone(), cwd.clone(), sugestao.clone())),
             _ => None,
         });
-        assert_eq!(p, Some(("chat:abc".into(), String::new(), String::new(), false)));
+        assert_eq!(p, Some(("chat:abc".into(), String::new(), String::new())));
         assert!(trechos(&mud).iter().any(|x| matches!(x, Mudanca::Abriu { origem: Origem::Claude, inicio, .. } if *inicio == h(9, 0))));
         // uma resposta longa: o PostToolUse a cada amostra não deixa a regra dos 10 min fechar
         for min in 1..=15 {

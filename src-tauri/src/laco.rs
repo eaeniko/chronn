@@ -5,7 +5,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::time::Duration;
 
-use nucleo::claude_registros::registro_da_sessao;
+use nucleo::claude_registros::LeitorDoNome;
 use nucleo::diagnostico_leitura::Lentas;
 use nucleo::motor::{Amostra, ChatAberto, Conversa, SinaisDoChat};
 use nucleo::tempo::Ms;
@@ -13,13 +13,15 @@ use sinais::conversa::{e_app_do_claude, ConversaLida, LeitorConversa, SinaisChat
 use sinais::JanelaInfo;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::estado_app::{agora_ms, fuso_local, texto, trava, Estado};
+use crate::estado_app::{agora_ms, eventos_aceitos, fuso_local, texto, trava, Conferido, Estado};
 use crate::{bandeja, janelas};
 
 pub const INTERVALO: Duration = Duration::from_secs(5);
 /// Com o app aberto, a cópia do hook (`.worktimer\bin`) é conferida de tempos em tempos: se
 /// estava em uso na abertura, a versão nova entra sem esperar o app reabrir.
 pub const CONFERIR_HOOK: Duration = Duration::from_secs(30 * 60);
+/// A conferência dos trechos abertos, banco × motor (spec 007, `Nucleo::conferir_abertos`).
+pub const CONFERIR_ABERTOS_A_CADA: Duration = Duration::from_secs(60);
 pub const EVENTO_MUDOU: &str = "estado-mudou";
 
 /// A amostra do motor a partir da janela em uso. As janelas do próprio app (principal e dock)
@@ -94,7 +96,8 @@ pub fn ciclo(estado: &Estado, fila: &Path, amostra: Amostra) -> Result<bool, Str
 
 /// Um ciclo do laço com as filas das distros do WSL ligadas e rodando (`filas_wsl`: a distro e o
 /// caminho da fila dela pelo Windows; rodada 28), lidas logo depois da do Windows. Devolve se algo
-/// mudou. A trava é solta enquanto os títulos são lidos do disco.
+/// mudou. A trava é solta enquanto os títulos, os transcripts e as pastas das perguntas são lidos
+/// do disco.
 pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::path::PathBuf)], amostra: Amostra) -> Result<bool, String> {
     let agora = amostra.t;
     let mut mudou = false;
@@ -104,12 +107,19 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
         let mut n = trava(estado);
         // sem banco (a troca falhou de vez): nada é lido nem gravado
         n.checar_banco()?;
+        // o relógio que voltou para trás (spec 007): antes das filas, para os eventos delas valerem
+        let rel = n.motor.relogio(agora);
+        n.aplicar(&rel)?;
+        mudou |= !rel.is_empty();
         // Arquivo recriado/encolhido: recomeça do início.
         if std::fs::metadata(fila).map(|m| m.len()).unwrap_or(0) < n.fila_offset {
             n.fila_offset = 0;
         }
         match fila::ler_novos(fila, n.fila_offset) {
             Ok((evs, novo)) => {
+                // o evento com o instante fora da faixa em volta de agora é pulado (spec 007): a
+                // linha foi lida, e o offset anda como sempre
+                let evs = eventos_aceitos(evs, agora);
                 let mut mud = vec![];
                 for ev in &evs {
                     mud.extend(n.motor.evento(ev));
@@ -134,14 +144,14 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
         }
         // as filas do WSL (rodada 28): a distro que parou no meio só não é lida, sem erro na tela
         for (distro, caminho) in filas_wsl {
-            match n.ler_fila_da_distro(distro, caminho) {
+            match n.ler_fila_da_distro(distro, caminho, agora) {
                 Ok(m) => mudou |= m,
                 Err(e) => log_debug!("worktimer: erro lendo a fila do WSL ({distro}): {e}"),
             }
         }
-        (n.titulos_a_ler(agora), n.transcripts_a_conferir(agora))
+        (n.titulos_a_ler(agora), n.transcripts_a_conferir(agora), n.pastas_a_ler(agora))
     };
-    let (ler, fins) = ler;
+    let (ler, fins, pastas) = ler;
 
     // 2. nomes das sessões (fora da trava; cache no Nucleo)
     // o fim dos transcripts (o stop na conversa e as tarefas em segundo plano), também fora da
@@ -153,20 +163,35 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
             (id, leitor, r)
         })
         .collect();
-    // o nome e, sem a conta do hook, a conta (0.6.1); o transcript do WSL só com a distro rodando
+    // o nome e, sem a conta do hook, a conta (0.6.1), lidos para a frente pelo leitor de cada
+    // sessão (spec 012: só o acrescentado); o transcript do WSL só com a distro rodando
     // (`titulos_a_ler` confere o `pode_tocar`)
-    let (lidos, contas): (Vec<(String, Option<String>)>, Vec<(String, Option<String>)>) = ler
+    let nomes: Vec<(String, LeitorDoNome)> = ler
         .into_iter()
-        .map(|(id, caminho, quer_conta)| {
-            let r = registro_da_sessao(&caminho, quer_conta);
-            ((id.clone(), r.titulo), (id, if quer_conta { r.conta } else { None }))
+        .map(|(id, caminho, quer_conta, mut leitor)| {
+            leitor.ler(&caminho, quer_conta);
+            (id, leitor)
         })
-        .unzip();
+        .collect();
+    let lidos: Vec<(String, Option<String>)> = nomes.iter().map(|(id, l)| (id.clone(), l.registro().titulo)).collect();
+
+    // as subpastas das pastas das perguntas de sessão nova (o aviso "vários projetos"), também fora
+    // da trava (spec 008): a pasta de rede e a do WSL parado nem são lidas (`ler_varios`)
+    let varios: Vec<(String, Option<bool>)> = pastas
+        .into_iter()
+        .map(|p| {
+            let v = crate::estado_app::ler_varios(&p);
+            (p, v)
+        })
+        .collect();
 
     // 3–5. amostra, tique e gravação
     let mut n = trava(estado);
     let escrevia = n.motor.escrevendo_agora();
-    let mut mud = n.aplicar_contas(contas);
+    // o "vários projetos" que mudou só muda o aviso: a tela precisa saber
+    let varios = n.aplicar_varios(varios, agora);
+    // os leitores voltam ao núcleo, com a conta lida
+    let mut mud = n.aplicar_contas(nomes);
     mud.extend(n.aplicar_titulos(lidos, agora));
     let segundo_plano = (n.motor.segundo_plano.clone(), n.motor.tarefas.clone());
     mud.extend(n.aplicar_fins(fins, agora));
@@ -183,7 +208,7 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
     let esperas = n.esperas_mudaram(agora);
     // "lendo" ↔ "escrevendo" só muda a etiqueta: nenhuma `Mudanca`, mas a tela precisa saber
     let etiqueta = n.motor.escrevendo_agora() != escrevia;
-    Ok(mudou || !mud.is_empty() || esperas || etiqueta || zerou || etiqueta_fim)
+    Ok(mudou || !mud.is_empty() || esperas || etiqueta || zerou || etiqueta_fim || varios)
 }
 
 /// Spec 001: a amostra (já aplicada no motor) e as consultas lentas dela vão para o diagnóstico
@@ -237,6 +262,7 @@ pub fn iniciar(app: AppHandle) {
         // o rótulo das contas do `~/.claude.json` do Windows (0.6.1); o das distros, no laço do WSL
         let mut rotulos = crate::wsl_app::LeitorDeRotulos::default();
         let mut rotulos_em: Option<std::time::Instant> = None;
+        let mut conferido_em: Option<std::time::Instant> = None;
         let claude_json = fila::caminhos::pasta_do_usuario().join(".claude.json");
         let arquivo_diag = fila::caminhos::base().join("diagnostico-leitura.json");
         // os hooks do Windows que voltam sozinhos (spec 036): o `settings.json` pela assinatura
@@ -249,6 +275,8 @@ pub fn iniciar(app: AppHandle) {
         if let Ok(texto) = std::fs::read_to_string(&arquivo_diag) {
             trava(&app.state::<Estado>()).diag_leitura.carregar(&texto, agora_ms());
         }
+        // a busca automática de atualização com o app aberto (spec 008): a abertura já conferiu
+        let mut atualizacao_conferida = agora_ms();
         loop {
             if hook_conferido.elapsed() >= CONFERIR_HOOK {
                 hook_conferido = std::time::Instant::now();
@@ -302,6 +330,31 @@ pub fn iniciar(app: AppHandle) {
                 };
                 let hooks = crate::religar_app::passo_windows(&estado, &mut olhador, &settings, &comando, agora_ms(), copiar);
                 let r = r.map(|x| x || hooks);
+                // os trechos abertos, banco × motor (spec 007): uma linha por item no `avisos.log`,
+                // escrita fora da trava
+                let r = if conferido_em.is_none_or(|u| u.elapsed() >= CONFERIR_ABERTOS_A_CADA) {
+                    conferido_em = Some(std::time::Instant::now());
+                    let feito = {
+                        let mut n = trava(&estado);
+                        let fuso = n.fuso_min;
+                        n.conferir_abertos(agora_ms()).map(|v| (v, fuso))
+                    };
+                    match feito {
+                        Ok((itens, fuso)) => {
+                            for c in &itens {
+                                crate::avisar_no_log(&c.linha(fuso));
+                            }
+                            let fechou = itens.iter().any(|c| matches!(c, Conferido::Fechou { .. }));
+                            r.map(|x| x || fechou)
+                        }
+                        Err(e) => {
+                            log_debug!("worktimer: conferência dos abertos: {e}");
+                            r
+                        }
+                    }
+                } else {
+                    r
+                };
                 // os rótulos das contas, fora da trava (o arquivo tem uns 200 KB; só relido quando
                 // muda; revisão M2)
                 let r = if rotulos_em.is_none_or(|u| u.elapsed() >= crate::wsl_app::ROTULOS_A_CADA) {
@@ -339,6 +392,15 @@ pub fn iniciar(app: AppHandle) {
             if r.is_err() {
                 log_debug!("worktimer: pânico ao cuidar do dock; seguindo");
             }
+            // a regra das 24 h da busca automática de atualização, conferida de hora em hora, sem a
+            // trava (spec 008: quem só põe o PC para dormir nunca reabre o app)
+            let agora = agora_ms();
+            if nucleo::atualizacao::hora_de_conferir(atualizacao_conferida, agora) {
+                atualizacao_conferida = agora;
+                if catch_unwind(AssertUnwindSafe(|| crate::atualizar::buscar_se_devida(&app))).is_err() {
+                    log_debug!("worktimer: pânico na busca automática de atualização; seguindo");
+                }
+            }
             std::thread::sleep(INTERVALO);
         }
     });
@@ -374,8 +436,9 @@ mod testes {
     fn am(t: Ms, ocioso_ms: Ms) -> Amostra {
         Amostra { t, ocioso_ms, ..Default::default() }
     }
+    /// Acrescenta um nome ao transcript (ele só cresce; spec 012: o nome é lido para a frente).
     fn titulo(p: &Path, t: &str) {
-        std::fs::write(p, format!("{}\n", serde_json::json!({"type": "custom-title", "customTitle": t}))).unwrap();
+        linha(p, serde_json::json!({"type": "custom-title", "customTitle": t}));
     }
 
     #[test]
@@ -446,6 +509,35 @@ mod testes {
         assert!(!banco.contains(uuid) && !banco.contains("ana@"), "nem o id nem o e-mail inteiro");
     }
 
+    /// Spec 008: o laço lê as subpastas das pastas da pergunta de sessão nova fora da trava e guarda;
+    /// a tela é avisada quando o "vários projetos" muda, sem esperar outro evento.
+    #[test]
+    fn o_aviso_de_varios_projetos_vem_da_leitura_do_laco() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("fila").join("eventos.jsonl");
+        let mae = d.path().join("Projetos");
+        for p in ["site-novo", "app"] {
+            std::fs::create_dir_all(mae.join(p).join(".git")).unwrap();
+        }
+        let e = estado(h(9, 0));
+        linha(&f, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": mae}));
+        assert!(ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap());
+        let varios = |e: &Estado| trava(e).snapshot(h(9, 2)).unwrap().perguntas[0].pastas.iter().map(|x| x.varios).collect::<Vec<_>>();
+        assert_eq!(varios(&e), [true], "lida no mesmo ciclo da pergunta");
+        assert!(!ciclo(&e, &f, am(h(9, 1) + 35_000, 0)).unwrap(), "nada muda");
+        // um projeto saiu: relida depois de 1 min, e a tela é avisada
+        std::fs::remove_dir_all(mae.join("app")).unwrap();
+        assert!(!ciclo(&e, &f, am(h(9, 2), 0)).unwrap(), "antes de 1 min, não relê");
+        assert_eq!(varios(&e), [true]);
+        assert!(ciclo(&e, &f, am(h(9, 2) + 5_000, 0)).unwrap(), "relida: mudou");
+        assert_eq!(varios(&e), [false]);
+        // respondida a pergunta, a leitura da pasta é esquecida (nada mais a ler)
+        let id = trava(&e).motor.perguntas[0].0;
+        trava(&e).responder(id, "nao", h(9, 3)).unwrap();
+        ciclo(&e, &f, am(h(9, 3) + 5_000, 0)).unwrap();
+        assert!(trava(&e).pastas_a_ler(h(9, 10)).is_empty());
+    }
+
     #[test]
     fn ciclo_recomeca_se_a_fila_encolher() {
         let d = tempfile::tempdir().unwrap();
@@ -455,6 +547,130 @@ mod testes {
         linha(&f, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "D:\\Novo"}));
         ciclo(&e, &f, am(h(9, 2), 0)).unwrap();
         assert_eq!(trava(&e).motor.perguntas.len(), 1);
+    }
+
+    /// N09 (spec 007): uma linha com o instante fora do intervalo dava pânico dentro da trava; o
+    /// offset não andava, e a fila parava de vez (a mesma linha relida a cada ciclo). Vale para a
+    /// fila do Windows e para a de cada distro do WSL.
+    #[test]
+    fn evento_com_instante_absurdo_da_panico() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("win").join("eventos.jsonl");
+        let ubuntu = d.path().join("ubuntu").join("eventos.jsonl");
+        let e = estado(h(9, 0));
+        for (fila, cwd) in [(&f, "D:\\Novo"), (&ubuntu, "/home/u/proj")] {
+            for t in [Ms::MAX, Ms::MIN, h(9, 0) - 31 * 24 * 60 * 60_000, h(9, 0) + 6 * 60_000] {
+                linha(fila, serde_json::json!({"t": t, "evento": "UserPromptSubmit", "sessao": "x", "cwd": cwd}));
+            }
+        }
+        let filas = vec![("Ubuntu".to_string(), ubuntu.clone())];
+        assert!(!ciclo_com_wsl(&e, &f, &filas, am(h(9, 0), 0)).unwrap(), "puladas: nada muda");
+        let tam = |p: &Path| std::fs::metadata(p).unwrap().len();
+        {
+            let n = trava(&e);
+            assert!(n.motor.sessoes.is_empty());
+            assert_eq!(n.fila_offset, tam(&f), "o offset anda com as linhas ruins");
+            assert_eq!(n.banco.valor("fila_offset_wsl:Ubuntu").unwrap(), Some(tam(&ubuntu).to_string()));
+        }
+        // o ciclo seguinte lê a próxima linha normalmente (5 min à frente ainda vale)
+        linha(&f, serde_json::json!({"t": h(9, 1) + 5 * 60_000, "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "D:\\Novo"}));
+        linha(&ubuntu, serde_json::json!({"t": h(9, 1) - 29 * 24 * 60 * 60_000, "evento": "UserPromptSubmit", "sessao": "w1", "cwd": "/home/u/proj"}));
+        assert!(ciclo_com_wsl(&e, &f, &filas, am(h(9, 1), 0)).unwrap());
+        let n = trava(&e);
+        assert_eq!(n.motor.sessoes.keys().collect::<Vec<_>>(), ["t1", "w1"]);
+    }
+
+    /// N09 (spec 007): um evento um ano no futuro levava o dia do motor junto, e a virada real
+    /// seguinte não acontecia (o ▶ não parava à meia-noite).
+    #[test]
+    fn evento_no_futuro_leva_o_dia_do_motor() {
+        use nucleo::modelo::{MotivoFim, Origem};
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(23, 50));
+        let t = {
+            let mut n = trava(&e);
+            let t = n.banco.criar_timer(None, "Cliente F", "#a00").unwrap();
+            let mud = n.motor.play(t, h(23, 50));
+            n.aplicar(&mud).unwrap();
+            t
+        };
+        let ano = 365 * 24 * 60 * 60_000;
+        linha(&f, serde_json::json!({"t": h(23, 51) + ano, "evento": "UserPromptSubmit", "sessao": "s1", "cwd": "D:\\Novo"}));
+        ciclo(&e, &f, am(h(23, 51), 0)).unwrap();
+        let d17 = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        assert_eq!(trava(&e).motor.dia, d17, "o dia do motor fica");
+        assert!(trava(&e).motor.sessoes.is_empty());
+        // a virada real: o ▶ para à meia-noite
+        let meia_noite = ms_local(2026, 11, 18, 0, 0, F);
+        for t in [h(23, 55), h(23, 59), meia_noite + 5_000] {
+            ciclo(&e, &f, am(t, 0)).unwrap();
+        }
+        let n = trava(&e);
+        assert_eq!(n.motor.dia, d17.succ_opt().unwrap());
+        let tr = n.banco.trechos_entre(h(0, 0), meia_noite + 60_000).unwrap();
+        assert_eq!(
+            tr.iter().map(|x| (x.timer_id, x.origem, x.inicio, x.fim, x.motivo_fim)).collect::<Vec<_>>(),
+            [(Some(t), Origem::Manual, h(23, 50), Some(meia_noite), Some(MotivoFim::CorteDoDia))]
+        );
+    }
+
+    /// N12 (spec 007): depois de o relógio do Windows voltar, os eventos da sessão já vista eram
+    /// ignorados (mais velhos que o último evento dela) até o relógio alcançá-lo. O laço confere o
+    /// relógio antes da fila: o pedido escrito logo depois da volta já vale no mesmo ciclo.
+    #[test]
+    fn relogio_que_volta_aceita_os_eventos_do_mesmo_ciclo() {
+        use nucleo::modelo::{EstadoSessao, Origem};
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(12, 0));
+        let t = trava(&e).banco.criar_timer(None, "Projeto A", "#a00").unwrap();
+        trava(&e).criar_regra("C:\\p", t).unwrap();
+        // o relógio 3 h adiantado
+        for (min, ev) in [(0, "UserPromptSubmit"), (5, "Stop")] {
+            linha(&f, serde_json::json!({"t": h(12, min), "evento": ev, "sessao": "s1", "cwd": "C:\\p"}));
+        }
+        ciclo(&e, &f, am(h(12, 5) + 5_000, 0)).unwrap();
+        // o relógio volta: o pedido escrito logo antes do ciclo
+        linha(&f, serde_json::json!({"t": h(9, 6), "evento": "UserPromptSubmit", "sessao": "s1", "cwd": "C:\\p"}));
+        ciclo(&e, &f, am(h(9, 6) + 5_000, 0)).unwrap();
+        {
+            let n = trava(&e);
+            assert_eq!(n.motor.sessoes["s1"].estado, EstadoSessao::Trabalhando);
+            let abertos = n.banco.abertos().unwrap();
+            assert_eq!(abertos.iter().map(|x| (x.origem, x.inicio)).collect::<Vec<_>>(), [(Origem::Claude, h(9, 6))]);
+        }
+        linha(&f, serde_json::json!({"t": h(9, 12), "evento": "Stop", "sessao": "s1", "cwd": "C:\\p"}));
+        ciclo(&e, &f, am(h(9, 12) + 5_000, 0)).unwrap();
+        let n = trava(&e);
+        assert!(n.banco.abertos().unwrap().is_empty());
+        let tr = n.banco.trechos_entre(h(9, 0), h(9, 30)).unwrap();
+        assert_eq!(tr.iter().map(|x| (x.inicio, x.fim)).collect::<Vec<_>>(), [(h(9, 6), Some(h(9, 12)))]);
+    }
+
+    /// Revisão I1 (spec 007): o turno que começou com o relógio adiantado fechava, depois da
+    /// volta, com duração zero. No banco ficam os dois pedaços: até a volta e depois dela.
+    #[test]
+    fn relogio_que_volta_no_meio_do_turno_conta_os_dois_pedacos() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(12, 0));
+        let t = trava(&e).banco.criar_timer(None, "Projeto A", "#a00").unwrap();
+        trava(&e).criar_regra("C:\\p", t).unwrap();
+        // o relógio 3 h adiantado: o turno às "12:01"
+        linha(&f, serde_json::json!({"t": h(12, 1), "evento": "UserPromptSubmit", "sessao": "s1", "cwd": "C:\\p"}));
+        ciclo(&e, &f, am(h(12, 1) + 5_000, 0)).unwrap();
+        ciclo(&e, &f, am(h(12, 3), 0)).unwrap();
+        // o relógio volta para as 09:03; um comando às 09:11 e o Stop às 09:20
+        ciclo(&e, &f, am(h(9, 3), 0)).unwrap();
+        for (min, ev) in [(11, "PostToolUse"), (20, "Stop")] {
+            linha(&f, serde_json::json!({"t": h(9, min), "evento": ev, "sessao": "s1", "cwd": "C:\\p"}));
+            ciclo(&e, &f, am(h(9, min) + 5_000, 0)).unwrap();
+        }
+        let n = trava(&e);
+        assert!(n.banco.abertos().unwrap().is_empty());
+        let tr = n.banco.trechos_entre(h(9, 0), h(13, 0)).unwrap();
+        assert_eq!(tr.iter().map(|x| (x.inicio, x.fim)).collect::<Vec<_>>(), [(h(9, 3), Some(h(9, 20))), (h(12, 1), Some(h(12, 3)))]);
     }
 
     #[test]
@@ -722,7 +938,7 @@ mod testes {
             let mut n = trava(&e);
             let mut cfg = n.banco.config_app().unwrap();
             cfg.pastas_ignoradas = vec![r"\\wsl$\Ubuntu\home\u\pessoal".into()];
-            n.salvar_config(&cfg, &d.path().join("hook.json")).unwrap();
+            n.salvar_config(&cfg, &d.path().join("hook.json"), h(9, 0)).unwrap();
         }
         linha(&ubuntu, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "w1", "cwd": "/home/u/proj/api", "origem": "cli"}));
         // a defesa em dobro: o hook.json da distro estava velho e deixou passar a pasta ignorada
@@ -757,12 +973,12 @@ mod testes {
         assert!(trava(&e).distro_quente("Ubuntu", quente) && trava(&e).distro_quente("Debian", quente));
         assert!(!trava(&e).distro_quente("Kali", quente), "sem evento nenhum");
         linha(&ubuntu, serde_json::json!({"t": h(9, 7), "evento": "Stop", "sessao": "w1", "cwd": "/home/u/proj/api", "origem": "cli"}));
-        assert!(trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu).unwrap());
+        assert!(trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu, h(9, 7)).unwrap());
         assert_eq!(trava(&e).motor.sessoes["w1"].estado, nucleo::modelo::EstadoSessao::EsperandoVoce);
         assert!(trava(&e).distro_quente("Ubuntu", quente));
         linha(&ubuntu, serde_json::json!({"t": h(9, 8), "evento": "SessionEnd", "sessao": "w1", "cwd": "/home/u/proj/api", "origem": "cli"}));
-        trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu).unwrap();
+        trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu, h(9, 8)).unwrap();
         assert!(!trava(&e).distro_quente("Ubuntu", quente), "depois do fim da sessão, não");
-        assert!(!trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu).unwrap(), "nada novo");
+        assert!(!trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu, h(9, 9)).unwrap(), "nada novo");
     }
 }

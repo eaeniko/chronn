@@ -3,13 +3,17 @@
 // ("Painel ▾"), e a navegação pelas setas nos menus pequenos.
 import { esc } from './componentes.js';
 import { TEXTOS } from './textos.js';
+import { icone } from './icones.js';
 
-/** As telas do menu, na ordem (o rótulo no idioma de agora). `atalho`: a tecla, se houver (hoje nenhuma tem). */
+/**
+ * As telas do menu, na ordem (o rótulo no idioma de agora). `atalho`: a tecla, se houver (hoje
+ * nenhuma tem). `icone`: o das 4 visões no conjunto (spec 017, US 017.4).
+ */
 export const ITENS_DAS_TELAS = [
-  { id: 'painel', get rotulo() { return TEXTOS.telaPainel; }, atalho: null },
-  { id: 'foco', get rotulo() { return TEXTOS.telaFoco; }, atalho: null },
-  { id: 'cartoes', get rotulo() { return TEXTOS.telaCartoes; }, atalho: null },
-  { id: 'linha', get rotulo() { return TEXTOS.linhaDoTempo; }, atalho: null },
+  { id: 'painel', get rotulo() { return TEXTOS.telaPainel; }, atalho: null, icone: 'lista' },
+  { id: 'foco', get rotulo() { return TEXTOS.telaFoco; }, atalho: null, icone: 'foco' },
+  { id: 'cartoes', get rotulo() { return TEXTOS.telaCartoes; }, atalho: null, icone: 'grade' },
+  { id: 'linha', get rotulo() { return TEXTOS.linhaDoTempo; }, atalho: null, icone: 'linha' },
 ];
 
 /** O nome da tela no botão do menu (nos Ajustes, "Ajustes"). */
@@ -18,12 +22,12 @@ export function rotuloDaTela(visao) {
   return (ITENS_DAS_TELAS.find((t) => t.id === visao) ?? ITENS_DAS_TELAS[0]).rotulo;
 }
 
-/** O menu das telas, com a atual marcada (✓ e `aria-checked`). */
+/** O menu das telas, com a atual marcada (o `ok` e `aria-checked`) e o ícone de cada uma. */
 export function htmlDoMenuTelas(visao) {
   const itens = ITENS_DAS_TELAS.map((t) => {
     const on = t.id === visao;
     const atalho = t.atalho ? `<kbd>${esc(t.atalho)}</kbd>` : '';
-    return `<button type="button" role="menuitemradio" aria-checked="${on}" data-visao="${t.id}"${on ? ' class="on"' : ''}><span class="mt-ok" aria-hidden="true">${on ? '✓' : ''}</span><span class="mt-nome">${esc(t.rotulo)}</span>${atalho}</button>`;
+    return `<button type="button" role="menuitemradio" aria-checked="${on}" data-visao="${t.id}"${on ? ' class="on"' : ''}><span class="mt-ok" aria-hidden="true">${on ? icone('ok') : ''}</span>${icone(t.icone)}<span class="mt-nome">${esc(t.rotulo)}</span>${atalho}</button>`;
   }).join('');
   return `<div class="menu-ajuda menu-telas" role="menu" aria-label="${esc(TEXTOS.telasRotulo)}">${itens}</div>`;
 }

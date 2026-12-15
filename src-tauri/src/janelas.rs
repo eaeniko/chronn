@@ -281,9 +281,14 @@ pub fn principal_na_partida(so_bandeja: bool, primeiro_uso: bool) -> bool {
     !so_bandeja || primeiro_uso
 }
 pub const DOCK: &str = "dock";
-/// Dock expandido: tamanho padrão e mínimo (lógicos).
-pub const EXPANDIDO_PADRAO: (f64, f64) = (320.0, 420.0);
-pub const EXPANDIDO_MIN: (f64, f64) = (280.0, 240.0);
+/// Dock expandido: tamanho padrão e mínimo (lógicos). Spec 018: a fonte da interface passou de 13
+/// para 14 px e os botões das linhas de 22 para 28; o padrão cresceu de 320×420 para 360×450 (o
+/// nome do timer tem na linha o espaço que tinha antes) e o mínimo, de 280×240 para 340×260 (a
+/// linha mais estreita em que o nome e a etiqueta guardam os 3.5em deles, com a barra de rolagem).
+pub const EXPANDIDO_PADRAO: (f64, f64) = (360.0, 450.0);
+pub const EXPANDIDO_MIN: (f64, f64) = (340.0, 260.0);
+/// O padrão de antes da spec 018: salvo assim, é o padrão que ficou gravado, não uma escolha.
+const EXPANDIDO_ANTIGO: (f64, f64) = (320.0, 420.0);
 /// Dock recolhido antes de a página medir o conteúdo (lógico).
 pub const RECOLHIDO_INICIAL: (f64, f64) = (240.0, 46.0);
 /// Distância da borda da tela quando não há posição salva (lógica).
@@ -864,13 +869,32 @@ pub fn lado_do_dock(app: &AppHandle) -> Lado {
 }
 
 /// O tamanho do expandido (físico) na escala dada: o salvo em pixels lógicos (spec 005); o de
-/// antes, já físico; ou o padrão.
+/// antes, já físico; ou o padrão. O salvo passa antes pelo `expandido_na_escala_rem`.
 fn tamanho_expandido(cfg: &ConfigApp, escala: f64) -> (i32, i32) {
     match (cfg.dock_larg_l, cfg.dock_alt_l, cfg.dock_larg, cfg.dock_alt) {
-        (Some(w), Some(h), _, _) if w > 0.0 && h > 0.0 => fisico((w, h), escala),
-        (_, _, Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
+        (Some(w), Some(h), _, _) if w > 0.0 && h > 0.0 => fisico(expandido_na_escala_rem((w, h)), escala),
+        (_, _, Some(w), Some(h)) if w > 0 && h > 0 => {
+            // o de antes fica como está, físico, a não ser que a spec 018 o mude
+            let logico = (w as f64 / escala, h as f64 / escala);
+            let novo = expandido_na_escala_rem(logico);
+            if novo == logico { (w, h) } else { fisico(novo, escala) }
+        }
         _ => fisico(EXPANDIDO_PADRAO, escala),
     }
+}
+
+/// Spec 018: o tamanho lógico salvo do expandido, na escala em rem. O `guardar_escolha_dock` grava
+/// o tamanho a cada arrasto do expandido, mesmo sem a pessoa redimensionar: salvo no padrão antigo
+/// (320×420, com folga para o arredondamento da escala), abre no padrão novo. Mais estreito que o
+/// mínimo novo, em que a linha não cabe mais, ganha a largura do padrão e guarda a altura escolhida.
+/// Os outros ficam como a pessoa escolheu (a altura, no mínimo a do mínimo novo).
+fn expandido_na_escala_rem((w, h): (f64, f64)) -> (f64, f64) {
+    let perto = |a: f64, b: f64| (a - b).abs() < 0.5;
+    if perto(w, EXPANDIDO_ANTIGO.0) && perto(h, EXPANDIDO_ANTIGO.1) {
+        return EXPANDIDO_PADRAO;
+    }
+    let w = if w < EXPANDIDO_MIN.0 { EXPANDIDO_PADRAO.0 } else { w };
+    (w, h.max(EXPANDIDO_MIN.1))
 }
 
 /// O último retângulo que o app pediu ao dock: o `Moved` desse pedido não é da pessoa (US 005.3).
@@ -984,7 +1008,7 @@ pub fn restaurar_dock(app: &AppHandle, cfg: &ConfigApp) {
     aplicar_dock(app);
 }
 
-/// Troca a etapa. Expandido: o tamanho salvo (ou 320×420). Recolhido: o tamanho chega
+/// Troca a etapa. Expandido: o tamanho salvo (na escala em rem) ou o padrão. Recolhido: o tamanho chega
 /// depois, pelo `ajustar_recolhido`, quando a página mede o conteúdo.
 pub fn mudar_etapa(app: &AppHandle, cfg: &ConfigApp) -> Lado {
     let Some(d) = dock(app) else { return Lado::default() };
@@ -2219,19 +2243,47 @@ mod testes {
         // sem escolha, nunca "fora"
         assert!(!abertura(&ConfigApp::default(), &ms).1);
         // o expandido no M2: o tamanho lógico salvo, na escala de lá
-        let exp = ConfigApp { dock_expandido: true, dock_larg_l: Some(320.0), dock_alt_l: Some(420.0), ..cfg.clone() };
+        let exp = ConfigApp { dock_expandido: true, dock_larg_l: Some(400.0), dock_alt_l: Some(500.0), ..cfg.clone() };
         let r = abertura(&exp, &ms).0;
-        assert_eq!((r.w, r.h), (400, 525));
+        assert_eq!((r.w, r.h), (500, 625));
+        // spec 018: salvo no padrão de antes (320×420), abre no padrão novo, 360×450, a 125%
+        let antigo = ConfigApp { dock_larg_l: Some(320.0), dock_alt_l: Some(420.0), ..exp };
+        let r = abertura(&antigo, &ms).0;
+        assert_eq!((r.w, r.h), (450, 563));
     }
 
     #[test]
     fn tamanho_do_expandido_logico_ou_de_antes() {
         let c = ConfigApp::default();
-        assert_eq!(tamanho_expandido(&c, 1.5), (480, 630), "o padrão, na escala");
-        let antes = ConfigApp { dock_larg: Some(500), dock_alt: Some(600), ..c.clone() };
-        assert_eq!(tamanho_expandido(&antes, 1.5), (500, 600), "o de antes já é físico");
-        let novo = ConfigApp { dock_larg_l: Some(330.0), dock_alt_l: Some(450.0), ..antes };
-        assert_eq!(tamanho_expandido(&novo, 1.5), (495, 675), "o lógico vale primeiro");
+        assert_eq!(tamanho_expandido(&c, 1.5), (540, 675), "o padrão, na escala");
+        let antes = ConfigApp { dock_larg: Some(600), dock_alt: Some(700), ..c.clone() };
+        assert_eq!(tamanho_expandido(&antes, 1.5), (600, 700), "o de antes já é físico");
+        let novo = ConfigApp { dock_larg_l: Some(380.0), dock_alt_l: Some(450.0), ..antes };
+        assert_eq!(tamanho_expandido(&novo, 1.5), (570, 675), "o lógico vale primeiro");
+    }
+
+    #[test]
+    fn expandido_salvo_antes_da_escala_rem() {
+        let logico = |w: f64, h: f64| ConfigApp { dock_larg_l: Some(w), dock_alt_l: Some(h), ..ConfigApp::default() };
+        let fisico_antes = |w: i32, h: i32| ConfigApp { dock_larg: Some(w), dock_alt: Some(h), ..ConfigApp::default() };
+        // o padrão de antes, gravado no arrastar, abre no padrão novo (a 100% e a 150%)
+        assert_eq!(tamanho_expandido(&logico(320.0, 420.0), 1.0), (360, 450));
+        assert_eq!(tamanho_expandido(&logico(320.0, 420.0), 1.5), (540, 675));
+        // gravado a 110%, o 352×462 físico vira 319,99…×419,99… lógicos: também é o padrão antigo
+        assert_eq!(tamanho_expandido(&logico(352.0 / 1.1, 462.0 / 1.1), 1.1), (396, 495));
+        // o físico de antes da spec 005, no padrão antigo a 150%
+        assert_eq!(tamanho_expandido(&fisico_antes(480, 630), 1.5), (540, 675));
+        // mais estreito que o mínimo novo (a linha não cabe): a largura do padrão, a altura escolhida
+        assert_eq!(tamanho_expandido(&logico(300.0, 600.0), 1.0), (360, 600));
+        assert_eq!(tamanho_expandido(&logico(280.0, 240.0), 1.0), (360, 260), "a altura, no mínimo novo");
+        assert_eq!(tamanho_expandido(&fisico_antes(450, 600), 1.5), (540, 600));
+        // a escolha que cabe fica como está, mesmo abaixo do padrão
+        assert_eq!(tamanho_expandido(&logico(345.0, 500.0), 1.0), (345, 500));
+        assert_eq!(tamanho_expandido(&logico(320.0, 600.0), 1.0), (360, 600), "só a largura de antes não basta");
+        assert_eq!(tamanho_expandido(&logico(500.0, 300.0), 1.25), (625, 375));
+        assert_eq!(tamanho_expandido(&fisico_antes(600, 700), 1.5), (600, 700));
+        // o padrão novo cabe no mínimo da janela
+        assert!(EXPANDIDO_MIN.0 <= EXPANDIDO_PADRAO.0 && EXPANDIDO_MIN.1 <= EXPANDIDO_PADRAO.1);
     }
 
     #[test]

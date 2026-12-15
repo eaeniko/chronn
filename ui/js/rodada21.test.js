@@ -87,7 +87,7 @@ test('rodada 21 §1: o menu ⋯ do grupo; com um espaço só, sem "Mover para ou
   const so = umEspaco();
   assert.deepEqual(itensDoMenuGrupo(so, so.grupos[1]).map((i) => i.id), ['renomear', 'editar', 'arquivar', 'apagar']);
   // o ⋯ fica no cabeçalho do grupo (não no "Sem grupo") e chama o menu
-  assert.match(cabecalhoGrupo(casa, AGORA, true), /<button class="ge" data-acao="menu-grupo" data-grupo="200" title="Mais" aria-label="Mais: Casa" aria-haspopup="menu" aria-expanded="false">⋯<\/button>/);
+  assert.match(cabecalhoGrupo(casa, AGORA, true), /<button class="ge" data-acao="menu-grupo" data-grupo="200" title="Mais" aria-label="Mais: Casa" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.doesNotMatch(cabecalhoGrupo(s.grupos[2], AGORA, true), /menu-grupo/);
   const p = fonte('painel.js');
   assert.match(p, /case 'menu-grupo':\s*alternarMenuGrupo\(alvo, grupoId\);/);
@@ -99,7 +99,7 @@ test('rodada 21 §1: o ⋯ do cartão e o "Mover para…" do timer, por espaço;
   const leitura = s.grupos[2].timers[0];
   assert.deepEqual(ITENS_DO_MENU_TIMER.map((i) => i.rotulo), ['Editar', 'Mover para…', 'Arquivar…', 'Apagar…']);
   assert.match(htmlDoMenuTimer(leitura), /data-mt="mover" data-timer="12">Mover para…/);
-  assert.match(cartaoTimer(leitura, AGORA, false), /<button class="km" data-acao="menu-timer" data-timer="12" title="Mais"[^>]*>⋯<\/button>/);
+  assert.match(cartaoTimer(leitura, AGORA, false), /<button class="km" data-acao="menu-timer" data-timer="12" title="Mais"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.match(fonte('cartoes.js'), /\$\{botaoMenuTimer\(timer\)\}/);
   // os destinos: por espaço, os grupos e o "Sem grupo" de cada um; onde ele está, desabilitado
   assert.deepEqual(
@@ -159,13 +159,16 @@ test('rodada 21 §2: o cabeçalho em duas linhas, com o "+ Novo" principal (a or
   assert.match(INDEX, /<button class="novo principal" id="bt-novo"/);
   assert.doesNotMatch(INDEX, /bt-tema|data-acao="tema"/);
   const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
-  assert.match(css, /\.novo\.principal \{[^}]*background: var\(--acento\); color: #fff;/);
+  // spec 017: o principal é neutro, com o rótulo no --ac-on
+  assert.match(css, /\.novo\.principal \{[^}]*background: var\(--acento\); color: var\(--ac-on\);/);
   assert.match(css, /\.top-l2 \{[^}]*border-top: 1px solid var\(--ln\);/);
-  // o total é o maior texto do cabeçalho
-  const px = (sel) => Number(css.match(new RegExp(`${sel} \\{[^}]*font-size: (\\d+)px`))[1]);
+  // o total é o maior texto do cabeçalho (spec 018: os tamanhos são tokens em rem do tema.css)
+  const tema = readFileSync(new URL('../css/tema.css', import.meta.url), 'utf8');
+  const rem = (token) => Number(tema.match(new RegExp(`${token}: ([\\d.]+)rem;`))[1]);
+  const px = (sel) => 16 * rem(css.match(new RegExp(`${sel} \\{[^}]*font-size: var\\((--f-\\d+)\\)`))[1]);
   assert.ok(px('\\.day b') > px('\\.logo') && px('\\.day b') > px('\\.novo'), 'o total é o maior');
   // sem espaço, as ações da linha 2 viram ícones antes de a linha quebrar (o "+ Novo" mantém o texto)
-  assert.match(css, /\.top\.compacta \.acao \{ width: 30px;[^}]*\}\s*\.top\.compacta \.acao \.rot \{ display: none; \}/);
+  assert.match(css, /\.top\.compacta \.acao \{ width: 1\.875rem;[^}]*\}\s*\.top\.compacta \.acao \.rot \{ display: none; \}/);
   assert.doesNotMatch(css, /\.novo[^{]*\.rot|compacta \.novo|l1-[a-z-]+ \.novo/);
   assert.match(fonte('painel.js'), /if \(acoes\.offsetTop > telas\.offsetTop \+ 4\) top\.classList\.add\('compacta'\);/);
   // cada ação tem o texto na dica (o ícone sozinho continua dizendo o que faz)
@@ -211,11 +214,11 @@ test('rodada 21 §2: os alvos do tour, dos mini-tours e das dicas existem no cab
 test('rodada 21 §3: a linha do tempo do Painel recolhe, lembra e desliga', () => {
   const s = snapDe();
   const aberta = secaoLinhaDoPainel(s.grupos, 0, AGORA, { mostrar: true, aberta: true });
-  assert.match(aberta, /^<section class="grp lt-painel">\s*<div class="gh"><button class="gd" data-acao="dobrar" data-grupo="linha-do-tempo" aria-expanded="true"><span class="fd" aria-hidden="true">▾<\/span><b>Linha do tempo<\/b><\/button><\/div>\s*<div class="tl">/);
+  assert.match(aberta, /^<section class="grp lt-painel">\s*<div class="gh"><button class="gd" data-acao="dobrar" data-grupo="linha-do-tempo" aria-expanded="true"><span class="fd" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="seta">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/span><b>Linha do tempo<\/b><\/button><\/div>\s*<div class="tl">/);
   // recolhida: só o cabeçalho, com a seta dos grupos
   const fechada = secaoLinhaDoPainel(s.grupos, 0, AGORA, { mostrar: true, aberta: false });
   assert.match(fechada, /class="grp lt-painel fechado"/);
-  assert.match(fechada, /aria-expanded="false"><span class="fd" aria-hidden="true">▸<\/span>/);
+  assert.match(fechada, /aria-expanded="false"><span class="fd" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="setaDir">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/span>/);
   assert.doesNotMatch(fechada, /class="tl"/);
   // desligada em Ajustes → Painel: nada
   assert.equal(secaoLinhaDoPainel(s.grupos, 0, AGORA, { mostrar: false, aberta: true }), '');

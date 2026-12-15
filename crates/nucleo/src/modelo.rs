@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::tempo::Ms;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Origem {
     Manual,
     Claude,
@@ -361,17 +361,30 @@ pub struct TrechoAberto {
     pub atividade_id: i64,
 }
 
+impl TrechoAberto {
+    /// O par pelo qual o banco acha a linha aberta (spec 007).
+    pub fn par(&self) -> ParAberto {
+        match &self.sessao_id {
+            Some(s) => ParAberto::Sessao { sessao_id: s.clone(), origem: self.origem },
+            None => ParAberto::Timer { timer_id: self.timer_id, origem: self.origem },
+        }
+    }
+}
+
+/// O par de um trecho aberto (spec 007), o mesmo do `Fechou` no banco: o trecho de sessão (Claude,
+/// leitura) pela sessão e a origem, sem o timer; o ▶ (sem sessão) pelo timer e a origem.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ParAberto {
+    Sessao { sessao_id: String, origem: Origem },
+    Timer { timer_id: Option<i64>, origem: Origem },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Pergunta {
-    /// `pasta_mae`: a pasta (a raiz do projeto) tem vários projetos dentro, conferido uma vez,
-    /// quando a pergunta nasce (revisão da rodada 15: o snapshot não lê o disco).
-    SessaoNova {
-        sessao_id: String,
-        cwd: String,
-        sugestao: String,
-        #[serde(default)]
-        pasta_mae: bool,
-    },
+    /// A sessão sem timer: "Em qual timer contar?". O aviso "vários projetos" das pastas dela é
+    /// conferido quando o estado é montado (`snapshot`: a regra (a) e a leitura do laço, spec 008),
+    /// não aqui.
+    SessaoNova { sessao_id: String, cwd: String, sugestao: String },
     /// Conversa nova numa pasta com regra (rodada 15): ela já conta no timer da regra, e o dock
     /// pergunta se está certo ("Certo", "Outro timer…", "+ Novo timer…").
     ConversaNova { sessao_id: String, cwd: String, timer_id: i64 },
@@ -398,10 +411,16 @@ pub enum Resposta {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Mudanca {
     Abriu { timer_id: Option<i64>, sessao_id: Option<String>, origem: Origem, inicio: Ms, atividade_id: i64 },
+    /// No banco, o aberto de uma sessão fecha pela sessão e a origem, sem o timer (spec 007); o
+    /// sem sessão (o ▶), pelo timer.
     Fechou { timer_id: Option<i64>, sessao_id: Option<String>, origem: Origem, fim: Ms, motivo: MotivoFim },
+    /// Fecha uma linha aberta só: a do par (como no `Fechou`) que começou em `inicio` (spec 007,
+    /// os consertos de duas linhas abertas do mesmo par, sobra de erro). A outra linha do par fica.
+    FechouLinha { timer_id: Option<i64>, sessao_id: Option<String>, origem: Origem, inicio: Ms, fim: Ms, motivo: MotivoFim },
     Reatribuir { sessao_id: String, timer_id: Option<i64> },
     /// Como `Reatribuir`, mas só os trechos que começam em `desde` ou depois (a herança: os dias
-    /// anteriores nunca mudam de timer sozinhos, podem já ter sido lançados).
+    /// anteriores nunca mudam de timer sozinhos, podem já ter sido lançados), e os abertos da
+    /// sessão, como no motor (spec 007).
     ReatribuirDesde { sessao_id: String, timer_id: i64, desde: Ms },
     Sessao(Sessao),
     Pergunta(u64, Pergunta),

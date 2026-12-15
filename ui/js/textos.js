@@ -347,12 +347,12 @@ const PT = {
   },
   dicaLembretePausado: (nome) => `${nome}: pausado. ▶ para retomar.`,
   dicaLembreteSegundoPlano: (nome) =>
-    `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ■ para encerrar.`,
+    `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ▶ para ligar o timer, ou ■ para encerrar.`,
   /** Spec 035: a dica da etiqueta "tarefa rodando" (até o teto da tarefa, ou até o turno que ela acordou). */
   dicaTarefa: (desde, ate) =>
     `Uma tarefa do Claude em segundo plano segue rodando desde ${desde}. Conta até ela terminar, no máximo até ${ate}.`,
   dicaTarefaAcabou: (desde) => `Uma tarefa do Claude em segundo plano rodou desde ${desde}. Conta até o Claude responder a ela.`,
-  dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na conversa, ou ■ para encerrar.`,
+  dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na conversa, ▶ para ligar o timer, ou ■ para encerrar.`,
   // ---- cartoes.js e foco.js ----
   destinoCard: (r) => `card: ${r}`,
   destinoCardPadrao: (r) => `card padrão: ${r}`,
@@ -532,7 +532,6 @@ const PT = {
   nomeDaAtividade: 'Nome da atividade',
   acrescentarAtividade: '+ Acrescentar atividade',
   secoesRotulo: 'Seções dos ajustes',
-  voltar: '← Voltar',
   ajustesTitulo: 'Ajustes',
   salvo: 'Salvo',
   botoesDock: 'Botões do dock',
@@ -549,11 +548,11 @@ const PT = {
     ['cor', 'Cor do espaço'],
   ],
   dockEspacoDica:
-    'Só o timer: um ponto na cor do timer, e o espaço na dica dele. Espaço em texto: o nome do espaço antes do que o timer está fazendo. Cor do espaço: o ponto na cor do espaço. Só faz diferença com 2 ou mais espaços; com um só, as três ficam iguais a "Só o timer". O dock expandido não muda.',
+    'Só o timer: um ponto na cor do timer, e o espaço na dica dele. Espaço em texto: o nome do espaço em cima do nome do timer. Cor do espaço: o ponto na cor do espaço. Só faz diferença com 2 ou mais espaços; com um só, as três ficam iguais a "Só o timer". O dock expandido não muda.',
   dockEspacoPrevia: { timer: 'Relatório', espaco: 'Pessoal' },
   dicaPontoEspaco: (timer, espaco) => `${timer} · espaço ${espaco}`,
   esperaSecaoDica:
-    'Quanto tempo o "esperando você" fica à vista depois que o Claude termina (ou "segundo plano", com uma tarefa ainda rodando), e quanto tempo o timer pausado fica no dock recolhido, com o ▶ para retomar. Só a tela muda: a contagem do tempo segue igual.',
+    'Quanto tempo o "esperando você" fica à vista depois que o Claude termina (ou "segundo plano", com uma tarefa ainda rodando), com o ▶ e o ■ no dock recolhido, e quanto tempo o timer pausado fica no dock recolhido, com o ▶ para retomar. Só a tela muda: a contagem do tempo segue igual.',
   iniciarComWindows: 'Iniciar com o Windows',
   naoDeuLerEstadoAtual: 'Não deu para ler o estado atual.',
   abreNaBandeja: (app) => `O ${app} abre na bandeja quando você entra no Windows.`,
@@ -1307,10 +1306,10 @@ const EN = {
   },
   dicaLembretePausado: (nome) => `${nome}: paused. ▶ to resume.`,
   dicaLembreteSegundoPlano: (nome) =>
-    `${nome}: a background task is still running; Claude continues when it finishes. ■ to end.`,
+    `${nome}: a background task is still running; Claude continues when it finishes. ▶ to start the timer, or ■ to end.`,
   dicaTarefa: (desde, ate) => `A Claude background task has been running since ${desde}. It counts until it ends, at most until ${ate}.`,
   dicaTarefaAcabou: (desde) => `A Claude background task ran from ${desde}. It counts until Claude answers it.`,
-  dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the conversation, or ■ to end.`,
+  dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the conversation, ▶ to start the timer, or ■ to end.`,
   // ---- cartoes.js and foco.js ----
   destinoCard: (r) => `Zoho card: ${r}`,
   destinoCardPadrao: (r) => `default Zoho card: ${r}`,
@@ -1487,7 +1486,6 @@ const EN = {
   nomeDaAtividade: 'Activity name',
   acrescentarAtividade: '+ Add activity',
   secoesRotulo: 'Settings sections',
-  voltar: '← Back',
   ajustesTitulo: 'Settings',
   salvo: 'Saved',
   botoesDock: 'Dock buttons',
@@ -1504,11 +1502,11 @@ const EN = {
     ['cor', 'Space color'],
   ],
   dockEspacoDica:
-    'Timer only: one dot in the timer’s color, with the space in its tooltip. Space as text: the space name before what the timer is doing. Space color: the dot in the space’s color. Only matters with 2 or more spaces; with just one, all three look like “Timer only”. The expanded dock doesn’t change.',
+    'Timer only: one dot in the timer’s color, with the space in its tooltip. Space as text: the space name above the timer name. Space color: the dot in the space’s color. Only matters with 2 or more spaces; with just one, all three look like “Timer only”. The expanded dock doesn’t change.',
   dockEspacoPrevia: { timer: 'Report', espaco: 'Personal' },
   dicaPontoEspaco: (timer, espaco) => `${timer} · space ${espaco}`,
   esperaSecaoDica:
-    'How long “waiting for you” stays visible after Claude finishes (or “background”, with a task still running), and how long a paused timer stays on the collapsed dock, with ▶ to resume. Only the screen changes: time counting stays the same.',
+    'How long “waiting for you” stays visible after Claude finishes (or “background”, with a task still running), with ▶ and ■ on the collapsed dock, and how long a paused timer stays on the collapsed dock, with ▶ to resume. Only the screen changes: time counting stays the same.',
   iniciarComWindows: 'Start with Windows',
   naoDeuLerEstadoAtual: 'Couldn’t read the current state.',
   abreNaBandeja: (app) => `${app} opens in the tray when you sign in to Windows.`,

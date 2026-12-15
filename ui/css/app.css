@@ -5,13 +5,13 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg);
   color: var(--tx);
-  font: 13px/1.35 var(--fonte);
+  font: var(--f-14)/1.35 var(--fonte);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button:focus-visible, .k:focus-visible { outline: 2px solid color-mix(in srgb, var(--acento) 70%, transparent); outline-offset: 2px; }
+button:focus-visible, .k:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 h5 { margin: 0; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 svg { display: block; fill: currentColor; }
@@ -19,8 +19,8 @@ svg { display: block; fill: currentColor; }
 /* Rodando: bolinha acesa com um anel fixo. Nada de animação contínua (um pulso infinito
    redesenhava a tela a 60 fps e gastava GPU num app de timer). */
 
-/* cor do timer usada como texto (escurecida no tema claro) */
-[style*="--c"] { --ct: color-mix(in srgb, var(--c), #000 var(--texto-cor)); }
+/* spec 017: a cor do timer não vira texto (nas cores claras o contraste não fecha, D14). O texto é
+   neutro; a cor fica no ponto, no botão aceso e na borda do cartão aceso */
 
 .app { height: 100vh; display: flex; flex-direction: column; }
 
@@ -33,16 +33,16 @@ svg { display: block; fill: currentColor; }
    direita, em texto fantasma, o ponto verde com "N rodando", Pausar tudo e Zerar todos.
    Sem lugar: na linha 2 as ações viram ícones (com a dica) antes de quebrar; na linha 1 o "em
    breve" sai antes de tudo. O "+ Novo" mantém sempre o texto. */
-.top { flex-shrink: 0; padding: 0 24px; border-bottom: 1px solid var(--ln); }
+.top { flex-shrink: 0; padding: 0 var(--e-5); border-bottom: 1px solid var(--ln); }
 /* o nome, os botões e o número do total na mesma linha do meio (a data fica por cima do total,
    fora da conta) */
-.top-l1 { display: flex; align-items: center; min-height: 64px; padding: 20px 0 12px; }
+.top-l1 { display: flex; align-items: center; min-height: 4rem; padding: var(--e-borda) 0 var(--e-3); }
 .top-l1 > * { flex-shrink: 0; }
 .top-l2 {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 44px; padding: 5px 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); min-height: 2.75rem; padding: var(--e-1) 0;
   border-top: 1px solid var(--ln);
 }
-.logo { font-weight: 650; font-size: 15px; display: flex; align-items: center; gap: 9px; letter-spacing: -.01em; margin-right: 30px; }
+.logo { font-weight: 650; font-size: var(--f-16); display: flex; align-items: center; gap: var(--e-2); letter-spacing: -.01em; margin-right: var(--e-6); }
 /* o sinal do Chronn (spec 017, US 017.3): o ícone G "Ilha", o mesmo da barra de tarefas, no desenho
    de 20 px (`scripts/icones.py`; as bordas retas em pixel inteiro a 100%, e nítido como vetor nas outras escalas). Vale também na tela Sobre. */
 .logo b {
@@ -50,446 +50,467 @@ svg { display: block; fill: currentColor; }
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23303035'/%3E%3Cstop offset='1' stop-color='%23151517'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='20' height='20' rx='4.5' fill='url(%23g)'/%3E%3Crect x='2' y='6' width='16' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='6' cy='10' r='2.1' fill='%23ff6b4a'/%3E%3Crect x='10' y='9' width='5' height='2' rx='1' fill='%231c1c1f'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
 /* os botões de criar: a mesma altura, ícone + texto */
-.l1-criar { display: flex; align-items: center; gap: 10px; }
-.bi { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.l1-criar { display: flex; align-items: center; gap: var(--e-2); }
 .novo {
-  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px 0 13px; border-radius: 10px;
-  font-size: 14px; font-weight: 650; color: var(--tx); background: var(--btn); white-space: nowrap; transition: background .15s, filter .15s;
+  display: inline-flex; align-items: center; gap: var(--e-2); height: 2.25rem; padding: 0 var(--e-4) 0 var(--e-3); border-radius: var(--r-md);
+  font-size: var(--f-14); font-weight: 650; color: var(--tx); background: var(--btn); white-space: nowrap; transition: background .15s, filter .15s;
 }
-.novo.principal {
-  background: var(--acento); color: #fff;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .18) inset, 0 4px 14px color-mix(in srgb, var(--acento) 30%, transparent);
-}
-.novo.principal:hover, .novo.principal[aria-expanded="true"] { filter: brightness(1.07); }
+/* o principal é neutro (spec 017): o claro no escuro e o escuro no claro; o hover vai para o fundo */
+.novo.principal { background: var(--acento); color: var(--ac-on); }
+.novo.principal:hover, .novo.principal[aria-expanded="true"] { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
 .lancar {
-  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 9px 0 13px; border-radius: 10px;
-  font-size: 13.5px; font-weight: 600; color: var(--tx2); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: var(--e-2); height: 2.25rem; padding: 0 var(--e-2) 0 var(--e-3); border-radius: var(--r-md);
+  font-size: var(--f-14); font-weight: 600; color: var(--tx2); white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--mu2) 55%, transparent);
 }
 .lancar:disabled { cursor: default; }
-.lancar .bi { color: var(--mu); }
+.lancar .ico { color: var(--mu); }
 .lancar .breve {
-  font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--mu); background: var(--btn);
-  padding: 2px 7px; border-radius: 999px; margin-left: 1px;
+  font-size: var(--f-12); font-weight: 600; letter-spacing: .02em; color: var(--mu); background: var(--btn);
+  padding: 2px var(--e-2); border-radius: var(--r-pill); margin-left: 1px;
 }
-.cta { font-size: 13px; font-weight: 600; padding: 9px 14px; border-radius: 10px; background: var(--acento); color: #fff; white-space: nowrap; }
-/* ? e ⚙: só o ícone, sem caixa até o hover */
-.l1-ajuda { display: flex; align-items: center; gap: 2px; margin-left: 18px; }
+.cta { font-size: var(--f-14); font-weight: 600; padding: var(--e-2) var(--e-3); border-radius: var(--r-md); background: var(--acento); color: var(--ac-on); white-space: nowrap; }
+/* ? e ⚙: só o ícone, sem caixa até o hover. Spec 018 (US 018.4): os botões de ícone com 1.75rem
+   (28 px), como nos mockups; o teste spec018-escala confere a lista deles. Spec 017 (US 017.4): os
+   ícones são do conjunto (icones.js), no tamanho de um token --ic-*: o de 16 aqui (o da regra .ico),
+   o de 14 nos outros botões de 28 px */
+.l1-ajuda { display: flex; align-items: center; gap: 2px; margin-left: var(--e-4); }
 .ic {
-  width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
-  color: var(--mu); font-size: 15px; transition: background .15s, color .15s;
+  width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center;
+  color: var(--mu); font-size: var(--f-16); transition: background .15s, color .15s;
 }
 .ic:hover, .ic.on, .ic[aria-expanded="true"] { background: var(--btn); color: var(--tx); }
 /* a versão nova (rodada 25): o ícone na cor de destaque, com um ponto, como o do VS Code */
 .ic.atu { position: relative; color: var(--acento); }
 .ic.atu[hidden] { display: none; }
 .ic.atu:hover { color: var(--acento); background: color-mix(in srgb, var(--acento) 14%, transparent); }
-.ic.atu .bi { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ic.atu::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--bg); }
 .sp { flex: 1; }
 /* o total da aba, sozinho à direita: o maior texto da tela; a data pequena em cima */
-.day { position: relative; text-align: right; padding-left: 24px; line-height: 1.05; }
-.day small { position: absolute; right: 0; bottom: 100%; margin-bottom: 2px; font-size: 11.5px; color: var(--mu); letter-spacing: .01em; white-space: nowrap; }
-.day b { font-size: 30px; font-weight: 650; letter-spacing: -.03em; color: var(--tx); }
+.day { position: relative; text-align: right; padding-left: var(--e-5); line-height: 1.05; }
+.day small { position: absolute; right: 0; bottom: 100%; margin-bottom: 2px; font-size: var(--f-12); color: var(--mu); letter-spacing: .01em; white-space: nowrap; }
+.day b { font-size: var(--f-28); font-weight: 650; letter-spacing: -.03em; color: var(--tx); }
 /* spec 003: o real (ou o que o número é) pequeno ao lado do total grande */
-.day em { font-style: normal; font-size: 13px; color: var(--mu); margin-left: 6px; white-space: nowrap; }
+.day em { font-style: normal; font-size: var(--f-14); color: var(--mu); margin-left: var(--e-1); white-space: nowrap; }
 .day em:empty { display: none; }
 /* a linha 2: o menu das telas (o texto alinhado com o nome, em cima) */
 .telas { display: flex; align-items: center; }
 .telas-bt {
-  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; margin-left: -10px; border-radius: 8px;
-  font-size: 13.5px; font-weight: 600; color: var(--tx); white-space: nowrap; transition: background .15s;
+  display: inline-flex; align-items: center; gap: var(--e-2); height: 2rem; padding: 0 var(--e-2); margin-left: calc(-1 * var(--e-2)); border-radius: var(--r-md);
+  font-size: var(--f-14); font-weight: 600; color: var(--tx); white-space: nowrap; transition: background .15s;
 }
-.telas-bt .seta { font-size: 10px; color: var(--mu); }
+.telas-bt .seta { color: var(--mu); }
+.telas-bt .seta .ico { width: var(--ic-12); height: var(--ic-12); }
 .telas-bt:hover, .telas-bt[aria-expanded="true"] { background: var(--btn); }
 .sep-v { width: 1px; height: 18px; background: var(--ln); flex-shrink: 0; }
-.menu-telas { min-width: 190px; }
-.menu-telas button { display: flex; align-items: center; gap: 8px; }
-.menu-telas .mt-ok { width: 14px; color: var(--acento); font-size: 12px; text-align: center; }
+.menu-telas { min-width: 12rem; }
+.menu-telas button { display: flex; align-items: center; gap: var(--e-2); }
+/* o ok da tela atual e o ícone de cada tela (o das 4 visões) */
+.menu-telas .mt-ok { width: var(--ic-14); flex-shrink: 0; color: var(--acento); }
+.menu-telas .ico { width: var(--ic-14); height: var(--ic-14); }
+.menu-telas button > .ico { color: var(--tx3); }
 .menu-telas .on { font-weight: 600; }
-.menu-telas kbd { margin-left: auto; font: 11px var(--mono); color: var(--mu); }
+.menu-telas kbd { margin-left: auto; font: var(--f-12) var(--mono); color: var(--mu); }
 /* as ações da linha 2: texto fantasma, sem caixas ("o que está acontecendo") */
 .acoes { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.rodando-n { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--tx2); white-space: nowrap; padding: 0 8px 0 2px; }
-.rodando-n .pt-on { width: 7px; height: 7px; border-radius: 50%; background: #2fd19b; box-shadow: 0 0 0 3px color-mix(in srgb, #2fd19b 18%, transparent); }
-.rodando-n .rn { font-weight: 600; font-size: 12.5px; color: var(--tx); }
+.rodando-n { display: inline-flex; align-items: center; gap: var(--e-1); font-size: var(--f-14); color: var(--tx2); white-space: nowrap; padding: 0 var(--e-2) 0 2px; }
+/* o verde do "rodando" (spec 017, D07: um verde só) */
+.rodando-n .pt-on { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.rodando-n .rn { font-weight: 600; font-size: var(--f-14); color: var(--tx); }
 .rodando-n .rt { margin-left: -2px; }
 .acao {
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; border-radius: 8px;
-  font-size: 12.5px; color: var(--tx3); white-space: nowrap; transition: background .15s, color .15s;
+  display: inline-flex; align-items: center; gap: var(--e-1); height: 1.875rem; padding: 0 var(--e-2); border-radius: var(--r-md);
+  font-size: var(--f-14); color: var(--tx3); white-space: nowrap; transition: background .15s, color .15s;
 }
-.acao .ai { font-size: 13px; line-height: 1; color: var(--mu); }
+.acao .ai { color: var(--mu); }
+.acao .ai .ico { width: var(--ic-14); height: var(--ic-14); }
 .acao:hover:not(:disabled) { background: var(--btn); color: var(--tx); }
 .acao:hover:not(:disabled) .ai { color: var(--tx2); }
 .acao:disabled { color: var(--mu); cursor: default; opacity: .75; }
 /* sem espaço na linha 2 (a página põe a classe antes de a linha quebrar): as ações ficam só com o
    ícone (o texto vai na dica); "N rodando" fica o ponto e o número */
-.top.compacta .acao { width: 30px; padding: 0; justify-content: center; }
+.top.compacta .acao { width: 1.875rem; padding: 0; justify-content: center; }
 .top.compacta .acao .rot { display: none; }
-.top.compacta .acao .ai { font-size: 14px; color: var(--tx2); }
+.top.compacta .acao .ai { color: var(--tx2); }
 .top.compacta .rodando-n .rt { display: none; }
 /* sem espaço na linha 1: primeiro sai o "em breve"; depois, o texto do "Lançar o dia" (o "+ Novo"
    mantém o texto sempre) */
 .top.l1-apertada .lancar .breve { display: none; }
-.top.l1-apertada .lancar { padding-right: 13px; }
+.top.l1-apertada .lancar { padding-right: var(--e-3); }
 .top.l1-sem-texto .lancar .rot { display: none; }
-.top.l1-sem-texto .lancar { width: 36px; padding: 0; justify-content: center; }
+.top.l1-sem-texto .lancar { width: 2.25rem; padding: 0; justify-content: center; }
 @media (max-width: 900px) {
-  .top { padding: 0 18px; }
-  .logo { margin-right: 22px; }
-  .l1-ajuda { margin-left: 12px; }
-  .day b { font-size: 27px; }
+  .top { padding: 0 var(--e-4); }
+  .logo { margin-right: var(--e-5); }
+  .l1-ajuda { margin-left: var(--e-3); }
 }
 
 /* ---- corpo ---- */
 .corpo { flex: 1; min-height: 0; display: flex; }
 .vis { flex: 1; min-width: 0; min-height: 0; }
 .vis[hidden] { display: none; }
-.v-painel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 36%); }
-.esq, .kv, .fs, .fm, .lt { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--mu2) transparent; }
-.esq { padding: 14px 16px 18px 20px; }
-.vazio { color: var(--mu); font-size: 12.5px; margin: 6px 0; }
+.v-painel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16.25rem, 36%); }
+/* a barra de rolagem fina vem do tema.css (spec 018, US 018.6) */
+.esq, .kv, .fs, .fm, .lt { overflow-y: auto; }
+.esq { padding: var(--e-3) var(--e-4) var(--e-4) var(--e-borda); }
+.vazio { color: var(--mu); font-size: var(--f-14); margin: var(--e-1) 0; }
 
 /* "2 rodando · Pausar tudo" */
-.rd { display: flex; align-items: center; font-size: 11.5px; color: var(--mu); margin-bottom: 10px; }
-.rd .pa { margin-left: auto; color: var(--tx2); background: var(--btn); padding: 5px 10px; border-radius: 8px; transition: background .15s, color .15s; }
+.rd { display: flex; align-items: center; font-size: var(--f-12); color: var(--mu); margin-bottom: var(--e-2); }
+.rd .pa { margin-left: auto; color: var(--tx2); background: var(--btn); padding: var(--e-1) var(--e-2); border-radius: var(--r-md); transition: background .15s, color .15s; }
 .rd .pa:hover { background: var(--btn-h); color: var(--tx); }
 
 /* seções por grupo */
-.grp { margin-bottom: 14px; }
-.gh { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tx2); margin-bottom: 8px; min-width: 0; }
+.grp { margin-bottom: var(--e-3); }
+.gh { display: flex; align-items: center; gap: var(--e-1); font-size: var(--f-14); color: var(--tx2); margin-bottom: var(--e-2); min-width: 0; }
 .grp.fechado .gh { margin-bottom: 0; }
-.gd { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; }
-.gh .fd { font-size: 13px; width: 10px; color: var(--mu); flex-shrink: 0; }
+.gd { display: flex; align-items: center; gap: var(--e-2); min-width: 0; min-height: 1.5rem; text-align: left; }
+.gh .fd { color: var(--mu); flex-shrink: 0; }
+.gh .fd .ico { width: var(--ic-14); height: var(--ic-14); }
 .gh b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gd:hover b { color: var(--tx); }
 /* o nome do grupo virando campo (⋯ → Renomear, rodada 24) */
 .gd-ren { flex: 0 1 auto; }
-.g-ren { font: inherit; font-weight: 600; color: var(--tx); min-width: 0; width: 22ch; max-width: 100%; padding: 1px 6px; margin: -2px 0; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--acento) 70%, transparent); background: var(--bg); outline: none; }
+.g-ren { font: inherit; font-weight: 600; color: var(--tx); min-width: 0; width: 22ch; max-width: 100%; padding: 1px var(--e-1); margin: -2px 0; border-radius: var(--r-sm); border: 1px solid var(--foco); background: var(--bg); outline: none; }
 .gh .lk {
-  font-size: 11px; color: var(--mu); background: var(--pn); border: 1px solid var(--bd);
-  padding: 2px 8px; border-radius: 99px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  font-size: var(--f-12); color: var(--mu); background: var(--pn); border: 1px solid var(--bd);
+  padding: 2px var(--e-2); border-radius: var(--r-pill); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 .gh .ge {
-  width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0;
-  color: var(--mu); font-size: 12px; opacity: 0; transition: opacity .15s, background .15s;
+  width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; flex-shrink: 0;
+  color: var(--mu); font-size: var(--f-14); opacity: 0; transition: opacity .15s, background .15s;
 }
 .gh:hover .ge, .gh .ge:focus-visible, .gh .ge[aria-expanded="true"] { opacity: 1; }
 /* rodada 21: o ⋯ do cartão do timer, à vista no hover (Editar, Mover para…) */
 .k .km, .kc .km {
-  width: 0; height: 22px; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0; margin-left: auto;
-  overflow: hidden; color: var(--mu); font-size: 13px; opacity: 0; transition: opacity .15s, background .15s;
+  width: 0; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; flex-shrink: 0; margin-left: auto;
+  overflow: hidden; color: var(--mu); font-size: var(--f-14); opacity: 0; transition: opacity .15s, background .15s;
 }
 /* escondido, não ocupa lugar (o nome do timer usa a largura toda); no hover ou com o foco, aparece */
-.k:hover .km, .k:focus-within .km, .kc:hover .km, .kc:focus-within .km, .km[aria-expanded="true"] { width: 22px; opacity: 1; }
+.k:hover .km, .k:focus-within .km, .kc:hover .km, .kc:focus-within .km, .km[aria-expanded="true"] { width: 1.75rem; opacity: 1; }
 .k .km:hover, .kc .km:hover { background: var(--btn); color: var(--tx2); }
 .k .km + .pe, .kc .km + .pe { margin-left: 0; }
 /* os menus do mover: o nome do espaço como título de cada parte */
 .menu-ajuda .menu-sec {
-  display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; color: var(--mu);
-  text-transform: uppercase; letter-spacing: .05em; padding: 8px 10px 3px;
+  display: flex; align-items: center; gap: var(--e-1); font-size: var(--f-12); font-weight: 650; color: var(--mu);
+  text-transform: uppercase; letter-spacing: .05em; padding: var(--e-2) var(--e-2) 3px;
 }
-.menu-ajuda .menu-sec i { width: 7px; height: 7px; border-radius: 2px; background: var(--e); }
+.menu-ajuda .menu-sec i { width: 7px; height: 7px; border-radius: var(--r-xs); background: var(--e); }
 .menu-ajuda button:disabled { color: var(--mu); cursor: default; background: none; }
 .gh .ge:hover { background: var(--btn); color: var(--tx2); }
-.gh .tt { margin-left: auto; color: var(--mu); padding-left: 8px; flex-shrink: 0; }
+/* o ícone dos botões discretos de 28 px (⋯, ✎, ↺, ✕ e ×): o de 14, como nos mockups */
+.gh .ge .ico, .km .ico, .mi .ico, .dest .l .x .ico, .tour-x .ico, .faixa-topo .esconder .ico { width: var(--ic-14); height: var(--ic-14); }
+.gh .tt { margin-left: auto; color: var(--mu); padding-left: var(--e-2); flex-shrink: 0; }
 
 /* rodada 20: o grupo vazio, uma linha discreta no lugar do cartão tracejado "+ Novo timer" */
-.g-vazio { font-size: 12px; color: var(--mu); padding: 2px 0 4px 16px; }
-.g-vazio button { font-size: 12px; color: var(--tx2); padding: 1px 4px; border-radius: 6px; }
+.g-vazio { font-size: var(--f-14); color: var(--mu); padding: 2px 0 var(--e-1) var(--e-4); }
+.g-vazio button { font-size: var(--f-14); color: var(--tx2); padding: var(--e-1); border-radius: var(--r-sm); }
 .g-vazio button:hover { background: var(--btn); color: var(--tx); }
 
 /* rodada 20: as abas de espaço (Painel, Cartões e Linha do tempo) */
-.abas { display: flex; flex-wrap: wrap; gap: 4px; }
+.abas { display: flex; flex-wrap: wrap; gap: var(--e-1); }
 .abas-topo:empty { display: none; }
 .aba {
-  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--mu); padding: 5px 11px;
-  border-radius: 999px; border: 1px solid transparent; transition: background .15s, color .15s;
+  display: inline-flex; align-items: center; gap: var(--e-1); font-size: var(--f-14); color: var(--mu); padding: var(--e-1) var(--e-3);
+  border-radius: var(--r-pill); border: 1px solid transparent; transition: background .15s, color .15s;
 }
 .aba i { width: 7px; height: 7px; border-radius: 50%; background: var(--e); }
 .aba:hover { color: var(--tx2); background: var(--btn); }
 .aba.on { color: var(--tx); background: var(--btn); border-color: color-mix(in srgb, var(--mu2) 70%, transparent); font-weight: 600; }
 /* "Todos": o nome de cada espaço acima dos grupos dele */
-.esp + .esp { margin-top: 6px; }
+.esp + .esp { margin-top: var(--e-1); }
 .esp-h {
-  display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--tx); margin: 2px 0 10px;
-  padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, var(--mu2) 50%, transparent);
+  display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-16); color: var(--tx); margin: 2px 0 var(--e-2);
+  padding-bottom: var(--e-1); border-bottom: 1px solid color-mix(in srgb, var(--mu2) 50%, transparent);
 }
-.esp-h i { width: 9px; height: 9px; border-radius: 3px; background: var(--e); flex-shrink: 0; }
+.esp-h i { width: 9px; height: 9px; border-radius: var(--r-xs); background: var(--e); flex-shrink: 0; }
 .esp-h b { font-weight: 650; }
-.esp-h .tt { margin-left: auto; color: var(--mu); font-size: 12px; }
-.lt-esp { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--tx); margin-top: 12px; }
-.lt-esp i { width: 8px; height: 8px; border-radius: 3px; background: var(--e); }
+.esp-h .tt { margin-left: auto; color: var(--mu); font-size: var(--f-14); }
+.lt-esp { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--e-1); font-size: var(--f-16); font-weight: 650; color: var(--tx); margin-top: var(--e-3); }
+.lt-esp i { width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--e); }
 .lt-vazio, .lt { margin-top: 0; }
 
 /* cartões */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--e-2); }
 .k {
-  background: var(--pn); border: 1px solid var(--bd); border-radius: 12px; padding: 11px 12px 10px;
-  display: flex; flex-direction: column; gap: 8px; cursor: pointer;
+  background: var(--pn); border: 1px solid var(--bd); border-radius: var(--r-lg); padding: var(--e-3) var(--e-3) var(--e-2);
+  display: flex; flex-direction: column; gap: var(--e-2); cursor: pointer;
   transition: border-color .2s, background .2s, box-shadow .2s;
 }
 .k:hover { border-color: color-mix(in srgb, var(--mu2) 70%, var(--bd)); }
-.k .h { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 550; color: var(--tx2); white-space: nowrap; overflow: hidden; }
+.k .h { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); font-weight: 550; color: var(--tx2); white-space: nowrap; overflow: hidden; }
 .k .h .nm { overflow: hidden; text-overflow: ellipsis; }
 .k .h i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .k .r { display: flex; align-items: center; justify-content: space-between; }
-.k .tm { font-size: 17px; color: var(--tx3); }
+.k .tm { font-size: var(--f-16); color: var(--tx3); }
 .k .pl {
-  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center;
   background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
 }
-.k .pl svg { width: 9px; height: 9px; }
+.k .pl .ico { width: var(--ic-14); height: var(--ic-14); }
 .k .pl:hover { background: var(--btn-h); }
 .k .pl:active, .fx .ctl button:active { transform: scale(.94); }
-.k.zero .tm { color: var(--mu2); }
+.k.zero .tm { color: var(--mu); }
 .k.on { border-color: color-mix(in srgb, var(--c) 65%, transparent); box-shadow: 0 6px 18px color-mix(in srgb, var(--c) 12%, transparent); }
 .k.on .h { color: var(--tx); }
 .k.on .h i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
-.k.on .tm { color: var(--ct); }
-.k.on .pl, .k.on .pl:hover { background: var(--c); color: #fff; }
+.k.on .tm { color: var(--tx); }
+.k.on .pl, .k.on .pl:hover { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
 .k.sel { background: var(--pn2); }
 /* ■ encerrar ao lado do play: neutro, nunca na cor do timer (o play é o botão principal) */
-.k .bts { display: flex; align-items: center; gap: 4px; }
+.k .bts { display: flex; align-items: center; gap: var(--e-1); }
 .k .pe, .kc .pe {
-  border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
   background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
 }
-.k .pe { width: 22px; height: 22px; }
-.kc .pe { width: 28px; height: 28px; }
-.k .pe svg { width: 8px; height: 8px; }
-.kc .pe svg { width: 9px; height: 9px; }
+.k .pe .ico, .kc .pe .ico { width: var(--ic-14); height: var(--ic-14); }
 .k .pe:hover, .kc .pe:hover { background: var(--btn-h); color: var(--tx); }
 .k .pe:active, .kc .pe:active { transform: scale(.94); }
 /* nos controles do relógio a fileira é fixa: sem nada para encerrar, o ■ fica apagado */
-.ctl .enc svg { width: 12px; height: 12px; }
 .ctl .enc:disabled, .ctl .enc:disabled:hover { opacity: .35; background: var(--btn); cursor: default; }
 .ctl .enc:disabled:active { transform: none; }
-.why .encerrado { color: var(--mu); }
 
 /* linha do tempo de hoje */
 .tl {
-  position: relative; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ln);
-  display: grid; grid-template-columns: 92px minmax(0, 1fr); row-gap: 5px; align-items: center;
-  --rotulo: 92px;
+  position: relative; margin-top: var(--e-4); padding-top: var(--e-3); border-top: 1px solid var(--ln);
+  display: grid; grid-template-columns: var(--rotulo) minmax(0, 1fr); row-gap: var(--e-1); align-items: center;
 }
-.hrs { grid-column: 2; position: relative; height: 13px; font-size: 10px; color: var(--mu2); }
+/* a coluna dos nomes (em rem: segura texto) e a linha das horas, que o "agora" pula: na seção,
+   para a legenda (.tl-leg, fora da .tl) recuar o mesmo tanto */
+.lt-painel { --rotulo: 5.75rem; --hrs: 1.0625rem; }
+.hrs { grid-column: 2; position: relative; height: var(--hrs); font-size: var(--f-12); color: var(--mu); }
 .hrs span { position: absolute; top: 0; }
 .hrs span + span { transform: translateX(-50%); }
-.lb { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 11.5px; color: var(--tx3); white-space: nowrap; padding-right: 8px; }
+.lb { display: flex; align-items: center; gap: var(--e-1); min-width: 0; font-size: var(--f-12); color: var(--tx3); white-space: nowrap; padding-right: var(--e-2); }
 .lb span { overflow: hidden; text-overflow: ellipsis; }
-.ln { position: relative; height: 10px; border-radius: 3px; background: var(--pn); }
-.ln b { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; background: var(--c); }
+.ln { position: relative; height: 10px; border-radius: var(--r-xs); background: var(--pn); }
+.ln b { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: var(--r-xs); background: var(--c); }
 .ln b.m { background: repeating-linear-gradient(135deg, var(--c) 0 3px, color-mix(in srgb, var(--c) 40%, var(--bg)) 3px 6px); }
 .tl .nw {
-  position: absolute; top: 28px; bottom: -3px; width: 1.5px; background: var(--agora); border-radius: 1px;
+  position: absolute; top: calc(var(--e-3) + var(--hrs) + 2px); bottom: -3px; width: 1.5px; background: var(--agora); border-radius: var(--r-xs);
   left: calc(var(--rotulo) + (100% - var(--rotulo)) * var(--p));
 }
 
 /* ---- lado direito: timer selecionado ---- */
 .fx {
-  border-left: 1px solid var(--ln); padding: 22px 20px; display: flex; flex-direction: column; min-width: 0;
-  overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--mu2) transparent;
-  background: radial-gradient(360px 240px at 50% 22%, var(--glow), transparent 70%);
+  border-left: 1px solid var(--ln); padding: var(--e-5) var(--e-borda); display: flex; flex-direction: column; min-width: 0;
+  overflow-y: auto;
 }
-.fx .n { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; }
+.fx .n { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-16); font-weight: 600; }
 .fx .n span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx .n i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.fx .path { font-size: 11.5px; color: var(--mu); margin-top: 3px; padding-left: 18px; }
-.fx .clk { font-size: clamp(48px, 6vw, 70px); font-weight: 300; letter-spacing: -.035em; text-align: center; margin-top: 30px; line-height: 1; }
-.fx .clk span { font-size: .42em; color: var(--mu); }
-.fx .why { text-align: center; font-size: 12.5px; color: var(--ct); margin-top: 12px; min-height: 17px; }
+.fx .path { font-size: var(--f-12); color: var(--mu); margin-top: 3px; padding-left: var(--e-4); }
+.fx .clk { font-size: var(--f-relogio); font-weight: 300; letter-spacing: -.035em; text-align: center; margin-top: var(--e-6); line-height: 1; }
+.fx .clk span { font-size: var(--f-20); color: var(--mu); }
+.fx .why { align-self: center; max-width: 100%; text-align: center; font-size: var(--f-12); margin-top: var(--e-3); min-height: 1.125rem; }
 /* "desde ontem 14:20" logo abaixo do relógio grande: desde quando o número conta (o último zerar) */
-.desde { font-size: 11.5px; color: var(--mu); margin-top: 6px; }
+.desde { font-size: var(--f-12); color: var(--mu); margin-top: var(--e-1); }
 .desde:empty { display: none; }
 .fx .desde { text-align: center; }
-.fx .ctl { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; }
+.fx .ctl { display: flex; justify-content: center; align-items: center; gap: var(--e-3); margin-top: var(--e-4); }
 .fx .ctl button {
-  width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--btn); color: var(--tx2); font-size: 15px; transition: background .15s, transform .1s;
+  width: 2.625rem; height: 2.625rem; border-radius: 50%; display: grid; place-items: center;
+  background: var(--btn); color: var(--tx2); font-size: var(--f-16); transition: background .15s, transform .1s;
 }
 .fx .ctl button:hover { background: var(--btn-h); }
-.fx .ctl .big, .fx .ctl .big:hover { width: 56px; height: 56px; background: var(--c); color: #fff; }
-.fx .ctl .big svg { width: 15px; height: 15px; }
+.fx .ctl .big, .fx .ctl .big:hover { width: 3.5rem; height: 3.5rem; background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
+/* os ícones dos controles: o de 16 nos botões de 42 px e o de 20 no play grande (o mockup: 20 no de 52) */
+.fx .ctl .ico { width: var(--ic-16); height: var(--ic-16); }
+.fx .ctl .big .ico { width: var(--ic-20); height: var(--ic-20); }
 .fx .ctl .big:hover { filter: brightness(1.08); }
 
-.dest { margin-top: 26px; display: flex; flex-direction: column; gap: 6px; }
-.dest h5 { font-size: 11px; font-weight: 500; color: var(--mu); margin-bottom: 2px; }
-.dest .h5-ses { margin-top: 8px; }
+.dest { margin-top: var(--e-5); display: flex; flex-direction: column; gap: var(--e-1); }
+.dest h5 { font-size: var(--f-12); font-weight: 500; color: var(--mu); margin-bottom: 2px; }
+.dest .h5-ses { margin-top: var(--e-2); }
 .dest .l {
-  display: flex; align-items: center; gap: 8px; font-size: 12px; background: var(--pn); border: 1px solid var(--bd);
-  border-radius: 9px; padding: 7px 10px; color: var(--tx2); min-width: 0;
+  display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); background: var(--pn); border: 1px solid var(--bd);
+  border-radius: var(--r-md); padding: var(--e-2); color: var(--tx2); min-width: 0;
 }
 .dest .l.inh { color: var(--mu); }
 .dest .l .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dest .l em { font-style: normal; margin-left: auto; font-size: 11px; color: var(--mu); white-space: nowrap; }
-.dest .l .x { color: var(--mu); font-size: 11px; padding: 0 2px; }
+.dest .l em { font-style: normal; margin-left: auto; font-size: var(--f-12); color: var(--mu); white-space: nowrap; }
+/* ✎ e ✕ da sessão: botões de ícone de 28 px, sem crescer a linha (a margem negativa) */
+.dest .l .x {
+  width: 1.75rem; height: 1.75rem; margin: calc(-1 * var(--e-1)) 0; border-radius: var(--r-sm); flex-shrink: 0;
+  display: grid; place-items: center; color: var(--mu); font-size: var(--f-12);
+}
 .dest .l .x:hover { color: var(--tx); }
-.dest .l .em { margin-left: auto; font-size: 11px; color: var(--acento); white-space: nowrap; }
-.dest .l .em:hover { text-decoration: underline; }
+/* "definir card": um link, sublinhado (sem o laranja de antes, a cor não o separa do texto) */
+.dest .l .em {
+  margin-left: auto; font-size: var(--f-12); color: var(--acento); white-space: nowrap;
+  /* o alvo com 24 px, sem crescer a linha */
+  padding: var(--e-1) 0; margin-top: calc(-1 * var(--e-1)); margin-bottom: calc(-1 * var(--e-1));
+  text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.dest .l .em:hover { text-decoration-color: currentColor; }
 .dest .add { color: var(--mu); border-style: dashed; justify-content: center; transition: color .15s, border-color .15s; }
 .dest .add:hover { color: var(--tx2); border-color: var(--mu2); }
 
 /* botão discreto (↺ ✎ nos cartões grandes) */
 .mi {
-  width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
-  color: var(--mu); font-size: 13px; transition: background .15s, color .15s;
+  width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center;
+  color: var(--mu); font-size: var(--f-14); transition: background .15s, color .15s;
 }
 .mi:hover { background: var(--btn); color: var(--tx2); }
 
 /* ---- visão Cartões (mockup A) ---- */
-.kv { height: 100%; padding: 16px 22px 22px; }
-.kb { display: flex; height: 7px; border-radius: 99px; overflow: hidden; background: var(--pn); margin: 2px 0 18px; gap: 2px; }
+.kv { height: 100%; padding: var(--e-4) var(--e-5) var(--e-5); }
+.kb { display: flex; height: 7px; border-radius: var(--r-pill); overflow: hidden; background: var(--pn); margin: 2px 0 var(--e-4); gap: 2px; }
 .kb i { min-width: 3px; }
-.kv .grp { margin-bottom: 18px; }
-.kv .grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
-.kv .k-novo { min-height: 118px; border-radius: 14px; }
+.kv .grp { margin-bottom: var(--e-4); }
+.kv .grid { grid-template-columns: repeat(auto-fill, minmax(13.125rem, 1fr)); gap: var(--e-3); }
+.kv .k-novo { min-height: 7.375rem; border-radius: var(--r-lg); }
 .kc {
-  position: relative; background: var(--pn); border: 1px solid var(--bd); border-radius: 14px;
-  padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; min-width: 0;
+  position: relative; background: var(--pn); border: 1px solid var(--bd); border-radius: var(--r-lg);
+  padding: var(--e-3) var(--e-3) var(--e-3); display: flex; flex-direction: column; gap: var(--e-1); cursor: pointer; min-width: 0;
   transition: border-color .2s, background .2s, box-shadow .2s;
 }
 .kc:hover { border-color: color-mix(in srgb, var(--mu2) 70%, var(--bd)); }
-.kc .h { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--tx2); min-width: 0; }
+.kc .h { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); font-weight: 600; color: var(--tx2); min-width: 0; }
 
 .kc .h .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kc .h i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.kc .ds { font-size: 11.5px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kc .r { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
-.kc .tm { font-size: 22px; font-weight: 500; letter-spacing: -.02em; color: var(--tx3); margin-right: auto; }
+.kc .ds { font-size: var(--f-12); color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kc .r { display: flex; align-items: center; gap: var(--e-1); margin-top: var(--e-1); }
+.kc .tm { font-size: var(--f-20); font-weight: 500; letter-spacing: -.02em; color: var(--tx3); margin-right: auto; }
 .kc .ac { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
 .kc:hover .ac, .kc:focus-within .ac { opacity: 1; }
 .kc .pl {
-  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  width: 2.125rem; height: 2.125rem; border-radius: 50%; display: grid; place-items: center;
   background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
 }
-.kc .pl svg { width: 11px; height: 11px; }
+.kc .pl .ico { width: var(--ic-16); height: var(--ic-16); }
 .kc .pl:hover { background: var(--btn-h); }
 .kc .pl:active { transform: scale(.94); }
-.kc.zero .tm { color: var(--mu2); }
+.kc.zero .tm { color: var(--mu); }
 .kc.on { border-color: color-mix(in srgb, var(--c) 65%, transparent); box-shadow: 0 8px 22px color-mix(in srgb, var(--c) 14%, transparent); }
 .kc.on .h { color: var(--tx); }
 .kc.on .h i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
-.kc.on .tm { color: var(--ct); }
-.kc.on .pl, .kc.on .pl:hover { background: var(--c); color: #fff; }
+.kc.on .tm { color: var(--tx); }
+.kc.on .pl, .kc.on .pl:hover { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
 .kc.sel { background: var(--pn2); }
 /* "auto" na linha do destino: o timer ligou sozinho (o nome fica com a largura toda) */
-.kc .ds .au { color: var(--ct); font-weight: 600; }
+.kc .ds .au { color: var(--tx2); font-weight: 600; }
 
 /* ---- visão Foco (mockup B) ---- */
-.fv { height: 100%; display: grid; grid-template-columns: minmax(220px, 270px) minmax(0, 1fr); }
-.fs { background: var(--pn); border-right: 1px solid var(--ln); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; }
+.fv { height: 100%; display: grid; grid-template-columns: minmax(13.75rem, 16.875rem) minmax(0, 1fr); }
+.fs { background: var(--pn); border-right: 1px solid var(--ln); padding: var(--e-4) var(--e-3); display: flex; flex-direction: column; gap: 2px; }
 .fs h4 {
-  margin: 0; font-size: 11px; font-weight: 500; color: var(--mu); text-transform: uppercase; letter-spacing: .08em; padding: 0 10px 8px;
+  margin: 0; font-size: var(--f-12); font-weight: 500; color: var(--mu); text-transform: uppercase; letter-spacing: .08em; padding: 0 var(--e-2) var(--e-2);
 }
 .fs h4 span { text-transform: none; letter-spacing: 0; }
-.fg { margin-bottom: 6px; }
-.fs .fgh { padding: 6px 10px 4px; margin: 0; font-size: 11px; }
+.fg { margin-bottom: var(--e-1); }
+.fs .fgh { padding: var(--e-1) var(--e-2) var(--e-1); margin: 0; font-size: var(--f-12); }
 .fs .fgh .lk { display: none; }
-.fs .fgh .tt { font-size: 11px; }
+.fs .fgh .tt { font-size: var(--f-12); }
+/* na coluna estreita do Foco, o nome do grupo vem antes: o total corta com reticências (a conta
+   inteira fica na dica) e o botão de dobrar não fica abaixo de 24 px */
+.fs .fgh .gd { flex-shrink: 0; max-width: 65%; }
+.fs .fgh .tt { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fi {
-  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
-  font-size: 13.5px; color: var(--tx2); text-align: left; transition: background .15s, color .15s;
+  width: 100%; display: flex; align-items: center; gap: var(--e-2); padding: var(--e-2); border-radius: var(--r-md);
+  font-size: var(--f-14); color: var(--tx2); text-align: left; transition: background .15s, color .15s;
 }
 .fi:hover { background: color-mix(in srgb, var(--pn2) 70%, transparent); color: var(--tx); }
 .fi i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .fi .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fi .t { margin-left: auto; font-size: 12px; color: var(--mu); padding-left: 6px; }
+.fi .t { margin-left: auto; font-size: var(--f-14); color: var(--mu); padding-left: var(--e-1); }
 .fi.sel { background: var(--pn2); color: var(--tx); }
 .fi.run i { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 25%, transparent); }
-.fi.run .t { color: var(--ct); }
+.fi.run .t { color: var(--tx); }
 .fn {
-  margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--mu2) 80%, transparent);
-  color: var(--mu); font-size: 13px; transition: color .15s, border-color .15s;
+  margin-top: var(--e-2); padding: var(--e-2); border-radius: var(--r-md); border: 1px dashed color-mix(in srgb, var(--mu2) 80%, transparent);
+  color: var(--mu); font-size: var(--f-14); transition: color .15s, border-color .15s;
 }
 .fn:hover { color: var(--tx2); border-color: var(--mu); }
 .fs .novo-grupo { align-self: center; }
 
 .fm {
-  padding: 26px 34px 22px; display: flex; flex-direction: column; align-items: center; min-width: 0;
-  background: radial-gradient(600px 300px at 50% 20%, var(--glow), transparent 70%);
+  padding: var(--e-5) var(--e-6) var(--e-5); display: flex; flex-direction: column; align-items: center; min-width: 0;
 }
-.fm > .vazio { margin-top: 40px; }
-.ft { align-self: stretch; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; min-width: 0; }
+.fm > .vazio { margin-top: 2.5rem; }
+.ft { align-self: stretch; display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-16); font-weight: 600; min-width: 0; }
 .ft i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .ft .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ft .pt { font-size: 12px; font-weight: 400; color: var(--mu); white-space: nowrap; }
+.ft .pt { font-size: var(--f-12); font-weight: 400; color: var(--mu); white-space: nowrap; }
 .ft .sp { flex: 1; }
 .ft .chip {
-  font-size: 11.5px; padding: 4px 10px; border-radius: 99px; background: var(--btn); color: var(--tx3); font-weight: 500;
+  font-size: var(--f-12); padding: var(--e-1) var(--e-2); border-radius: var(--r-pill); background: var(--btn); color: var(--tx3); font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 50%;
 }
-.fm .clk { font-size: clamp(56px, 8vw, 84px); font-weight: 300; letter-spacing: -.03em; margin-top: 24px; line-height: 1; }
-.fm .clk span { font-size: .4em; color: var(--mu); }
-.fm .why { margin-top: 12px; min-height: 17px; font-size: 13px; color: var(--ct); display: flex; align-items: center; gap: 7px; }
+.fm .clk { font-size: var(--f-relogio-foco); font-weight: 300; letter-spacing: -.03em; margin-top: var(--e-5); line-height: 1; }
+.fm .clk span { font-size: var(--f-28); color: var(--mu); }
+.fm .why { max-width: 100%; margin-top: var(--e-3); min-height: 1.125rem; font-size: var(--f-12); display: flex; align-items: center; gap: var(--e-2); }
 .fm .why i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
-.fm .ctl { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 18px; }
+.fm .ctl { display: flex; justify-content: center; align-items: center; gap: var(--e-3); margin-top: var(--e-4); }
 .fm .ctl button {
-  width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--btn); color: var(--tx2); font-size: 16px; transition: background .15s, transform .1s;
+  width: 3.125rem; height: 3.125rem; border-radius: 50%; display: grid; place-items: center;
+  background: var(--btn); color: var(--tx2); font-size: var(--f-16); transition: background .15s, transform .1s;
 }
 .fm .ctl button:hover { background: var(--btn-h); }
 .fm .ctl button:active { transform: scale(.94); }
-.fm .ctl .big, .fm .ctl .big:hover { width: 64px; height: 64px; background: var(--c); color: #fff; }
-.fm .ctl .big svg { width: 17px; height: 17px; }
+.fm .ctl .big, .fm .ctl .big:hover { width: 4rem; height: 4rem; background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
+/* no Foco, um degrau maior: o de 20 nos botões de 50 px e o de 24 no play de 64 */
+.fm .ctl .ico { width: var(--ic-20); height: var(--ic-20); }
+.fm .ctl .big .ico { width: var(--ic-24); height: var(--ic-24); }
 .fm .ctl .big:hover { filter: brightness(1.08); }
 .segs {
-  align-self: stretch; margin-top: 24px; border-top: 1px solid var(--ln); padding-top: 12px;
-  display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--tx3);
+  align-self: stretch; margin-top: var(--e-5); border-top: 1px solid var(--ln); padding-top: var(--e-3);
+  display: flex; flex-direction: column; gap: var(--e-1); font-size: var(--f-14); color: var(--tx3);
 }
-.segs h5 { font-size: 11px; font-weight: 500; color: var(--mu); margin-bottom: 2px; }
-.sg { display: flex; gap: 12px; align-items: baseline; }
-.sg b { color: var(--tx2); font-weight: 500; width: 112px; flex-shrink: 0; }
-.sg em { font-style: normal; margin-left: auto; color: var(--mu); font-size: 11.5px; }
-.sg.on span { color: var(--ct); }
-.fm .dest { align-self: stretch; margin-top: 18px; }
+.segs h5 { font-size: var(--f-12); font-weight: 500; color: var(--mu); margin-bottom: 2px; }
+.sg { display: flex; gap: var(--e-3); align-items: baseline; }
+.sg b { color: var(--tx2); font-weight: 500; width: 7rem; flex-shrink: 0; }
+.sg em { font-style: normal; margin-left: auto; color: var(--mu); font-size: var(--f-12); }
+.sg.on span { color: var(--tx); }
+.fm .dest { align-self: stretch; margin-top: var(--e-4); }
 
 /* ---- visão Linha do tempo (mockup C) ---- */
-.lt { height: 100%; padding: 18px 22px 22px; }
-.lt-grade { display: grid; grid-template-columns: minmax(110px, 170px) minmax(0, 1fr) 54px 34px; align-items: center; row-gap: 8px; column-gap: 10px; }
-.lt-hrs { grid-column: 2; position: relative; height: 14px; font-size: 10.5px; color: var(--mu2); }
+.lt { height: 100%; padding: var(--e-4) var(--e-5) var(--e-5); }
+.lt-grade { display: grid; grid-template-columns: minmax(6.875rem, 10.625rem) minmax(0, 1fr) auto auto; align-items: center; row-gap: var(--e-2); column-gap: var(--e-2); }
+.lt-hrs { grid-column: 2; position: relative; height: 1.0625rem; font-size: var(--f-12); color: var(--mu); }
 .lt-hrs span { position: absolute; top: 0; transform: translateX(-50%); }
 .lt-hrs span:first-child { transform: none; }
-.lt-g { grid-column: 1 / -1; font-size: 10.5px; color: var(--mu); text-transform: uppercase; letter-spacing: .06em; margin-top: 8px; }
-.lt-lb { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 550; color: var(--tx2); min-width: 0; }
-.lt-lb i { width: 8px; height: 8px; border-radius: 3px; background: var(--c); flex-shrink: 0; }
+.lt-g { grid-column: 1 / -1; font-size: var(--f-12); color: var(--mu); text-transform: uppercase; letter-spacing: .06em; margin-top: var(--e-2); }
+.lt-lb { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); font-weight: 550; color: var(--tx2); min-width: 0; }
+.lt-lb i { width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--c); flex-shrink: 0; }
 .lt-lb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ajuste à mão: "+15 min" ao lado do nome (linha do tempo), no cartão e no painel do timer */
-.mao { font-style: normal; font-size: 11px; font-weight: 500; color: var(--tx3); white-space: nowrap; }
-em.mao { flex-shrink: 0; padding: 1px 6px; border-radius: 99px; background: var(--btn); cursor: help; }
+.mao { font-style: normal; font-size: var(--f-12); font-weight: 500; color: var(--tx3); white-space: nowrap; }
+em.mao { flex-shrink: 0; padding: 1px var(--e-1); border-radius: var(--r-pill); background: var(--btn); cursor: help; }
 .lt-leg em.mao { cursor: default; }
-.fx .mao { text-align: center; margin-top: 4px; }
-.fm .mao { margin-top: 4px; }
+.fx .mao { text-align: center; margin-top: var(--e-1); }
+.fm .mao { margin-top: var(--e-1); }
 .kc .ds .mao { color: var(--tx3); font-weight: 600; }
 .sg-mao b { font-weight: 500; }
 .sg-mao span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lt-ln {
-  position: relative; height: 22px; border-radius: 6px; background-color: var(--pn);
+  position: relative; height: 22px; border-radius: var(--r-sm); background-color: var(--pn);
   background-image: repeating-linear-gradient(90deg, var(--bd) 0 1px, transparent 1px calc(100% / var(--horas)));
 }
-.lt-ln b { position: absolute; top: 3px; bottom: 3px; min-width: 2px; border-radius: 5px; background: var(--c); }
+.lt-ln b { position: absolute; top: 3px; bottom: 3px; min-width: 2px; border-radius: var(--r-sm); background: var(--c); }
 .lt-ln b.m { background: repeating-linear-gradient(135deg, var(--c) 0 5px, color-mix(in srgb, var(--c) 45%, var(--bg)) 5px 10px); }
-.lt-ln .nw { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--agora); border-radius: 2px; }
-.lt-tt { text-align: right; font-size: 13px; font-weight: 600; color: var(--tx2); }
-.lt-tt.zero { color: var(--mu2); font-weight: 400; }
+.lt-ln .nw { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--agora); border-radius: var(--r-xs); }
+.lt-tt { text-align: right; font-size: var(--f-14); font-weight: 600; color: var(--tx2); }
+.lt-tt.zero { color: var(--mu); font-weight: 400; }
 .lt-pl { justify-self: end; }
 .lt-pl .pl {
-  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center;
   background: var(--btn); color: var(--tx2); transition: background .15s;
 }
-.lt-pl .pl svg { width: 9px; height: 9px; }
+.lt-pl .pl .ico { width: var(--ic-14); height: var(--ic-14); }
 .lt-pl .pl:hover { background: var(--btn-h); }
-.lt-pl .pl.on, .lt-pl .pl.on:hover { background: var(--c); color: #fff; }
-.lt-leg { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; font-size: 11.5px; color: var(--mu); align-items: center; }
-.lt-leg span { display: inline-flex; align-items: center; gap: 6px; }
-.lt-leg .sw { width: 18px; height: 9px; border-radius: 3px; background: var(--acento); }
-.lt-leg .sw.m { background: repeating-linear-gradient(135deg, var(--acento) 0 4px, color-mix(in srgb, var(--acento) 45%, var(--bg)) 4px 8px); }
-.lt-leg .ag { color: var(--agora); }
-.lt-vazio { padding: 18px 22px; }
+.lt-pl .pl.on, .lt-pl .pl.on:hover { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
+.lt-leg { display: flex; flex-wrap: wrap; gap: var(--e-4); margin-top: var(--e-4); font-size: var(--f-12); color: var(--mu); align-items: center; }
+.lt-leg span { display: inline-flex; align-items: center; gap: var(--e-1); }
+/* a amostra da legenda: neutra (a cor de cada timer está nas linhas); o "agora" no coral */
+.lt-leg .sw { width: 18px; height: 9px; border-radius: var(--r-xs); background: var(--tx3); }
+.lt-leg .sw.m { background: repeating-linear-gradient(135deg, var(--tx3) 0 4px, color-mix(in srgb, var(--tx3) 45%, var(--bg)) 4px 8px); }
+.lt-leg .ag { color: var(--sinal); }
+.lt-vazio { padding: var(--e-4) var(--e-5); }
 
-/* Com um diálogo aberto por cima, o WebView2 desenha as bordas dos brilhos (degradê e sombras que
-   somem no transparente) como chuvisco branco. O fundo escurecido já os esconde: desliga. */
-body:has(> .dlg-fundo) :is(.fx, .fm) { background: none; }
+/* Com um diálogo aberto por cima, o WebView2 desenha as bordas dos brilhos (as sombras que somem no
+   transparente) como chuvisco branco. O fundo escurecido já os esconde: desliga. */
 body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .fm .why i) { box-shadow: none; }
 
 /* quem pediu menos movimento ao Windows: sem transições */
@@ -500,24 +521,27 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 /* aviso de erro */
 .aviso {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 70vw;
-  background: var(--pn2); color: var(--tx); border: 1px solid var(--bd); border-radius: 10px;
-  padding: 9px 14px; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+  background: var(--pn2); color: var(--tx); border: 1px solid var(--bd); border-radius: var(--r-md);
+  padding: var(--e-2) var(--e-3); font-size: var(--f-14); box-shadow: 0 10px 30px color-mix(in srgb, var(--sombra) 25%, transparent);
 }
 .aviso[hidden] { display: none; }
 
-/* faixa discreta sob o topo (os hooks apontam para a versão antiga) */
+/* faixa discreta sob o topo (os hooks apontam para a versão antiga); neutra (spec 017, D05) */
 .faixa-topo {
-  display: flex; align-items: center; gap: 10px; padding: 6px 20px; flex-shrink: 0;
-  border-bottom: 1px solid var(--ln); background: color-mix(in srgb, var(--acento) 7%, var(--pn));
-  font-size: 12.5px; color: var(--tx2);
+  display: flex; align-items: center; gap: var(--e-2); padding: var(--e-1) var(--e-borda); flex-shrink: 0;
+  border-bottom: 1px solid var(--ln); background: var(--pn2);
+  font-size: var(--f-14); color: var(--tx2);
 }
 .faixa-topo[hidden] { display: none; }
 .faixa-topo button {
-  font: inherit; font-weight: 600; color: var(--acento); background: var(--btn); border: 0; border-radius: 7px;
-  padding: 4px 10px; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--acento); background: var(--btn); border: 0; border-radius: var(--r-sm);
+  padding: var(--e-1) var(--e-2); cursor: pointer;
 }
 .faixa-topo button:hover { background: var(--btn-h); }
-.faixa-topo .esconder { margin-left: auto; color: var(--mu); background: none; font-size: 15px; line-height: 1; padding: 2px 6px; }
+.faixa-topo .esconder {
+  margin-left: auto; width: 1.75rem; height: 1.75rem; padding: 0; display: grid; place-items: center;
+  color: var(--mu); background: none; font-size: var(--f-16); line-height: 1;
+}
 .faixa-topo .esconder:hover { color: var(--tx2); }
 
 /* "Agora não" da faixa do tour: discreto, como o esconder */
@@ -527,191 +551,213 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 
 /* ---- dicas (rodada 16): um balão pequeno junto à parte da tela, sem escurecer nada ---- */
 .dica {
-  position: fixed; z-index: 65; width: min(300px, calc(100vw - 20px)); box-sizing: border-box;
+  position: fixed; z-index: 65; width: min(18.75rem, calc(100vw - 20px)); box-sizing: border-box;
   background: var(--pn); color: var(--tx); border: 1px solid color-mix(in srgb, var(--acento) 45%, var(--bd));
-  border-radius: 12px; padding: 11px 12px 10px; box-shadow: 0 12px 34px rgba(0, 0, 0, .3); font-size: 12.5px;
+  border-radius: var(--r-lg); padding: var(--e-3) var(--e-3) var(--e-2); box-shadow: 0 12px 34px color-mix(in srgb, var(--sombra) 30%, transparent); font-size: var(--f-14);
 }
-.dica p { margin: 0 0 10px; line-height: 1.45; color: var(--tx2); }
-.dica-pe { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
-.dica-nao { border: 0; background: none; color: var(--tx3); font: inherit; font-size: 11.5px; cursor: pointer; padding: 4px 2px; margin-right: auto; }
+/* o texto da dica é leitura (ajuda): 16 */
+.dica p { margin: 0 0 var(--e-2); font-size: var(--f-16); line-height: 1.45; color: var(--tx2); }
+.dica-pe { display: flex; align-items: center; gap: var(--e-1); justify-content: flex-end; }
+.dica-nao { border: 0; background: none; color: var(--tx3); font: inherit; font-size: var(--f-12); cursor: pointer; padding: var(--e-1) 2px; margin-right: auto; }
 .dica-nao:hover { color: var(--tx); text-decoration: underline; }
-.dica .bt { font: inherit; font-size: 12px; border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; background: var(--acento); color: #fff; }
-.dica button:focus-visible { outline: 2px solid color-mix(in srgb, var(--acento) 70%, transparent); outline-offset: 2px; }
+.dica .bt { font: inherit; font-size: var(--f-14); border: 0; border-radius: var(--r-md); padding: var(--e-1) var(--e-3); cursor: pointer; background: var(--acento); color: var(--ac-on); }
+.dica button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 
 /* ---- o menu do ? (rodada 17) ---- */
 .menu-ajuda {
-  position: fixed; z-index: 66; display: flex; flex-direction: column; min-width: 210px; padding: 5px;
-  background: var(--pn); border: 1px solid var(--bd); border-radius: 11px; box-shadow: 0 14px 40px rgba(0, 0, 0, .3);
+  position: fixed; z-index: 66; display: flex; flex-direction: column; min-width: 13.125rem; padding: var(--e-1);
+  background: var(--pn); border: 1px solid var(--bd); border-radius: var(--r-md); box-shadow: 0 14px 40px color-mix(in srgb, var(--sombra) 30%, transparent);
 }
 .menu-ajuda button {
-  font: inherit; font-size: 13px; text-align: left; color: var(--tx); background: none; border: 0; border-radius: 8px;
-  padding: 8px 10px; cursor: pointer;
+  font: inherit; font-size: var(--f-14); text-align: left; color: var(--tx); background: none; border: 0; border-radius: var(--r-sm);
+  padding: var(--e-2); cursor: pointer;
 }
 .menu-ajuda button:hover, .menu-ajuda button:focus-visible { background: var(--btn); }
-/* a opção focada pelo teclado: contorno na cor de destaque, nos dois temas (revisão da rodada 22) */
+/* a opção focada pelo teclado: o contorno do foco, nos dois temas (revisão da rodada 22; spec 017) */
 .menu-ajuda button:focus { outline: none; }
-.menu-ajuda button:focus-visible { outline: 2px solid color-mix(in srgb, var(--acento) 75%, transparent); outline-offset: -2px; }
-.tour-acao { margin: -4px 0 12px; }
+.menu-ajuda button:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.tour-acao { margin: calc(-1 * var(--e-1)) 0 var(--e-3); }
 
 /* ---- tour (rodada 16): o destaque escurece o resto e o balão fica ao lado ---- */
 .tour { position: fixed; inset: 0; z-index: 70; }
 /* um diálogo por cima: o tour some até ele fechar (revisão) */
 .tour[hidden] { display: none; }
-.tour.sem-alvo { background: rgba(0, 0, 0, .55); }
+.tour.sem-alvo { background: color-mix(in srgb, var(--sombra) 55%, transparent); }
 .tour-luz {
-  position: fixed; border-radius: 12px; pointer-events: none;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55), 0 0 0 2px color-mix(in srgb, var(--acento) 80%, transparent);
+  position: fixed; border-radius: var(--r-lg); pointer-events: none;
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--sombra) 55%, transparent), 0 0 0 2px var(--foco);
 }
 .tour-luz[hidden] { display: none; }
 .tour-balao {
-  position: fixed; width: min(340px, calc(100vw - 24px)); box-sizing: border-box;
-  background: var(--pn); color: var(--tx); border: 1px solid var(--bd); border-radius: 14px;
-  padding: 14px 16px 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, .35); font-size: 13px;
+  position: fixed; width: min(21.25rem, calc(100vw - 24px)); box-sizing: border-box;
+  background: var(--pn); color: var(--tx); border: 1px solid var(--bd); border-radius: var(--r-lg);
+  padding: var(--e-3) var(--e-4) var(--e-3); box-shadow: 0 18px 50px color-mix(in srgb, var(--sombra) 35%, transparent); font-size: var(--f-14);
 }
-.tour-balao h3 { margin: 2px 28px 6px 0; font-size: 14.5px; font-weight: 650; }
-.tour-balao p { margin: 0 0 12px; line-height: 1.45; color: var(--tx2); }
-.tour-n { font-size: 11px; color: var(--mu); }
+.tour-balao h3 { margin: 2px 1.75rem var(--e-1) 0; font-size: var(--f-16); font-weight: 650; }
+/* o texto do tour é leitura (ajuda): 16, com o título no mesmo tamanho, em negrito */
+.tour-balao p { margin: 0 0 var(--e-3); font-size: var(--f-16); line-height: 1.45; color: var(--tx2); }
+.tour-n { font-size: var(--f-12); color: var(--mu); }
 .tour-x {
-  position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border: 0; border-radius: 8px;
-  background: none; color: var(--mu); font-size: 17px; line-height: 1; cursor: pointer;
+  position: absolute; top: 8px; right: 8px; width: 1.75rem; height: 1.75rem; border: 0; border-radius: var(--r-sm);
+  display: grid; place-items: center; background: none; color: var(--mu); font-size: var(--f-16); line-height: 1; cursor: pointer;
 }
 .tour-x:hover { background: var(--btn); color: var(--tx); }
-.tour-pe { display: flex; align-items: center; gap: 6px; }
+.tour-pe { display: flex; align-items: center; gap: var(--e-1); }
 .tour-pe .sp { flex: 1; }
-.tour-pular { border: 0; background: none; color: var(--tx3); font: inherit; font-size: 12px; cursor: pointer; padding: 4px 2px; }
+.tour-pular { border: 0; background: none; color: var(--tx3); font: inherit; font-size: var(--f-14); cursor: pointer; padding: var(--e-1) 2px; }
 .tour-pular:hover { color: var(--tx); text-decoration: underline; }
 .tour-balao .bt {
-  font: inherit; font-size: 12.5px; border: 0; border-radius: 9px; padding: 7px 12px; cursor: pointer;
+  font: inherit; font-size: var(--f-14); border: 0; border-radius: var(--r-md); padding: var(--e-2) var(--e-3); cursor: pointer;
   background: var(--btn); color: var(--tx);
 }
 .tour-balao .bt:hover { background: var(--btn-h); }
-.tour-balao .bt.pri { background: var(--acento); color: #fff; }
+.tour-balao .bt.pri { background: var(--acento); color: var(--ac-on); }
 .tour-balao .bt:disabled { opacity: .45; cursor: default; }
-.tour-balao button:focus-visible { outline: 2px solid color-mix(in srgb, var(--acento) 70%, transparent); outline-offset: 2px; }
+.tour-balao button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 
-/* as perguntas do núcleo na janela principal (rodada 12): a mesma do dock, numa faixa sob o topo */
+/* as perguntas do núcleo na janela principal (rodada 12): a mesma do dock, numa faixa sob o topo;
+   neutra (spec 017, D05) */
 .pergunta-topo {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 20px; flex-shrink: 0;
-  border-bottom: 1px solid var(--ln); background: color-mix(in srgb, var(--acento) 9%, var(--pn));
-  font-size: 12.5px; color: var(--tx);
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding: var(--e-2) var(--e-borda); flex-shrink: 0;
+  border-bottom: 1px solid var(--ln); background: var(--pn2);
+  font-size: var(--f-14); color: var(--tx);
 }
 .pergunta-topo[hidden] { display: none; }
-.pergunta-topo .ask-pasta { color: var(--mu); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pergunta-topo .o { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.pergunta-topo .ask-pasta { color: var(--mu); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pergunta-topo .o { display: flex; flex-wrap: wrap; gap: var(--e-1); margin-left: auto; }
 .pergunta-topo .o button {
-  font: inherit; color: var(--tx2); background: var(--btn); border: 0; border-radius: 7px; padding: 4px 10px; cursor: pointer;
-  white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis;
+  font: inherit; color: var(--tx2); background: var(--btn); border: 0; border-radius: var(--r-sm); padding: var(--e-1) var(--e-2); cursor: pointer;
+  white-space: nowrap; max-width: 16.25rem; overflow: hidden; text-overflow: ellipsis;
 }
 .pergunta-topo .o button:hover { background: var(--btn-h); color: var(--tx); }
-.pergunta-topo .o button.y { background: var(--acento); color: #fff; font-weight: 600; }
-.pergunta-topo .o button.y:hover { filter: brightness(1.08); }
-.pergunta-topo .pg-mais { color: var(--mu); font-size: 11.5px; }
-/* a situação no cartão (rodada 13): "manual", "esperando você", "segundo plano"... */
-.ksit { font-size: 11px; line-height: 17px; color: var(--mu); white-space: nowrap; }
-.ksit.trabalhando, .ksit.tarefa, .ksit.lendo, .ksit.escrevendo, .ksit.manual { color: var(--ct); }
-.ksit.esperando { color: var(--acento); font-weight: 600; }
-.ksit.segundo_plano { color: var(--tx3); font-style: italic; }
-.kc .ds .ksit::after { content: ' · '; color: var(--mu); font-weight: 400; font-style: normal; }
-/* o lembrete no lugar do motivo (painel do timer e Foco) */
-.why .lembrete.esperando { color: var(--acento); }
-.why .lembrete.segundo_plano { color: var(--tx3); font-style: italic; }
+.pergunta-topo .o button.y { background: var(--acento); color: var(--ac-on); font-weight: 600; }
+.pergunta-topo .o button.y:hover { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
+.pergunta-topo .pg-mais { color: var(--mu); font-size: var(--f-12); }
+/* a situação no cartão (rodada 13): "▶ ligado", "esperando você", "segundo plano"...
+   Spec 017: a etiqueta de estado é neutra, o texto no tom do estado (--s) sobre um fundo tingido
+   com ele; só o "esperando você" usa o --sinal, o coral de "sua vez" */
+.ksit {
+  --s: var(--tx2);
+  font-size: var(--f-12); line-height: 1.4; color: var(--s); white-space: nowrap;
+  padding: 0 var(--e-2); border-radius: var(--r-pill); background: color-mix(in srgb, var(--s) var(--chip), var(--pn));
+}
+.ksit.esperando { --s: var(--sinal); font-weight: 600; }
+.ksit.segundo_plano { --s: var(--tx3); font-style: italic; }
+.ksit.pausado { --s: var(--tx3); }
+/* nos Cartões, a etiqueta vem antes do destino: o fundo dela já separa os dois */
+.kc .ds .ksit { margin-right: var(--e-1); }
+/* o motivo embaixo do relógio (painel do timer e Foco) também é a etiqueta de estado; parado, o
+   lembrete no lugar do motivo, ou o "encerrado" */
+.why { --s: var(--tx2); color: var(--s); }
+.fx .why:not(:empty), .fm .why:not(:empty) { padding: 1px var(--e-2); border-radius: var(--r-pill); background: color-mix(in srgb, var(--s) var(--chip), var(--pn)); }
+.why:has(> .lembrete.esperando) { --s: var(--sinal); font-weight: 600; }
+.why:has(> .lembrete.segundo_plano), .why:has(> .encerrado) { --s: var(--tx3); }
+.why .lembrete.segundo_plano { font-style: italic; }
 /* a linha embaixo do nome no cartão do Painel: "reunião 0:42" e "+30 min à mão" (rodada 12) */
-.k .kx { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; margin: -3px 0 -2px; }
+.k .kx { display: flex; flex-wrap: wrap; align-items: center; gap: 3px var(--e-1); min-width: 0; margin: -3px 0 -2px; }
 .k .kx .kreu { margin: 0; flex-shrink: 0; }
 
 /* ---- atividades (rodada 9) ---- */
 /* 👥 reunião manual: discreto, ao lado do ▶ (neutro como o ■); aceso na cor da Reunião */
-.reu svg { width: 11px; height: 9px; }
-.k .pe.reu svg { width: 10px; height: 8px; }
-.kc .pe.reu svg { width: 12px; height: 10px; }
+.reu .ico { width: var(--ic-14); height: var(--ic-14); }
 .reu.on, .reu.on:hover, .k .pe.reu.on, .kc .pe.reu.on, .ctl .rc.on, .ctl .rc.on:hover {
-  background: var(--a, var(--acento)); color: #fff;
+  background: var(--a, var(--sem-cor)); color: var(--a-sobre, var(--sobre-cor));
 }
-.ctl .rc svg { width: 15px; height: 12px; }
 /* a divisão do dia por atividade, embaixo do motivo ("2h trabalho · 1h 10min reunião") */
-.divat { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 7px; margin-top: 6px; font-size: 11.5px; color: var(--tx3); }
+.divat { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px var(--e-2); margin-top: var(--e-1); font-size: var(--f-12); color: var(--tx3); }
 .divat:empty { display: none; }
-.divat span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.divat i { width: 8px; height: 3px; border-radius: 2px; background: var(--a); }
-.divat em { font-style: normal; color: var(--mu2); }
+.divat span { display: inline-flex; align-items: center; gap: var(--e-1); white-space: nowrap; }
+.divat i { width: 8px; height: 3px; border-radius: var(--r-xs); background: var(--a); }
+.divat em { font-style: normal; color: var(--mu); }
 /* linha do tempo: com mais de uma atividade no dia, a faixa da atividade embaixo do bloco */
 .ln b.at { box-shadow: inset 0 -3px 0 var(--a); }
 .lt-ln b.at { box-shadow: inset 0 -4px 0 var(--a); }
 .lt-leg .sw.at { background: var(--pn2); box-shadow: inset 0 -4px 0 var(--a); }
-.tl-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-left: 92px; margin-top: 6px; font-size: 10.5px; color: var(--mu); }
-.tl-leg span { display: inline-flex; align-items: center; gap: 5px; }
-.tl-leg .sw { width: 14px; height: 7px; border-radius: 2px; background: var(--pn2); box-shadow: inset 0 -3px 0 var(--a); }
+/* recuada na coluna dos nomes da .tl */
+.tl-leg { display: flex; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding-left: var(--rotulo); margin-top: var(--e-1); font-size: var(--f-12); color: var(--mu); }
+.tl-leg span { display: inline-flex; align-items: center; gap: var(--e-1); }
+.tl-leg .sw { width: 14px; height: 7px; border-radius: var(--r-xs); background: var(--pn2); box-shadow: inset 0 -3px 0 var(--a); }
 /* cartão grande: a fatia de cada atividade no dia do timer */
-.kat { display: flex; height: 4px; border-radius: 99px; overflow: hidden; gap: 2px; margin-top: 2px; }
+.kat { display: flex; height: 4px; border-radius: var(--r-pill); overflow: hidden; gap: 2px; margin-top: 2px; }
 .kat i { min-width: 3px; }
-/* nos cartões, o 👥 fica no canto de cima, ao lado do nome (a fileira de baixo é do relógio, ■ e ▶) */
+/* nos cartões, o 👥 fica no canto de cima, ao lado do nome (a fileira de baixo é do relógio, ■ e ▶);
+   o tamanho e a cor dele apagado estão na rodada 10, logo abaixo */
 .k .h .reu, .kc .h .reu { margin-left: auto; }
-.k .h .reu { width: 20px; height: 20px; }
-.kc .h .reu { width: 24px; height: 24px; }
-.k .h .reu:not(.on), .kc .h .reu:not(.on) { background: none; color: var(--mu); }
 .k .h .reu:not(.on):hover, .kc .h .reu:not(.on):hover { background: var(--btn-h); color: var(--tx); }
 
 /* ---- rodada 10: o total da tarefa e as atividades no painel do timer ---- */
-[style*="--a"] { --at: color-mix(in srgb, var(--a), #000 var(--texto-cor)); }
-/* 👥 do tamanho dos outros botões: nos cartões, o do ▶; nos controles, já é (só o ícone cresce) */
-.k .h .reu { width: 26px; height: 26px; }
-.kc .h .reu { width: 34px; height: 34px; }
+/* 👥 do tamanho dos outros botões: nos cartões, o do ▶; nos controles, já é (o ícone é o deles) */
+.k .h .reu { width: 1.75rem; height: 1.75rem; }
+.kc .h .reu { width: 2.125rem; height: 2.125rem; }
 .k .h .reu:not(.on), .kc .h .reu:not(.on) { background: var(--btn); color: var(--tx2); }
-.k .pe.reu svg { width: 12px; height: 10px; }
-.kc .pe.reu svg { width: 15px; height: 12px; }
-.ctl .rc svg { width: 19px; height: 16px; }
-/* cartão com a reunião rodando: "reunião 0:42" na cor dela, menor que o tempo principal (o total) */
+.kc .pe.reu .ico { width: var(--ic-16); height: var(--ic-16); }
+/* cartão com a reunião rodando: "reunião 0:42", menor que o tempo principal (o total); neutra, como
+   as outras etiquetas de estado (spec 017: a cor da Reunião fica no 👥 aceso e na linha do tempo) */
 .kreu {
-  align-self: flex-start; display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%;
-  padding: 1px 8px; border-radius: 99px; font-size: 11px; line-height: 17px; white-space: nowrap;
-  background: color-mix(in srgb, var(--a) 16%, transparent); color: var(--at);
+  --s: var(--tx2);
+  align-self: flex-start; display: inline-flex; align-items: baseline; gap: var(--e-1); max-width: 100%;
+  padding: 1px var(--e-2); border-radius: var(--r-pill); font-size: var(--f-12); line-height: 1.4; white-space: nowrap;
+  background: color-mix(in srgb, var(--s) var(--chip), var(--pn)); color: var(--s);
 }
 .kreu b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.kreu span { font-size: 11px; }
+.kreu span { font-size: var(--f-12); }
 .k .kreu { margin: -3px 0 -2px; }
 /* as linhas por atividade, embaixo do relógio grande */
-.lats { align-self: stretch; display: flex; flex-direction: column; gap: 4px; margin-top: 14px; }
+.lats { align-self: stretch; display: flex; flex-direction: column; gap: var(--e-1); margin-top: var(--e-3); }
 .lat {
-  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px 5px 10px; border-radius: 10px;
-  border: 1px solid transparent; background: var(--pn); font-size: 12.5px; color: var(--tx3);
+  display: flex; align-items: center; gap: var(--e-2); min-width: 0; padding: var(--e-1) var(--e-1) var(--e-1) var(--e-2); border-radius: var(--r-md);
+  border: 1px solid transparent; background: var(--pn); font-size: var(--f-14); color: var(--tx3);
 }
 .lat .pt { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--a) 70%, var(--mu2)); }
-.lat .lic { display: grid; place-items: center; width: 16px; flex-shrink: 0; color: var(--at); opacity: .85; }
-.lat .lic svg { width: 14px; height: 12px; }
+/* o ícone e o "rodando" neutros: a cor da atividade fica no ponto e no botão aceso (spec 017) */
+.lat .lic { display: grid; place-items: center; width: 16px; flex-shrink: 0; color: var(--tx3); opacity: .85; }
+.lat .lic .ico { width: var(--ic-14); height: var(--ic-14); }
 /* o nome da atividade tem prioridade: o "rodando" encurta antes (revisão da rodada 21) */
 .lat .nm { flex: 0 1 auto; min-width: 3.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx2); font-weight: 550; }
-.lat .st { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-size: 10.5px; color: var(--at); white-space: nowrap; }
-.lat .t { margin-left: auto; font-size: 13px; color: var(--tx3); }
+.lat .st { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; font-size: var(--f-12); color: var(--tx3); white-space: nowrap; }
+.lat .t { margin-left: auto; font-size: var(--f-14); color: var(--tx3); }
 .lat .lp, .lat .le, .lat .lz {
-  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
-  background: var(--btn); color: var(--tx2); font-size: 12px; transition: background .15s, transform .1s;
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+  background: var(--btn); color: var(--tx2); font-size: var(--f-12); transition: background .15s, transform .1s;
 }
-.lat .le, .lat .lz { border-radius: 8px; background: none; color: var(--mu); }
+.lat .le, .lat .lz { border-radius: var(--r-sm); background: none; color: var(--mu); }
 /* o ↺ da linha (rodada 19): sem tempo, some e guarda o lugar (os botões não pulam) */
-.lat .lz { font-size: 13px; }
+.lat .lz { font-size: var(--f-14); }
 .lat .lz[hidden] { display: grid; visibility: hidden; }
-.lat .lp svg { width: 8px; height: 8px; }
+.lat .lp .ico, .lat .le .ico, .lat .lz .ico { width: var(--ic-12); height: var(--ic-12); }
 .lat .lp:hover, .lat .le:hover, .lat .lz:hover { background: var(--btn-h); color: var(--tx); }
 .lat .lp:active, .lat .le:active, .lat .lz:active { transform: scale(.94); }
 .lat.on { color: var(--tx); }
 .lat.on .pt { background: var(--a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 30%, transparent); }
-.lat.on .t { color: var(--at); }
+.lat.on .t { color: var(--tx); }
 .lat.on .lic { opacity: 1; }
-.lat.on .lp, .lat.on .lp:hover { background: var(--a); color: #fff; }
+.lat.on .lp, .lat.on .lp:hover { background: var(--a); color: var(--a-sobre, var(--sobre-cor)); }
 .lat.arq { opacity: .6; }
 /* a reunião rodando: a linha toda na cor dela */
 .lat.reu { background: color-mix(in srgb, var(--a) 14%, var(--pn)); border-color: color-mix(in srgb, var(--a) 55%, transparent); }
 .lat.reu .nm { color: var(--tx); }
-.fx .lats { margin-top: 12px; }
-.fm .lats { align-self: center; max-width: 440px; width: 100%; }
+.fx .lats { margin-top: var(--e-3); }
+.fm .lats { align-self: center; max-width: 27.5rem; width: 100%; }
 body:has(> .dlg-fundo) .lat.on .pt { box-shadow: none; }
+/* spec 018: com a fonte de 14 e os botões de 28, a linha da atividade no painel do timer (36% da
+   janela) cabe até a largura mínima, de 820, com a barra de rolagem à vista (depois das regras do
+   .fx e da .lat, para valer por cima delas) */
+@media (max-width: 900px) {
+  .fx { padding-left: var(--e-4); padding-right: var(--e-4); }
+  .lat { gap: var(--e-1); }
+}
 
-/* rodada 14: as partes da etiqueta ("manual + esperando você"), cada uma na cor dela; a segunda,
-   sem espaço, vira um ponto na cor dela (a etiqueta inteira na dica) */
-.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--ct); }
-.s-reuniao { color: var(--at, var(--ct)); font-weight: 600; }
-.s-esperando { color: var(--acento); font-weight: 600; }
+/* rodada 14: as partes da etiqueta ("▶ ligado · esperando você"), cada uma no tom dela; a segunda,
+   sem espaço, vira o ícone do estado dela, no tom dela (spec 018, US 018.3: antes era um ponto, e o
+   estado ficava só na cor), com a etiqueta inteira na dica. Spec 017: neutras, e só o "esperando
+   você" no coral */
+.s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--tx2); }
+.s-reuniao { color: var(--tx2); font-weight: 600; }
+.s-esperando { color: var(--sinal); font-weight: 600; }
 .s-segundo_plano { color: var(--tx3); font-style: italic; }
-.s-pausado { color: var(--mu); }
+.s-pausado { color: var(--tx3); }
 .mais { color: var(--mu); font-weight: 400; font-style: normal; }
-.pt2 { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: currentColor; vertical-align: middle; }
+/* o " · " entre as partes, dentro do fundo tingido da etiqueta (ali o --mu não passa) */
+:is(.ksit, .why) .mais { color: var(--tx3); }
+.pt2 { display: inline-block; margin-left: var(--e-1); vertical-align: middle; }
+.pt2 .ico { width: var(--ic-12); height: var(--ic-12); }

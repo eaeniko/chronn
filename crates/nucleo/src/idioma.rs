@@ -155,7 +155,7 @@ const PT: &[(&str, &str)] = &[
     ("pg.pausado", "Deixar pausado"),
     ("pg.contar_desde", "Contar desde {0}"),
     ("pg.retomar_agora", "Retomar agora"),
-    ("pg.contar_fora", "Contar o tempo fora"),
+    ("pg.contar_n", "Contar {0}"),
     ("pg.outro_timer", "Outro timer…"),
     ("pg.novo_timer", "+ Novo timer…"),
     ("pg.nao_contar", "Não contar"),
@@ -296,6 +296,14 @@ const PT: &[(&str, &str)] = &[
     ("erro.regra_nao_encontrada", "Regra não encontrada"),
     ("erro.pasta_ja_e_de", "A pasta já é de {0}."),
     ("erro.sessao_nao_encontrada", "Sessão não encontrada"),
+    // o app que não abriu (spec 008): a caixa do Windows, no idioma do Windows
+    ("abrir.dados", "O {app} não conseguiu abrir os seus dados.\n\n{0}\n\nArquivo: {1}\n\nAbrir a pasta dos backups?"),
+    ("abrir.travado", "O arquivo está aberto em outro programa."),
+    ("abrir.estragado", "O arquivo parece estragado. Dá para voltar um backup."),
+    ("abrir.disco_cheio", "O disco está cheio."),
+    ("abrir.sem_permissao", "Sem permissão para abrir o arquivo."),
+    ("abrir.erro", "Erro: {0}"),
+    ("abrir.app", "O {app} não conseguiu abrir.\n\n{0}"),
 ];
 
 const EN: &[(&str, &str)] = &[
@@ -310,7 +318,7 @@ const EN: &[(&str, &str)] = &[
     ("pg.pausado", "Leave paused"),
     ("pg.contar_desde", "Count from {0}"),
     ("pg.retomar_agora", "Resume now"),
-    ("pg.contar_fora", "Count the time away"),
+    ("pg.contar_n", "Count {0}"),
     ("pg.outro_timer", "Another timer…"),
     ("pg.novo_timer", "+ New timer…"),
     ("pg.nao_contar", "Don’t count"),
@@ -448,6 +456,13 @@ const EN: &[(&str, &str)] = &[
     ("erro.regra_nao_encontrada", "Rule not found"),
     ("erro.pasta_ja_e_de", "The folder already belongs to {0}."),
     ("erro.sessao_nao_encontrada", "Session not found"),
+    ("abrir.dados", "{app} couldn't open your data.\n\n{0}\n\nFile: {1}\n\nOpen the backups folder?"),
+    ("abrir.travado", "The file is open in another program."),
+    ("abrir.estragado", "The file looks damaged. You can restore a backup."),
+    ("abrir.disco_cheio", "The disk is full."),
+    ("abrir.sem_permissao", "No permission to open the file."),
+    ("abrir.erro", "Error: {0}"),
+    ("abrir.app", "{app} couldn't start.\n\n{0}"),
 ];
 
 #[cfg(test)]

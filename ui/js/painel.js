@@ -8,6 +8,7 @@ import { curto, relogio, relogioGrande, horaMin, totalDeTimers, totalDoGrupo, da
 import {
   secaoGrupo,
   relogioFoco,
+  iconeSobre,
   destino,
   msDoTimer,
   chaveGrupo,
@@ -89,6 +90,7 @@ import { iniciarTour, mostrarFaixaTour, tourAtivo, passosDoTour, htmlDoMenuAjuda
 import { DICAS, gatilhos, criarFila, balaoDeDica, fecharDicaAVista } from './dicas.js';
 import { TEXTOS, definirIdioma, idiomaDoEstado, idiomaInicial, aplicarTextos, CHAVE_IDIOMA } from './textos.js';
 import { htmlDoMenuTelas, rotuloDaTela, proximoNoMenu } from './telas.js';
+import { icone, preencherIcones } from './icones.js';
 
 // as dicas longas em linhas curtas (rodada 19)
 vigiarTitulos();
@@ -308,7 +310,8 @@ function campoDeRenomear() {
   if (!gd || gh.querySelector('input.g-ren')) return;
   const caixa = document.createElement('span');
   caixa.className = 'gd gd-ren';
-  caixa.innerHTML = `<span class="fd" aria-hidden="true">${esc(gd.querySelector('.fd')?.textContent ?? '')}</span><input class="g-ren" type="text" maxlength="${GRUPO_NOME_MAX}" spellcheck="false" autocomplete="off" aria-label="${esc(TEXTOS.renomearGrupoRotulo(r.original))}">`;
+  // a seta do grupo fica (o ícone dela, spec 017), no lugar de sempre
+  caixa.innerHTML = `${gd.querySelector('.fd')?.outerHTML ?? ''}<input class="g-ren" type="text" maxlength="${GRUPO_NOME_MAX}" spellcheck="false" autocomplete="off" aria-label="${esc(TEXTOS.renomearGrupoRotulo(r.original))}">`;
   const campo = caixa.querySelector('input');
   campo.value = r.valor;
   gd.replaceWith(caixa);
@@ -465,6 +468,7 @@ function desenharPainel(atual, agora) {
     const g = grupoDe(atual);
     foco.innerHTML = relogioFoco(atual, agora, g) + destino(atual, g);
     foco.style.setProperty('--c', cor(atual.cor));
+    foco.style.setProperty('--c-sobre', iconeSobre(atual.cor));
   } else {
     foco.innerHTML = '';
   }
@@ -809,8 +813,10 @@ function mostrarFaixaHooks(...estado) {
     el.querySelector('span').textContent = f.texto;
     $('#bt-hooks-atualizar').textContent = f.botao;
     const esc = $('#bt-hooks-esconder');
-    esc.textContent = f.esconder;
-    esc.className = f.esconder === '×' ? 'esconder' : 'esconder-txt';
+    // sem texto, o × (o `x` do conjunto); com texto ("Agora não"), o botão de texto
+    if (f.esconder) esc.textContent = f.esconder;
+    else esc.innerHTML = icone('x');
+    esc.className = f.esconder ? 'esconder-txt' : 'esconder';
     el.dataset.atualizar = f.atualizar ? '1' : '';
   }
   el.hidden = !f || faixaHooksEscondida || Boolean(document.querySelector('.dlg-fundo'));
@@ -1366,6 +1372,8 @@ nomearPagina(document);
 definirIdioma(idiomaInicial(lerLocal(CHAVE_IDIOMA, null), navigator.language));
 // os textos fixos do HTML (`data-texto`, `data-dica`, `data-rotulo`) e o `lang`
 aplicarTextos(document);
+// os ícones do cabeçalho e das faixas (spec 017, US 017.4): o HTML só marca o lugar (`data-ic`)
+preencherIcones(document);
 document.addEventListener('click', aoClicar);
 document.addEventListener('keydown', aoTeclar);
 vigiarAtualizacao();

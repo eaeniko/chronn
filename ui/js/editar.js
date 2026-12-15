@@ -5,7 +5,7 @@
 // Sem dependência do Painel: o dock também usa `ligarATimer` (opção "Outro timer…" / "Escolher timer…" da pergunta).
 // Cada função recebe o snapshot atual; erros dos comandos aparecem dentro do diálogo.
 import { chamar } from './api.js';
-import { esc, cor, estadoDaSessao, ajusteDoTimer, atividadesAtivas, atividadePorId, comOAtual } from './componentes.js';
+import { esc, cor, ehCor, estadoDaSessao, ajusteDoTimer, atividadesAtivas, atividadePorId, comOAtual } from './componentes.js';
 import { codigosDoLink, deltaDoAjuste, textoDoAjuste, TRABALHO, minusculas } from './formato.js';
 import { NOME_APP } from './nome.js';
 import { espacosAtivos, comAbas, gruposPorEspaco, espacoPreEscolhido, ESPACO_PRIMEIRO } from './espacos.js';
@@ -18,19 +18,26 @@ aoTrocarIdioma(() => {
   TEXTO_PEDIDO_DESCARTADO = TEXTOS.pedidoDescartado;
 });
 
-/** Paleta fixa dos timers e grupos (a mesma dos mockups). */
+/**
+ * Paleta fixa dos timers e grupos (spec 017, a da paleta 4). O laranja saiu: o coral é o sinal de
+ * "agora" e "sua vez", e nunca é cor de timer (todas ficam a ΔE 28 ou mais dele). Os timers que já
+ * existem guardam a cor deles (o seletor mostra a de fora da paleta como 11ª amostra).
+ */
 export const PALETA = [
-  '#ff6b4a',
   '#7b88ff',
   '#2fd19b',
-  '#f2b63c',
+  '#f2c84b',
   '#c37be6',
   '#e86fa6',
   '#5ec8f0',
   '#9bd35a',
-  '#d9a066',
+  '#4fb3a9',
+  '#b8a58a',
   '#7d808a',
 ];
+
+/** A cor para um seletor de cor: a guardada, ou, sem um hex válido, o cinza da paleta. */
+export const corDoSeletor = (c) => (ehCor(c) ? c : PALETA[PALETA.length - 1]);
 
 const texto = (e) => (typeof e === 'string' ? e : TEXTOS.naoDeuCerto);
 export { texto as textoDoErro };
@@ -340,7 +347,7 @@ const campoTexto = (nome, rotulo, valor = '', dica = '', extra = '') => `<label 
 </label>`;
 
 function campoCor(atualCor, nome = 'cor', legenda = TEXTOS.cor) {
-  const c = cor(atualCor);
+  const c = corDoSeletor(atualCor);
   const cores = PALETA.includes(c) ? PALETA : [...PALETA, c];
   const sw = cores
     .map(

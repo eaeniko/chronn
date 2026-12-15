@@ -1,14 +1,14 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 // Dock flutuante em duas etapas. Recolhido: os timers rodando (e os parados com uma sessão
-// esperando você), o total do dia e ⤢ (a janela acompanha a largura do conteúdo). Expandido: o
+// esperando você), o total do dia e o expandir (a janela acompanha a largura do conteúdo). Expandido: o
 // total, os timers por grupo, as perguntas, a sessão que você está lendo (ou escrevendo) e "Abrir o app"; recolhe
 // pelo traço do topo ou ao clicar fora do dock. Com a opção "Mostrar o que cada timer está
-// fazendo", cada timer leva a etiqueta da situação: curta no recolhido (largura fixa, reticências),
-// por extenso no expandido.
+// fazendo", cada timer leva a situação: no recolhido, o ícone dela num selo na cor do timer (o D2
+// da spec 018; só o "esperando você" vem escrito), e por extenso no expandido.
 // O ■ (encerrar) fica em cada linha do expandido e, no recolhido, só no lembrete "esperando você",
-// no lugar que já era reservado ao botão (nos rodando ele alargaria o dock). O 👥 (reunião manual)
-// fica só no expandido, ao lado do play; no recolhido, a etiqueta diz "reunião" (ou "reunião +
-// Claude", com o Claude trabalhando junto), na cor da atividade. O tempo é sempre o número do
+// ao lado do ▶ (nos rodando ele alargaria o dock). O 👥 (reunião manual) fica só no expandido, ao
+// lado do play; no recolhido, as pessoas ficam no selo (a etiqueta "reunião", ou "reunião +
+// Claude", fica na dica). Os ícones são do conjunto (icones.js). O tempo é sempre o número do
 // timer: o total da tarefa (a soma das atividades) desde o último zerar, com "desde …" na dica; no
 // expandido, com mais de uma atividade, a linha do timer ganha uma sublinha com o tempo de cada uma.
 // O total do dia ("hoje") é o de hoje.
@@ -18,7 +18,7 @@ import { chamar, aoMudar } from './api.js';
 import { curto, horaMin, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
 import {
   esc,
-  cor,
+  varsDaCor,
   botaoPlay,
   botaoEncerrar,
   botaoReuniao,
@@ -47,6 +47,8 @@ import { nomearPagina, marcaDeTeste } from './nome.js';
 import { vigiarTitulos, trocarTitulo } from './titulos.js';
 import { pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto } from './espacos.js';
 import { TEXTOS, definirIdioma, idiomaDoEstado, idiomaInicial, aplicarTextos, CHAVE_IDIOMA } from './textos.js';
+import { icone, iconeDaEtiqueta } from './icones.js';
+import { criarRedesenho } from './redesenho.js';
 
 // as dicas longas em linhas curtas (rodada 19)
 vigiarTitulos();
@@ -102,55 +104,61 @@ aplicarLado(lado);
 
 // ---- desenho ----
 
-const ICONE_EXPANDIR = '⤢';
-// um traço, como o "minimizar" das janelas: o ⤡ era quase igual ao ⤢ e ninguém achava
-const ICONE_RECOLHER =
-  '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 6h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+/** O "esperando você" numa das partes da etiqueta (sozinho, "pausado · …" ou "▶ ligado · …"). */
+const esperaVoce = (e) => e?.p1.k === 'esperando' || e?.p2?.k === 'esperando';
 
 /**
- * Nome do timer no recolhido. Com a situação ligada, a etiqueta fica em cima do nome, numa coluna
- * de largura fixa (o dock não muda de largura quando a etiqueta troca) e sempre com a linha dela,
- * mesmo vazia (a altura não pula quando uma etiqueta aparece). No modo "Espaço em texto" (rodada
- * 24), a linha começa pelo nome do espaço ("Pessoal · escrevendo"; sem situação, só "Pessoal"), e
- * as reticências cortam a linha inteira.
+ * A etiqueta por extenso, a mesma do expandido ("Claude trabalhando", "você lendo"): só as de uma
+ * parte, fora o "▶ ligado", têm a forma longa; as compostas e o pausado ficam como estão.
+ */
+const porExtenso = (e) => (e.p2 || e.p1.k === 'manual' ? e.texto : TEXTOS.situacao[e.p1.k]?.longa ?? e.texto);
+
+/**
+ * O estado do selo de um timer no recolhido (o D2 da spec 018): o ícone (o da primeira parte; com
+ * o "esperando você" numa das partes, o sino) e a etiqueta inteira, por extenso, para a dica (o
+ * ícone sozinho não diz tudo). Sem a situação (Ajustes → Dock), nulo: o ponto de sempre, sem ícone.
+ */
+function estadoDoSelo(t, sit) {
+  const e = sit ? t.etiqueta : null;
+  const nome = iconeDaEtiqueta(e);
+  return nome ? { icone: nome, dica: e.dica ?? porExtenso(e) } : null;
+}
+
+/**
+ * Nome do timer no recolhido (o D2 da spec 018): uma linha só, com o nome (reticências a partir de
+ * 9rem). O estado fica no selo, antes do nome; o único escrito é o "esperando você" (o texto curto
+ * de sempre), ao lado do nome, no coral; o leitor de tela já ouve a etiqueta inteira no selo, e o
+ * texto fica só para os olhos (sem repetir). No modo "Espaço em texto" (rodada 24), uma linha pequena
+ * em cima, só com o nome do espaço.
  */
 function nomeRecolhido(t, sit, esp = { modo: 'timer', espaco: null }) {
   const nome = `<span class="nm" title="${esc(t.nome)}">${esc(t.nome)}</span>`;
   const espaco = espacoEmTexto(esp);
-  if (!sit && !espaco) return nome;
-  // a coluna fixa de 104 px: com mais de 16 letras, a segunda parte vira um ponto (rodada 14)
-  const e = sit ? t.etiqueta : null;
-  if (espaco) {
-    const dica = esc(e ? `${esp.espaco.nome} · ${e.texto}` : esp.espaco.nome);
-    const resto = e ? `<span class="mais"> · </span>${htmlEtiqueta(e, 16)}` : '';
-    return `<span class="tx"><small class="sit${e ? ` ${e.p1.k}` : ''}" title="${dica}">${espaco}${resto}</small>${nome}</span>`;
-  }
-  const etiqueta = e ? `<small class="sit ${e.p1.k}" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e, 16)}</small>` : '<small class="sit"></small>';
-  return `<span class="tx">${etiqueta}${nome}</span>`;
+  const linha = espaco ? `<span class="tx"><small class="sit" title="${esc(esp.espaco.nome)}">${espaco}</small>${nome}</span>` : nome;
+  const vez = sit && esperaVoce(t.etiqueta) ? `<small class="sit esperando" aria-hidden="true">${esc(TEXTOS.situacao.esperando.curta)}</small>` : '';
+  return linha + vez;
 }
 
-/** A cor da Reunião (`--a`), para a etiqueta "reunião" na cor da atividade. */
+/** A cor da Reunião (`--a`, e o ícone sobre ela, `--a-sobre`), para o 👥 aceso na cor da atividade. */
 function corDaReuniao() {
   const r = atividadePorId(REUNIAO);
-  return r ? `;--a:${cor(r.cor)}` : '';
+  return r ? `;${varsDaCor('--a', r.cor)}` : '';
 }
 
 /**
- * Um timer no recolhido. O lembrete "esperando você" (timer parado) não tem play: um clique ali
- * ligaria um play manual por engano. No lugar dele fica o ■, que tira o lembrete do dock (sem
- * mudar a largura: o espaço já era do botão). A dica diz onde responder.
+ * Um timer no recolhido. O lembrete "esperando você" (timer parado) tem o ▶ e o ■ lado a lado: o
+ * ▶ é o play de sempre (você vai trabalhar nele agora, um play manual) e o ■ tira o lembrete do
+ * dock. A dica diz onde responder.
  */
 function timerRecolhido(t, sit) {
-  // o pausado (rodada 14) tem o ▶ para retomar
-  const fim = t.rodando || t.pausado
+  // o rodando tem o ⏸; o pausado (rodada 14), o ▶ para retomar
+  const fim = t.rodando || t.pausado || !podeEncerrar(t)
     ? botaoPlay(t, 'p')
-    : podeEncerrar(t)
-      ? botaoEncerrar(t, 'p')
-      : '<span class="p lembrete" aria-hidden="true"></span>';
+    : `<span class="bts">${botaoPlay(t, 'p')}${botaoEncerrar(t, 'p')}</span>`;
   const dica = t.rodando ? '' : ` title="${esc(dicaDoLembrete(t))}"`;
-  // com 2 ou mais espaços, o espaço do timer como os Ajustes pedem (rodada 24): um ponto só
+  // com 2 ou mais espaços, o espaço do timer como os Ajustes pedem (rodada 24): um selo (ou ponto) só
   const esp = espacoNoRecolhido(snap, snap.grupos.flatMap((g) => g.timers).find((x) => x.id === t.id) ?? t);
-  return `<div class="dk${t.rodando ? '' : ' parado'}" style="--c:${cor(t.cor)}${corDaReuniao()}"${dica}>${pontoRecolhido(t, esp)}${nomeRecolhido(t, sit, esp)}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${horaMin(t.ms)}</span>${fim}</div>`;
+  return `<div class="dk${t.rodando ? '' : ' parado'}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"${dica}>${pontoRecolhido(t, esp, estadoDoSelo(t, sit))}${nomeRecolhido(t, sit, esp)}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${horaMin(t.ms)}</span>${fim}</div>`;
 }
 
 function recolhido(agora) {
@@ -162,13 +170,13 @@ function recolhido(agora) {
       .join('') +
     (fora ? `<span class="dmais" title="${esc(fora.dica)}">${esc(fora.texto)}</span>` : '');
   const dois = snap.config.dock_botoes === 'dois'
-    ? `<button class="dbt" data-acao="abrir" title="${TEXTOS.abrirOApp}" aria-label="${TEXTOS.abrirOApp}">⧉</button>`
+    ? `<button class="dbt" data-acao="abrir" title="${TEXTOS.abrirOApp}" aria-label="${TEXTOS.abrirOApp}">${icone('abrir')}</button>`
     : '';
   const p = snap.perguntas[0];
-  // a pergunta de sessão nova tem o cartão mais largo (rodada 27, opção A: 400 px)
+  // a pergunta de sessão nova tem o cartão mais largo (rodada 27, opção A: 25rem, 400 px)
   const ask = p ? `<div class="ask${perguntaGrande(p) ? ' sn' : ''}">${htmlDaPergunta(p)}</div>` : '';
   const total = `<div class="dtot" title="${dicaDoTotal(agora)}">${TEXTOS.hojeMin} <b class="mono" data-total-dia>${totalDoDia(agora)}</b></div>`;
-  return `<div class="pilula">${marcaDeTeste()}${timers}${total}<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${ICONE_EXPANDIR}</button>${dois}</div>${ask}${avisoDeLigacao('dav')}`;
+  return `<div class="pilula">${marcaDeTeste()}${timers}${total}<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${icone('expandir')}</button>${dois}</div>${ask}${avisoDeLigacao('dav')}`;
 }
 
 /** Os avisos de ligada sozinha que ainda valem (o núcleo diz até quando). */
@@ -214,7 +222,7 @@ function lendoAgora() {
 /**
  * Situação por extenso numa linha do expandido ("Claude trabalhando", "você lendo", "manual +
  * esperando você", "segundo plano"...). O lembrete fica pelo tempo do app (Ajustes → "Lembretes
- * no dock"; até a virada do dia por padrão). Com mais de 20 letras, a segunda parte vira um ponto.
+ * no dock"; até a virada do dia por padrão). Com mais de 20 letras, a segunda parte vira o ícone dela.
  */
 function situacaoExpandido(t) {
   const e = comSituacao() ? etiquetaComposta(t, Date.now(), esperaAppAtual(), 'longa') : null;
@@ -231,7 +239,7 @@ function expandidoHtml(agora) {
         g.timers
           .map(
             (t) =>
-              `<div class="dx-r${t.rodando ? ' on' : ''}" style="--c:${cor(t.cor)}${corDaReuniao()}"><i></i>${pontoDoEspaco(snap, t)}<span class="nm" title="${esc(t.nome)}">${esc(t.nome)}</span>${situacaoExpandido(t)}<span class="t mono" data-tempo="${t.id}"${tituloDoTempo(t, agora)}>${relogio(msDoTimer(t, agora))}</span>${botaoEncerrar(t, 'p', true)}${botaoReuniao(t, 'p')}${botaoPlay(t, 'p')}</div>` +
+              `<div class="dx-r${t.rodando ? ' on' : ''}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"><i></i>${pontoDoEspaco(snap, t)}<span class="nm" title="${esc(t.nome)}">${esc(t.nome)}</span>${situacaoExpandido(t)}<span class="t mono" data-tempo="${t.id}"${tituloDoTempo(t, agora)}>${relogio(msDoTimer(t, agora))}</span>${botaoEncerrar(t, 'p', true)}${botaoReuniao(t, 'p')}${botaoPlay(t, 'p')}</div>` +
               // com mais de uma atividade no dia: o tempo de cada uma, numa sublinha pequena
               linhaDivisao(t, agora, 'dx-at'),
           )
@@ -250,24 +258,36 @@ function expandidoHtml(agora) {
   const pausarTudo = n ? `<button class="dpa" data-acao="pausar-tudo" title="${esc(TEXTOS.rodando(n))}">${TEXTOS.pausarTudo}</button>` : '';
   return `<div class="dx-top">${marcaDeTeste()}<b class="mono" data-total-dia title="${dicaDoTotal(agora)}">${totalDoDia(agora)}</b><small>${TEXTOS.hojeMin}</small><span class="sp"></span>
   ${pausarTudo}
-  <button class="dbt" data-acao="recolher" title="${TEXTOS.recolher}" aria-label="${TEXTOS.recolherODock}">${ICONE_RECOLHER}</button>
-  <button class="dbt" data-acao="ajustes" title="${TEXTOS.ajustesDica}" aria-label="${TEXTOS.ajustesDica}">⚙&#xFE0E;</button></div>
+  <button class="dbt" data-acao="recolher" title="${TEXTOS.recolher}" aria-label="${TEXTOS.recolherODock}">${icone('recolher')}</button>
+  <button class="dbt" data-acao="ajustes" title="${TEXTOS.ajustesDica}" aria-label="${TEXTOS.ajustesDica}">${icone('engrenagem')}</button></div>
 ${asks ? `<div class="dx-asks" data-tauri-drag-region="false">${asks}</div>` : ''}
 <div class="dx-lista" data-tauri-drag-region="false">${grupos || `<p class="dx-vazio">${TEXTOS.nenhumTimerAinda}</p>`}</div>
 <button class="dx-open" data-acao="abrir">${TEXTOS.abrirOApp}</button>
 <button class="grip" data-acao="redimensionar" title="${TEXTOS.redimensionar}" aria-label="${TEXTOS.redimensionarODock}" tabindex="-1"></button>`;
 }
 
-function desenhar() {
-  if (!snap || expandido === null) return;
+// Spec 008 (US 008.4): o clique no dock sempre pega. O mesmo desenho não toca no DOM (o hover, a
+// dica e o foco ficam), e com o mouse apertado no dock o desenho novo espera o soltar (redesenho.js).
+const redesenho = criarRedesenho({
+  raiz,
+  montar: desenhoAtual,
+  rolavel: '.dx-lista',
+  // os números do relógio, que o desenho igual não traz, e o aviso que vence
+  depois: () => {
+    andar();
+    vencerAvisos();
+  },
+});
+
+/** O desenho de agora (a etapa e o HTML dela); nulo antes do primeiro estado. */
+function desenhoAtual() {
+  if (!snap || expandido === null) return null;
   const agora = Date.now();
-  const lista = raiz.querySelector('.dx-lista');
-  const rolagem = lista ? lista.scrollTop : 0;
-  raiz.className = expandido ? 'exp' : 'rec';
-  raiz.innerHTML = expandido ? expandidoHtml(agora) : recolhido(agora);
-  const nova = raiz.querySelector('.dx-lista');
-  if (nova) nova.scrollTop = rolagem;
-  vencerAvisos();
+  return { classe: expandido ? 'exp' : 'rec', html: expandido ? expandidoHtml(agora) : recolhido(agora) };
+}
+
+function desenhar() {
+  redesenho.pedir();
 }
 
 // ---- avisos fora do dock (rodada 15) ----
@@ -468,6 +488,8 @@ function andar() {
       trocarTexto(el, el.dataset.hm !== undefined ? horaMin(ms) : relogio(ms));
       if (dica) trocarTitulo(el, dica);
     }
+    // a dica da sublinha por atividade (spec 008: o desenho igual fica com a de antes)
+    for (const el of raiz.querySelectorAll(`[data-divisao="${t.id}"]`)) trocarTitulo(el, dicaDoTempo(t, agora, TEXTOS.porAtividade));
   }
   // as sublinhas por atividade do expandido (só quando o texto muda)
   andarAtividades(raiz, todosTimers(), agora);

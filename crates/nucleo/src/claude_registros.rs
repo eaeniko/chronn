@@ -3,8 +3,14 @@
 //! no app; sem ele, o `aiTitle` que o Claude Code do terminal gera, 0.6.1) e a conta (o
 //! `accountUuid` da linha `session-owner`, que sai daqui só como resumo, 0.6.1). Nenhum texto de
 //! prompt ou de resposta é guardado: só as linhas desses três tipos são lidas.
+//!
+//! A leitura é **para a frente** (spec 012, US 012.1; como o `LeitorDoTranscript` do fim do
+//! transcript): cada sessão guarda em memória até onde já leu e o que achou (`LeitorDoNome`), e
+//! cada leitura lê só o que foi acrescentado, em linhas inteiras, em pedaços (`PEDACO`): o arquivo
+//! nunca é montado inteiro na memória.
 
-use std::path::Path;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,6 +19,12 @@ use std::io::{Read, Seek, SeekFrom};
 const CAUDA: u64 = 256 * 1024;
 /// O começo do arquivo lido para achar a conta (a linha `session-owner` vem no início).
 const CABECA: u64 = 256 * 1024;
+/// O pedaço lido de cada vez (spec 012).
+const PEDACO: usize = 1024 * 1024;
+/// A linha mais longa que ainda é olhada: as três que importam são curtas; uma maior (o resultado
+/// de uma ferramenta, uma imagem) é pulada, e a memória fica em uns dois pedaços, qualquer que
+/// seja o tamanho do arquivo.
+const LINHA_MAX: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Linha {
@@ -35,88 +47,183 @@ pub struct RegistroDaSessao {
     pub conta: Option<String>,
 }
 
-/// O que um pedaço do transcript tem: o último `custom-title`, o último `ai-title` e a primeira
+/// O que um trecho do transcript tem: o último `custom-title`, o último `ai-title` e a primeira
 /// conta (já resumida).
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Achados {
     custom: Option<String>,
     ia: Option<String>,
     conta: Option<String>,
 }
 
-fn achar(texto: &str) -> Achados {
-    let mut a = Achados::default();
-    let nao_vazio = |t: Option<String>| t.filter(|t| !t.trim().is_empty());
-    for l in texto.lines() {
+impl Achados {
+    /// Uma linha inteira do transcript.
+    fn olhar(&mut self, l: &str) {
         // só as linhas dos três tipos são abertas como JSON (as outras nem são lidas por inteiro)
         if !(l.contains("\"custom-title\"") || l.contains("\"ai-title\"") || l.contains("\"session-owner\"")) {
-            continue;
+            return;
         }
-        let Ok(x) = serde_json::from_str::<Linha>(l) else { continue };
+        let Ok(x) = serde_json::from_str::<Linha>(l) else { return };
+        let nao_vazio = |t: Option<String>| t.filter(|t| !t.trim().is_empty());
         match x.tipo.as_deref() {
             Some("custom-title") => {
                 if let Some(t) = nao_vazio(x.titulo) {
-                    a.custom = Some(t);
+                    self.custom = Some(t);
                 }
             }
             Some("ai-title") => {
                 if let Some(t) = nao_vazio(x.titulo_ia) {
-                    a.ia = Some(t);
+                    self.ia = Some(t);
                 }
             }
-            Some("session-owner") if a.conta.is_none() => a.conta = fila::resumo_da_conta(x.conta.as_deref()),
+            Some("session-owner") if self.conta.is_none() => self.conta = fila::resumo_da_conta(x.conta.as_deref()),
             _ => {}
         }
     }
-    a
-}
 
-/// O texto de `bytes` sem a primeira linha, que pode estar cortada ao meio (`cortado`), nem a
-/// última, quando o pedaço acaba antes do fim do arquivo (`ate_o_fim` falso).
-fn linhas_inteiras(bytes: &[u8], cortado: bool, ate_o_fim: bool) -> String {
-    let texto = String::from_utf8_lossy(bytes);
-    let mut s: &str = &texto;
-    if cortado {
-        s = s.split_once('\n').map_or("", |(_, resto)| resto);
+    /// O que veio depois (`novos`) vence nos nomes; a conta fica a primeira.
+    fn juntar(&mut self, novos: Achados) {
+        self.custom = novos.custom.or(self.custom.take());
+        self.ia = novos.ia.or(self.ia.take());
+        self.conta = self.conta.take().or(novos.conta);
     }
-    if !ate_o_fim {
-        s = s.rsplit_once('\n').map_or("", |(antes, _)| antes);
-    }
-    s.to_string()
 }
 
-/// O nome e a conta da sessão. `quer_conta`: a sessão ainda não tem conta (a do hook vence; sem
-/// ela, a do transcript). Lê o fim do arquivo; sem `customTitle` lá, o arquivo inteiro (o
-/// `customTitle` antigo vence o `aiTitle` novo); com nome e sem a conta pedida, o começo.
-pub fn registro_da_sessao(transcript: &Path, quer_conta: bool) -> RegistroDaSessao {
-    ler(transcript, quer_conta).unwrap_or_default()
-}
-
-fn ler(transcript: &Path, quer_conta: bool) -> Option<RegistroDaSessao> {
-    let mut f = std::fs::File::open(transcript).ok()?;
-    let tamanho = f.metadata().ok()?.len();
-    let fim = |a: Achados| RegistroDaSessao { titulo: a.custom.or(a.ia), conta: a.conta };
-    if tamanho > CAUDA {
-        f.seek(SeekFrom::Start(tamanho - CAUDA)).ok()?;
-        let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).ok()?;
-        let cauda = achar(&linhas_inteiras(&bytes, true, true));
-        if cauda.custom.is_some() {
-            if !quer_conta || cauda.conta.is_some() {
-                return Some(fim(cauda));
+/// Lê `f` de `inicio` a `fim` em pedaços de `pedaco` bytes e passa cada linha inteira a `linha`.
+/// `no_meio`: `inicio` cai no meio de uma linha, que é pulada (sem olhar o byte de antes: se
+/// `inicio` for o começo exato de uma linha, ela é pulada inteira, como no código de antes; um
+/// `customTitle` perdido ali só leva à leitura do arquivo inteiro). A linha mais longa que
+/// `LINHA_MAX` é pulada também. Devolve até onde as linhas inteiras foram (a linha incompleta no fim fica para
+/// a próxima leitura).
+fn ler_linhas(f: &mut File, inicio: u64, fim: u64, no_meio: bool, pedaco: usize, mut linha: impl FnMut(&str)) -> std::io::Result<u64> {
+    f.seek(SeekFrom::Start(inicio))?;
+    let total = fim.saturating_sub(inicio);
+    let mut f = Read::by_ref(f).take(total);
+    // a leitura para a frente de poucos KB não aloca o pedaço inteiro
+    let mut buf = vec![0u8; pedaco.min(usize::try_from(total).unwrap_or(usize::MAX)).max(1)];
+    // o começo da linha que veio de pedaços anteriores
+    let mut resto: Vec<u8> = Vec::new();
+    // dentro de uma linha que não é olhada (a cortada no começo, a longa demais)
+    let mut pulando = no_meio;
+    let (mut pos, mut ate) = (inicio, inicio);
+    loop {
+        let n = match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let b = &buf[..n];
+        match (b.iter().position(|c| *c == b'\n'), b.iter().rposition(|c| *c == b'\n')) {
+            (Some(i), Some(j)) => {
+                // a linha que vinha dos pedaços anteriores termina aqui
+                if !pulando {
+                    resto.extend_from_slice(&b[..i]);
+                    if resto.len() <= LINHA_MAX {
+                        linha(&String::from_utf8_lossy(&resto));
+                    }
+                }
+                resto.clear();
+                pulando = false;
+                // as linhas inteiras do meio do pedaço, de uma vez
+                if j > i {
+                    String::from_utf8_lossy(&b[i + 1..j]).lines().for_each(&mut linha);
+                }
+                ate = pos + j as u64 + 1;
+                resto.extend_from_slice(&b[j + 1..]);
             }
-            // a conta vem no começo
-            f.seek(SeekFrom::Start(0)).ok()?;
-            let mut bytes = Vec::new();
-            (&mut f).take(CABECA).read_to_end(&mut bytes).ok()?;
-            let cabeca = achar(&linhas_inteiras(&bytes, false, (bytes.len() as u64) >= tamanho));
-            return Some(RegistroDaSessao { titulo: cauda.custom, conta: cabeca.conta });
+            _ if pulando => {}
+            _ => {
+                // nenhuma linha termina neste pedaço
+                resto.extend_from_slice(b);
+                if resto.len() > LINHA_MAX {
+                    resto = Vec::new();
+                    pulando = true;
+                }
+            }
         }
-        f.seek(SeekFrom::Start(0)).ok()?;
+        pos += n as u64;
     }
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).ok()?;
-    Some(fim(achar(&String::from_utf8_lossy(&bytes))))
+    Ok(ate)
+}
+
+/// O que já foi lido do transcript de uma sessão para o nome e a conta (spec 012, US 012.1), só
+/// em memória: até onde, o último `custom-title`, o último `ai-title` e a primeira conta.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeitorDoNome {
+    /// Até onde já leu (o começo da próxima linha); `None` = ainda não leu.
+    pub offset: Option<u64>,
+    /// O arquivo lido: outro no lugar recomeça.
+    arquivo: Option<PathBuf>,
+    achados: Achados,
+}
+
+impl LeitorDoNome {
+    /// O nome (o último `customTitle`; sem nenhum, o último `aiTitle`) e a conta, pelo que já foi
+    /// lido.
+    pub fn registro(&self) -> RegistroDaSessao {
+        let a = &self.achados;
+        RegistroDaSessao { titulo: a.custom.clone().or_else(|| a.ia.clone()), conta: a.conta.clone() }
+    }
+
+    /// Lê o que foi acrescentado ao transcript desde a última leitura e devolve o que ele diz até
+    /// aqui. `quer_conta`: a sessão ainda não tem conta (a do hook vence; sem ela, a do
+    /// transcript). Na primeira leitura, a cauda (`CAUDA`): com um `customTitle` nela, o leitor
+    /// fica no fim do arquivo (e a conta pedida que não estava na cauda vem do começo, `CABECA`);
+    /// sem, o arquivo inteiro uma vez, em pedaços (o `customTitle` antigo vence o `aiTitle` novo).
+    /// O arquivo que encolheu (outro no lugar) ou outro caminho recomeça; o que não abre fica como
+    /// estava.
+    pub fn ler(&mut self, transcript: &Path, quer_conta: bool) -> RegistroDaSessao {
+        let _ = self.ler_com(transcript, quer_conta, PEDACO);
+        self.registro()
+    }
+
+    /// `ler` com pedaços de `pedaco` bytes. Com erro no meio, nada muda.
+    fn ler_com(&mut self, transcript: &Path, quer_conta: bool, pedaco: usize) -> std::io::Result<()> {
+        let mut f = File::open(transcript)?;
+        let tamanho = f.metadata()?.len();
+        let mesmo = self.arquivo.as_deref() == Some(transcript);
+        let mut novo = match self.offset {
+            Some(o) if mesmo && o == tamanho => return Ok(()),
+            // outro caminho, ou encolheu (outro arquivo no lugar): recomeça
+            Some(o) if !mesmo || o > tamanho => LeitorDoNome::default(),
+            _ => self.clone(),
+        };
+        novo.arquivo = Some(transcript.to_path_buf());
+        let mut lidos = Achados::default();
+        let ate = match novo.offset {
+            Some(o) => ler_linhas(&mut f, o, tamanho, false, pedaco, |l| lidos.olhar(l))?,
+            None => {
+                let inicio = tamanho.saturating_sub(CAUDA);
+                // a primeira linha da cauda é pulada mesmo se começar exatamente em `inicio` (veja
+                // `ler_linhas`): sem `customTitle` na cauda, o arquivo inteiro é lido abaixo
+                let ate = ler_linhas(&mut f, inicio, tamanho, inicio > 0, pedaco, |l| lidos.olhar(l))?;
+                if inicio > 0 && lidos.custom.is_none() {
+                    // o `customTitle` pode estar antes da cauda: o arquivo inteiro, uma vez
+                    lidos = Achados::default();
+                    ler_linhas(&mut f, 0, tamanho, false, pedaco, |l| lidos.olhar(l))?
+                } else {
+                    if inicio > 0 && quer_conta && lidos.conta.is_none() {
+                        // a conta vem no começo
+                        let mut cabeca = Achados::default();
+                        ler_linhas(&mut f, 0, CABECA.min(tamanho), false, pedaco, |l| cabeca.olhar(l))?;
+                        lidos.conta = cabeca.conta;
+                    }
+                    ate
+                }
+            }
+        };
+        novo.achados.juntar(lidos);
+        novo.offset = Some(ate);
+        *self = novo;
+        Ok(())
+    }
+}
+
+/// O nome e a conta da sessão, lidos de uma vez (um `LeitorDoNome` novo). `quer_conta`: a
+/// sessão ainda não tem conta.
+pub fn registro_da_sessao(transcript: &Path, quer_conta: bool) -> RegistroDaSessao {
+    LeitorDoNome::default().ler(transcript, quer_conta)
 }
 
 /// O `oauthAccount` do `~/.claude.json` (só os campos do rótulo).
@@ -344,5 +451,162 @@ mod testes {
         assert_eq!((r.titulo.as_deref(), r.conta), (Some("No fim"), fila::resumo_da_conta(Some(uuid))));
         // sem pedir a conta, o começo nem é lido
         assert_eq!(registro_da_sessao(&p, false).conta, None);
+    }
+
+    // ---- spec 012 (US 012.1): o leitor do nome lê para a frente ----
+
+    fn custom(t: &str) -> String {
+        format!("{}\n", serde_json::json!({"type": "custom-title", "customTitle": t, "sessionId": "a"}))
+    }
+    fn ia(t: &str) -> String {
+        format!("{}\n", serde_json::json!({"type": "ai-title", "aiTitle": t, "sessionId": "a"}))
+    }
+    /// Linhas comuns (que não são de nenhum dos três tipos) até passar de `bytes`.
+    fn comuns(bytes: usize) -> String {
+        let linha = format!("{{\"type\":\"assistant\",\"message\":{{\"content\":\"{}\"}}}}\n", "x".repeat(2_000));
+        linha.repeat(bytes / linha.len() + 1)
+    }
+    fn acrescentar(p: &std::path::Path, texto: &str) {
+        use std::io::Write;
+        fs::OpenOptions::new().append(true).open(p).unwrap().write_all(texto.as_bytes()).unwrap();
+    }
+    fn tamanho(p: &std::path::Path) -> u64 {
+        fs::metadata(p).unwrap().len()
+    }
+
+    #[test]
+    fn o_custom_title_do_comeco_vence_o_ai_title_do_fim_e_o_leitor_segue_para_a_frente() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        // uns 3 MB: o `custom-title` fica bem antes da cauda
+        fs::write(&p, custom("Primeiro") + &comuns(3 * 1024 * 1024) + &ia("Gerado no fim")).unwrap();
+        let mut l = LeitorDoNome::default();
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Primeiro"));
+        assert_eq!(l.offset, Some(tamanho(&p)), "leu até o fim");
+        // a segunda leitura só lê o acrescentado: o começo trocado no lugar (o mesmo tamanho) nem é
+        // visto
+        let texto = fs::read_to_string(&p).unwrap().replacen("Primeiro", "Trocado!", 1);
+        fs::write(&p, texto).unwrap();
+        acrescentar(&p, &ia("Outro gerado"));
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Primeiro"), "o ai-title novo não vence o custom");
+        assert_eq!(l.offset, Some(tamanho(&p)));
+        // um `custom-title` novo vence
+        acrescentar(&p, &(comuns(10_000) + &custom("Spec 018: segundo")));
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Spec 018: segundo"));
+        // nada novo: fica como está
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Spec 018: segundo"));
+    }
+
+    #[test]
+    fn a_linha_cortada_no_fim_entra_na_leitura_seguinte() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        fs::write(&p, ia("Gerado")).unwrap();
+        let mut l = LeitorDoNome::default();
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Gerado"));
+        let antes = tamanho(&p);
+        // o Claude Code ainda escrevendo a linha
+        let linha = custom("Meu nome");
+        let (metade, resto) = linha.split_at(linha.len() / 2);
+        acrescentar(&p, metade);
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Gerado"));
+        assert_eq!(l.offset, Some(antes), "a linha incompleta fica para a próxima");
+        acrescentar(&p, resto.trim_end_matches('\n'));
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Gerado"), "ainda sem o fim da linha");
+        acrescentar(&p, "\n");
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Meu nome"));
+        assert_eq!(l.offset, Some(tamanho(&p)));
+    }
+
+    #[test]
+    fn o_arquivo_que_encolheu_recomeca_do_zero() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        fs::write(&p, custom("Antigo") + &comuns(400 * 1024)).unwrap();
+        let mut l = LeitorDoNome::default();
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Antigo"));
+        // outro arquivo no lugar, menor
+        fs::write(&p, ia("Outro")).unwrap();
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Outro"));
+        assert_eq!(l.offset, Some(tamanho(&p)));
+        // o arquivo que sumiu: fica como estava
+        fs::remove_file(&p).unwrap();
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Outro"));
+    }
+
+    #[test]
+    fn outro_arquivo_recomeca_do_zero() {
+        // o transcript da sessão mudou de caminho: o leitor não segue no outro do meio
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a.jsonl"), d.path().join("b.jsonl"));
+        fs::write(&a, custom("Do primeiro") + &comuns(10_000)).unwrap();
+        fs::write(&b, custom("Do segundo") + &comuns(50_000)).unwrap();
+        let mut l = LeitorDoNome::default();
+        assert_eq!(l.ler(&a, false).titulo.as_deref(), Some("Do primeiro"));
+        assert_eq!(l.ler(&b, false).titulo.as_deref(), Some("Do segundo"));
+        assert_eq!(l.offset, Some(tamanho(&b)));
+    }
+
+    #[test]
+    fn a_conta_vem_do_comeco_quando_o_nome_esta_na_cauda() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        let uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+        let dono = format!("{}\n", serde_json::json!({"type": "session-owner", "accountUuid": uuid}));
+        fs::write(&p, dono + &comuns(600 * 1024) + &custom("No fim")).unwrap();
+        let r = LeitorDoNome::default().ler(&p, true);
+        assert_eq!((r.titulo.as_deref(), r.conta), (Some("No fim"), fila::resumo_da_conta(Some(uuid))));
+        // sem pedir a conta, o começo nem é lido
+        let mut l = LeitorDoNome::default();
+        assert_eq!(l.ler(&p, false).conta, None);
+        assert_eq!(l.offset, Some(tamanho(&p)), "o leitor fica no fim do arquivo");
+        // sem `custom-title` na cauda: o arquivo inteiro, e a conta vem junto
+        fs::write(&p, format!("{}\n", serde_json::json!({"type": "session-owner", "accountUuid": uuid})) + &comuns(600 * 1024) + &ia("Gerado")).unwrap();
+        let r = LeitorDoNome::default().ler(&p, true);
+        assert_eq!((r.titulo.as_deref(), r.conta), (Some("Gerado"), fila::resumo_da_conta(Some(uuid))));
+    }
+
+    #[test]
+    fn a_linha_que_atravessa_dois_pedacos_nao_se_perde() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        // o `custom-title` atravessa o limite do primeiro pedaço de 1 MB, fora da cauda
+        let mut antes = comuns(PEDACO - 10_000);
+        // uma linha comum que vai até 30 bytes antes do limite (`{"p":""}` e o fim de linha: 9)
+        antes.push_str(&format!("{{\"p\":\"{}\"}}\n", "y".repeat(PEDACO - 30 - antes.len() - 9)));
+        let texto = antes.clone() + &custom("Atravessa") + &comuns(600 * 1024) + &ia("Gerado");
+        assert_eq!(antes.len(), PEDACO - 30, "a linha do nome cruza o limite");
+        fs::write(&p, &texto).unwrap();
+        assert_eq!(LeitorDoNome::default().ler(&p, false).titulo.as_deref(), Some("Atravessa"));
+        // com pedaços minúsculos, toda linha atravessa algum limite (num arquivo pequeno), na
+        // primeira leitura e na seguinte
+        let p = d.path().join("pequeno.jsonl");
+        for pedaco in [1, 7, 64, 1_000] {
+            fs::write(&p, comuns(5_000) + &custom("Atravessa") + &comuns(5_000) + &ia("Gerado")).unwrap();
+            let mut l = LeitorDoNome::default();
+            l.ler_com(&p, false, pedaco).unwrap();
+            assert_eq!(l.registro().titulo.as_deref(), Some("Atravessa"), "pedaço de {pedaco}");
+            assert_eq!(l.offset, Some(tamanho(&p)));
+            acrescentar(&p, &(comuns(3_000) + &custom("Outro") + &ia("Mais um")));
+            l.ler_com(&p, false, pedaco).unwrap();
+            assert_eq!(l.registro().titulo.as_deref(), Some("Outro"), "pedaço de {pedaco}");
+            assert_eq!(l.offset, Some(tamanho(&p)));
+        }
+    }
+
+    #[test]
+    fn a_linha_longa_demais_e_pulada_sem_perder_a_seguinte() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        // uma linha de 3 MB (o resultado de uma ferramenta, uma imagem) antes do nome
+        let longa = format!("{{\"type\":\"user\",\"message\":\"{}\"}}\n", "x".repeat(3 * 1024 * 1024));
+        fs::write(&p, longa.clone() + &custom("Depois da longa") + &comuns(400 * 1024)).unwrap();
+        assert_eq!(LeitorDoNome::default().ler(&p, false).titulo.as_deref(), Some("Depois da longa"));
+        // e no meio da leitura para a frente
+        let mut l = LeitorDoNome::default();
+        l.ler(&p, false);
+        acrescentar(&p, &(longa + &custom("Novo")));
+        assert_eq!(l.ler(&p, false).titulo.as_deref(), Some("Novo"));
+        assert_eq!(l.offset, Some(tamanho(&p)));
     }
 }

@@ -5,6 +5,7 @@ import { relogio, totalDeTimers, tempoPorAtividade, msDeHoje, hojeDesdeZerar } f
 import {
   esc,
   cor,
+  varsDaCor,
   msDoTimer,
   botaoPlay,
   botaoEncerrar,
@@ -25,6 +26,7 @@ import {
 } from './componentes.js';
 import { gruposDaAba, secoesDaAba } from './espacos.js';
 import { TEXTOS } from './textos.js';
+import { icone } from './icones.js';
 
 /** Linha curta do destino no cartão (o selo do grupo já diz o card padrão por extenso). */
 function destinoCurto(timer, grupo) {
@@ -53,7 +55,7 @@ function cartaoGrande(timer, grupo, agora, selecionado) {
           .map((a) => `<i style="flex-grow:${a.ms};background:${cor(a.cor)}"></i>`)
           .join('')}</div>`
       : '';
-  return `<div class="${cls}" style="--c:${cor(timer.cor)}" data-timer="${timer.id}" tabindex="0">
+  return `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">
   <div class="h"><i></i><span class="nm">${esc(timer.nome)}</span>${botaoMenuTimer(timer)}${botaoReuniao(timer, 'pe')}</div>
   ${etiquetaReuniao(timer, agora)}
   <div class="ds">${etiquetaSituacao(timer, agora)}${auto}${mao}${esc(destinoCurto(timer, grupo))}</div>
@@ -61,7 +63,7 @@ function cartaoGrande(timer, grupo, agora, selecionado) {
     <span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span>
     <span class="ac">
       ${botaoZerar(timer, 'mi', agora)}
-      <button class="mi" data-acao="editar" data-timer="${timer.id}" title="${TEXTOS.editar}" aria-label="${esc(TEXTOS.doTimer(TEXTOS.editar, timer.nome))}">✎</button>
+      <button class="mi" data-acao="editar" data-timer="${timer.id}" title="${TEXTOS.editar}" aria-label="${esc(TEXTOS.doTimer(TEXTOS.editar, timer.nome))}">${icone('lapis')}</button>
     </span>
     ${botaoEncerrar(timer, 'pe')}
     ${botaoPlay(timer, 'pl')}

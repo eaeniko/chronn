@@ -6,7 +6,7 @@
 // A linha do tempo é do dia: os tempos aqui são os de hoje (`msDeHoje`), não o número do timer
 // (o acumulado desde o zerar).
 import { trechosDoDia, reguaDoDia, horaMin, atividadesDosTrechos, msDeHoje, minusculas } from './formato.js';
-import { esc, cor, botaoPlay, ajusteDoTimer, atividadesAtuais } from './componentes.js';
+import { esc, cor, varsDaCor, botaoPlay, ajusteDoTimer, atividadesAtuais, setaDeDobrar } from './componentes.js';
 import { gruposDaAba, comAbas, espacoPorId } from './espacos.js';
 import { TEXTOS } from './textos.js';
 
@@ -87,7 +87,7 @@ export function secaoLinhaDoPainel(grupos, diaInicio, agora, { mostrar = true, a
   // o cabeçalho sempre (aberta ou fechada); aberta e sem tempo hoje, "Nada contado hoje"
   const corpo = aberta ? linhaCompacta(grupos, diaInicio, agora) || `<p class="vazio">${esc(TEXTOS.nadaContadoHoje)}</p>` : '';
   return `<section class="grp lt-painel${aberta ? '' : ' fechado'}">
-  <div class="gh"><button class="gd" data-acao="dobrar" data-grupo="${CHAVE_LINHA}" aria-expanded="${aberta}"><span class="fd" aria-hidden="true">${aberta ? '▾' : '▸'}</span><b>${esc(TEXTOS.linhaDoTempo)}</b></button></div>
+  <div class="gh"><button class="gd" data-acao="dobrar" data-grupo="${CHAVE_LINHA}" aria-expanded="${aberta}">${setaDeDobrar(aberta)}<b>${esc(TEXTOS.linhaDoTempo)}</b></button></div>
   ${corpo}
 </section>`;
 }
@@ -112,7 +112,7 @@ export function visaoLinha(snap, diaInicio, agora, aba = null) {
           return `<div class="lt-lb" style="--c:${cor(t.cor)}"><i></i><span>${esc(t.nome)}</span>${marca(t)}</div>
   <div class="lt-ln${t.rodando ? ' on' : ''}" style="--c:${cor(t.cor)}">${r.blocos(t)}${agoraEm}</div>
   <div class="lt-tt mono${ms < 1000 ? ' zero' : ''}" data-hm-hoje="${t.id}" title="${TEXTOS.hoje}">${horaMin(ms)}</div>
-  <div class="lt-pl" style="--c:${cor(t.cor)}">${botaoPlay(t, t.rodando ? 'pl on' : 'pl')}</div>`;
+  <div class="lt-pl" style="${varsDaCor('--c', t.cor)}">${botaoPlay(t, t.rodando ? 'pl on' : 'pl')}</div>`;
         })
         .join('');
       return titulo + timers;

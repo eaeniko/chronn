@@ -15,6 +15,7 @@ mod arquivo;
 mod atualizar;
 mod bandeja;
 mod comandos;
+mod erro_ao_abrir;
 mod escolher_pasta;
 mod estado_app;
 mod icone_janela;
@@ -28,6 +29,7 @@ mod wsl_real;
 
 use std::sync::Mutex;
 
+use erro_ao_abrir::{ErroAoAbrir, ErroDosDados};
 use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent};
 
 /// Nome de exibição do app (a constante única é `nucleo::APP_NOME`; a pasta de dados é
@@ -60,13 +62,14 @@ fn idioma_do_windows() -> &'static str {
 }
 
 /// Prepara a pasta de dados (`%USERPROFILE%\.worktimer`), abre o banco, reabre o motor e põe o
-/// núcleo no estado do Tauri.
-fn iniciar_nucleo(app: &tauri::App) -> Result<(), String> {
+/// núcleo no estado do Tauri. O erro é sempre dos dados: a pasta ou o banco (spec 008).
+fn iniciar_nucleo(app: &tauri::App) -> Result<(), ErroDosDados> {
     log_debug!("{} {} · © 2026 {} · {}", APP_NOME, app.package_info().version, nucleo::AUTOR, nucleo::ASSINATURA);
     // antes do banco: os nomes padrão de um banco novo nascem no idioma do Windows
     nucleo::idioma::definir_sistema(idioma_do_windows());
     let base = fila::caminhos::base();
-    std::fs::create_dir_all(&base).map_err(|e| format!("não consegui criar {}: {e}", base.display()))?;
+    std::fs::create_dir_all(&base)
+        .map_err(|e| ErroDosDados { motivo: erro_ao_abrir::motivo_de_io(&e), erro: format!("não consegui criar {}: {e}", base.display()) })?;
     // a cópia do hook que os comandos do settings.json chamam; em uso, fica para a próxima. No
     // perfil de teste, não: o Claude Code dele é simulado (rodada 17)
     if !perfil::e_teste() {
@@ -83,13 +86,58 @@ fn iniciar_nucleo(app: &tauri::App) -> Result<(), String> {
         Ok(None) => {}
         Err(e) => log_debug!("worktimer: {e}"),
     }
-    let banco = nucleo::banco::Banco::abrir(&fila::caminhos::banco()).map_err(|e| e.to_string())?;
     let (fuso, dia) = estado_app::fuso_local();
-    let mut n = estado_app::Nucleo::abrir(banco, estado_app::agora_ms(), fuso, dia)?;
+    let mut n = erro_ao_abrir::abrir_os_dados(&fila::caminhos::banco(), estado_app::agora_ms(), fuso, dia)?;
     if let Err(e) = n.backup_se_devido(&fila::caminhos::backups(), chrono::Local::now().naive_local(), true) {
         log_debug!("worktimer: backup ao abrir: {e}");
     }
     app.manage(Mutex::new(n));
+    Ok(())
+}
+
+/// O setup do Tauri (spec 008): nunca devolve erro. No Tauri 2 o setup roda dentro do `.run()`, e
+/// o `Err` dele vira `panic!` (o app fecharia calado). O erro do `preparar` vai para `falhou` (o
+/// `nao_abriu`: o log, a caixa e a saída com 1); no fim, o gancho de pânico da partida sai.
+fn partida(
+    preparar: impl FnOnce() -> Result<(), ErroAoAbrir>,
+    falhou: impl FnOnce(ErroAoAbrir),
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(e) = preparar() {
+        falhou(e);
+    }
+    erro_ao_abrir::partida_acabou();
+    Ok(())
+}
+
+/// O corpo do setup: os dados, a bandeja, o dock, a principal na partida, o laço e a busca de
+/// atualização. O erro volta para a `partida`.
+fn preparar(app: &tauri::App) -> Result<(), ErroAoAbrir> {
+    // os dados que não abrem (o banco preso, estragado, o disco cheio): a caixa com Sim e Não
+    iniciar_nucleo(app).map_err(ErroAoAbrir::Dados)?;
+    // a bandeja que não nasce: a caixa só com OK
+    bandeja::criar(app.handle()).map_err(|e| ErroAoAbrir::Outro(e.to_string()))?;
+    if let Some(d) = app.get_webview_window(janelas::DOCK) {
+        let _ = d.set_title(&janelas::titulo_dock());
+    }
+    janelas::restaurar_dock(app.handle(), &config(app.handle()));
+    // o dock volta por cima da barra quando outra janela vem para a frente (spec 006)
+    janelas::vigiar_primeiro_plano(app.handle());
+
+    // a principal não nasce com o app (tauri.conf.json): aberto pelo Windows, nem é
+    // criada (o WebView dela não ocupa memória) até alguém pedir; no primeiro uso, sim
+    let primeiro_uso = app.try_state::<estado_app::Estado>().is_none_or(|e| estado_app::trava(&e).primeiro_uso());
+    if janelas::principal_na_partida(janelas::so_bandeja(std::env::args()), primeiro_uso) {
+        // sem a janela, o dock e a bandeja seguem contando; ela é recriada ao abrir
+        if let Err(e) = janelas::criar_principal(app.handle(), false) {
+            log_debug!("worktimer: não consegui criar a janela principal: {e}");
+        }
+    }
+
+    laco::iniciar(app.handle().clone());
+    laco::avisar(app.handle());
+    // uma vez por dia, ao abrir (fora do perfil de teste e com a opção ligada); com o app
+    // aberto, o laço confere de hora em hora (spec 008)
+    atualizar::buscar_se_devida(app.handle());
     Ok(())
 }
 
@@ -192,12 +240,19 @@ fn main() {
     let mut contexto = tauri::generate_context!();
     let id = perfil::identificador(&contexto.config().identifier, perfil);
     contexto.config_mut().identifier = id;
+    // um pânico na partida (o Tauri cria as janelas e roda o setup dentro do `.run()`): o log, a
+    // caixa só com OK e a saída com 1 (spec 008); o gancho de antes volta no fim do setup
+    erro_ao_abrir::vigiar_partida();
     tauri::Builder::default()
         .manage::<comandos::EstadoDicas>(Mutex::new(nucleo::dicas::Dicas::default()))
         .manage::<atualizar::EstadoAtualizacao>(Mutex::new(atualizar::Atualizacao::default()))
         // o nome de exibição chega às páginas (principal e dock) antes dos scripts delas
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("nome-app").js_init_script(script_do_nome()).build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // o app saindo pela caixa de erro (spec 008): a principal não nasce sem os dados
+            if erro_ao_abrir::saindo() {
+                return;
+            }
             janelas::mostrar_principal(app);
         }))
         // o lançador do macOS é ignorado no Windows; ao iniciar com o Windows o app abre só na bandeja
@@ -208,34 +263,8 @@ fn main() {
         // atualizar pelo app (rodada 25): o endpoint, a chave pública e o modo passivo ficam no
         // tauri.conf.json; a página não chama o plugin direto (os comandos em `atualizar`)
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            iniciar_nucleo(app)?;
-
-            bandeja::criar(app.handle())?;
-            if let Some(d) = app.get_webview_window(janelas::DOCK) {
-                let _ = d.set_title(&janelas::titulo_dock());
-            }
-            janelas::restaurar_dock(app.handle(), &config(app.handle()));
-            // o dock volta por cima da barra quando outra janela vem para a frente (spec 006)
-            janelas::vigiar_primeiro_plano(app.handle());
-
-            // a principal não nasce com o app (tauri.conf.json): aberto pelo Windows, nem é
-            // criada (o WebView dela não ocupa memória) até alguém pedir; no primeiro uso, sim
-            let primeiro_uso =
-                app.try_state::<estado_app::Estado>().is_none_or(|e| estado_app::trava(&e).primeiro_uso());
-            if janelas::principal_na_partida(janelas::so_bandeja(std::env::args()), primeiro_uso) {
-                // sem a janela, o dock e a bandeja seguem contando; ela é recriada ao abrir
-                if let Err(e) = janelas::criar_principal(app.handle(), false) {
-                    log_debug!("worktimer: não consegui criar a janela principal: {e}");
-                }
-            }
-
-            laco::iniciar(app.handle().clone());
-            laco::avisar(app.handle());
-            // uma vez por dia, ao abrir (fora do perfil de teste e com a opção ligada)
-            atualizar::buscar_ao_abrir(app.handle());
-            Ok(())
-        })
+        // nunca devolve erro: o dos dados e o da bandeja vão para a caixa (spec 008)
+        .setup(|app| partida(|| preparar(app), |e| erro_ao_abrir::nao_abriu(e)))
         .on_window_event(eventos_da_principal)
         .invoke_handler(tauri::generate_handler![
             comandos::obter_estado,
@@ -348,7 +377,8 @@ fn main() {
             atualizar::atualizacao_instalar,
         ])
         .build(contexto)
-        .unwrap_or_else(|e| panic!("erro ao executar o {APP_NOME}: {e}"))
+        // sem pânico (spec 008): o log, a caixa só com OK e a saída com 1
+        .unwrap_or_else(|e| erro_ao_abrir::nao_abriu(ErroAoAbrir::Outro(e.to_string())))
         .run(|_app, evento| {
             // sem janela aberta (a principal foi para a bandeja) o app continua: só sai pelo
             // "Sair" (bandeja ou diálogo), que pede a saída com código
@@ -387,24 +417,24 @@ mod testes {
 
     /// 0.4.1 (teste do atualizador; antes, rodada 23: 0.3.1 → 0.4.0): a versão 0.4.1 no `tauri.conf.json` e nos
     /// `Cargo.toml`, e o instalador que o `build.ps1` copia com o nome de exibição:
-    /// `Chronn_0.6.3_x64-setup.exe`.
+    /// `Chronn_0.6.4_x64-setup.exe`.
     #[test]
     fn versao_0_4_1_e_o_nome_do_instalador() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.6.3");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.6.4");
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["version"], "0.6.3");
+        assert_eq!(conf["version"], "0.6.4");
         for toml in [
             include_str!("../../crates/fila/Cargo.toml"),
             include_str!("../../crates/hook/Cargo.toml"),
             include_str!("../../crates/nucleo/Cargo.toml"),
             include_str!("../../crates/sinais/Cargo.toml"),
         ] {
-            assert!(toml.replace("\r\n", "\n").contains("\nversion = \"0.6.3\"\n"), "{toml}");
+            assert!(toml.replace("\r\n", "\n").contains("\nversion = \"0.6.4\"\n"), "{toml}");
         }
         // o Cargo.lock acompanha os pacotes do workspace
         let lock = include_str!("../../Cargo.lock").replace("\r\n", "\n");
         for nome in ["fila", "nucleo", "sinais", "work-timer", "work-timer-hook"] {
-            assert!(lock.contains(&format!("name = \"{nome}\"\nversion = \"0.6.3\"\n")), "{nome} no Cargo.lock");
+            assert!(lock.contains(&format!("name = \"{nome}\"\nversion = \"0.6.4\"\n")), "{nome} no Cargo.lock");
         }
         // o build.ps1 pega o instalador da versão do tauri.conf.json (revisão da rodada 25) e faz a
         // cópia com o nome de exibição
@@ -413,7 +443,7 @@ mod testes {
         assert!(ps1.contains(r#"(Join-Path $pasta "Work Timer_${versao}_x64-setup.exe")"#));
         assert!(ps1.contains(r#"$copia = Join-Path $pasta "${nome}_${versao}_x64-setup.exe""#));
         let versao = conf["version"].as_str().unwrap();
-        assert_eq!(format!("{APP_NOME}_{versao}_x64-setup.exe"), "Chronn_0.6.3_x64-setup.exe");
+        assert_eq!(format!("{APP_NOME}_{versao}_x64-setup.exe"), "Chronn_0.6.4_x64-setup.exe");
         // as variáveis da chave saem do ambiente no fim, com ou sem erro
         assert!(ps1.contains("Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD"));
     }
@@ -535,6 +565,38 @@ mod testes {
         for nome in ["dialogo_do_dock_fechou", "fechar_principal", "minimizar_principal"] {
             assert!(c.contains(&format!("pub async fn {nome}(")), "{nome} precisa ser async");
         }
+    }
+
+    /// A fonte sem os espaços e sem as linhas de comentário, para os testes que leem a fonte: a
+    /// formatação não conta (spec 008).
+    pub(crate) fn junto(s: &str) -> String {
+        s.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(str::split_whitespace).collect()
+    }
+
+    /// Spec 008 (US 008.2): o setup do Tauri nunca devolve erro. No Tauri 2 ele roda dentro do
+    /// `.run()`, e o `Err` dele vira `panic!` (o app fecharia calado): o erro do `preparar` (os
+    /// dados, a bandeja) vai para o `nao_abriu`, e o setup devolve `Ok`.
+    #[test]
+    fn o_erro_do_setup_vai_para_a_caixa_e_nunca_para_o_tauri() {
+        let mut visto = None;
+        let r = partida(|| Err(ErroAoAbrir::Outro("a bandeja não nasceu".into())), |e| visto = Some(e));
+        assert!(r.is_ok(), "o setup não devolve erro");
+        assert!(matches!(visto, Some(ErroAoAbrir::Outro(ref e)) if e == "a bandeja não nasceu"), "{visto:?}");
+        let mut visto = None;
+        assert!(partida(|| Ok(()), |e| visto = Some(e)).is_ok());
+        assert!(visto.is_none());
+        // a montagem: o gancho de pânico antes do Tauri, o setup só pela `partida` (nenhum `?`
+        // nele), e a segunda abertura que não mexe em nada com o app saindo pela caixa
+        let fonte = junto(include_str!("main.rs"));
+        let corpo = &fonte[fonte.find("fnmain(){").unwrap()..fonte.find("#[cfg(test)]").unwrap()];
+        let gancho = corpo.find("erro_ao_abrir::vigiar_partida();").expect("o gancho de pânico na partida");
+        assert!(gancho < corpo.find("tauri::Builder::default()").unwrap());
+        assert!(corpo.contains(&junto(".setup(|app| partida(|| preparar(app), |e| erro_ao_abrir::nao_abriu(e)))")));
+        let setup = &corpo[corpo.find(".setup(").unwrap()..corpo.find(".on_window_event(").unwrap()];
+        assert!(!setup.contains('?'), "nenhum ? no setup: {setup}");
+        assert!(fonte.contains(&junto("fn preparar(app: &tauri::App) -> Result<(), ErroAoAbrir> {")));
+        assert!(corpo.contains(&junto(".unwrap_or_else(|e| erro_ao_abrir::nao_abriu(ErroAoAbrir::Outro(e.to_string())))")));
+        assert!(corpo.contains(&junto("init(|app, _args, _cwd| { if erro_ao_abrir::saindo() { return; } janelas::mostrar_principal(app); })")));
     }
 
     #[test]

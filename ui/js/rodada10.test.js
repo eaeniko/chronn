@@ -67,9 +67,9 @@ test('painel do timer: o relógio grande é o total, e embaixo uma linha por ati
   assert.doesNotMatch(h, /class="divat"/, 'as linhas tomam o lugar da divisão');
   const l = linhasAtividades(t, AGORA);
   // Trabalho parado: ▶ que começa o trabalho
-  assert.match(l, /<div class="lat" style="--a:#5b8def"><i class="pt" aria-hidden="true"><\/i><span class="lic"><svg[^]*?<\/svg><\/span><span class="nm">Trabalho<\/span><span class="t mono" data-at="7:1">2:00:00<\/span><button class="lp" data-acao="play-atividade" data-timer="7" data-atividade="1" title="Começar trabalho"/);
+  assert.match(l, /<div class="lat" style="--a:#5b8def;--a-sobre:var\(--sobre-cor\)"><i class="pt" aria-hidden="true"><\/i><span class="lic"><svg[^]*?<\/svg><\/span><span class="nm">Trabalho<\/span><span class="t mono" data-at="7:1">2:00:00<\/span><button class="lp" data-acao="play-atividade" data-timer="7" data-atividade="1" title="Começar trabalho"/);
   // Reunião rodando: destacada, "rodando", ⏸ que pausa só ela
-  assert.match(l, /<div class="lat on reu" style="--a:#e8a23a">[^]*<span class="nm">Reunião<\/span><em class="st">rodando<\/em><span class="t mono" data-at="7:2">1:10:00<\/span><button class="lp" data-acao="pausar-atividade" data-timer="7" data-atividade="2" title="Pausar reunião"/);
+  assert.match(l, /<div class="lat on reu" style="--a:#e8a23a;--a-sobre:var\(--sobre-cor\)">[^]*<span class="nm">Reunião<\/span><em class="st">rodando<\/em><span class="t mono" data-at="7:2">1:10:00<\/span><button class="lp" data-acao="pausar-atividade" data-timer="7" data-atividade="2" title="Pausar reunião"/);
   assert.match(l, /<button class="le" data-acao="ajustar-atividade" data-timer="7" data-atividade="2" title="Ajustar hoje: reunião"/);
   // arquivada com tempo: sem botões
   usarAtividades(ATIVIDADES.map((a) => (a.id === REUNIAO ? { ...a, arquivada: true } : a)));

@@ -27,6 +27,10 @@ pub const NOME_INTERNO: &str = "Work Timer";
 /// bandeja ("0.4.0 · alpha"). O número segue sem sufixo; virar "beta" é mudar esta linha.
 pub const CANAL: &str = "alpha";
 
+/// O SQLite do banco, para quem usa o `nucleo` ler o código de um erro (o app, quando os dados não
+/// abrem; spec 008) na mesma versão, sem repetir a dependência.
+pub use rusqlite;
+
 pub mod atualizacao;
 pub mod claude_registros;
 pub mod hooks_claude;

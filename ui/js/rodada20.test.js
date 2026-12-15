@@ -172,7 +172,7 @@ test('rodada 20 §1: o total do dia é o da aba; a dica traz o geral e o de cada
 test('rodada 20 §1: o ponto do espaço no dock, com o nome do espaço na dica', () => {
   const s = snapDe();
   const leitura = s.grupos[3].timers[0];
-  assert.equal(pontoDoEspaco(s, leitura), '<i class="desp" style="--e:#e86bd0" title="Espaço: Pessoal" aria-label="Espaço: Pessoal"></i>');
+  assert.equal(pontoDoEspaco(s, leitura), '<i class="desp" style="--e:#e86bd0" role="img" title="Espaço: Pessoal" aria-label="Espaço: Pessoal"></i>');
   assert.equal(pontoDoEspaco(umEspaco(), leitura), '', 'com um só espaço, sem ponto');
   const d = fonte('dock.js');
   // rodada 24: o recolhido segue os Ajustes (espacoNoRecolhido); o expandido fica com o ponto
@@ -200,7 +200,7 @@ test('rodada 20 §2: o menu do "+ Novo" tem Timer, Grupo e Espaço', () => {
   );
   // o botão no topo, ao lado do total
   const idx = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(idx, /<button class="novo principal" id="bt-novo" data-acao="novo-menu"[^>]*aria-haspopup="menu" aria-expanded="false"><svg class="bi"[^>]*>.*?<\/svg><span data-texto="novoRotulo">Novo<\/span><\/button>/);
+  assert.match(idx, /<button class="novo principal" id="bt-novo" data-acao="novo-menu"[^>]*aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="mais"><\/svg><span data-texto="novoRotulo">Novo<\/span><\/button>/);
   // os cartões tracejados e o "+ Novo grupo" solto saíram
   for (const f of ['componentes.js', 'painel.js', 'cartoes.js', 'foco.js']) assert.doesNotMatch(fonte(f), /novoTimerBotao|novoGrupoBotao|k-novo/, f);
 });

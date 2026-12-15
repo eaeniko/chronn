@@ -6,6 +6,7 @@ use crate::banco::Banco;
 use crate::config::{texto_de_corte, ConfigApp};
 use crate::modelo::{Atividade, ContaClaude, EstadoSessao, Grupo, Ligacao, MotivoFim, Origem, Pergunta, Sessao, Timer, Trecho, ATIVIDADE_REUNIAO};
 use crate::motor::{chave_de_pasta, raiz_do_projeto, sugestao_de_pasta, Motor, AVISO_LIGADA_MS};
+use crate::pastas::VariosLidos;
 use crate::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms, MIN};
 use crate::idioma::{self, tf, Idioma};
 
@@ -314,7 +315,8 @@ pub struct PastaDaPergunta {
     /// A pasta onde a sessão está agora (a escolhida de início).
     pub agora: bool,
     /// Uma pasta com vários projetos (0.6.1, `pastas::pasta_mae`): a regra pegaria todos, e o dock
-    /// avisa.
+    /// avisa. A regra (a) e a (b) pela leitura que o laço guardou (spec 008: o snapshot nunca lê o
+    /// disco; `montar_com`).
     pub varios: bool,
 }
 
@@ -567,6 +569,7 @@ fn pergunta_dto(
     corte_min: u32,
     motor: &Motor,
     i: Idioma,
+    varios_lidos: &VariosLidos,
 ) -> PerguntaDto {
     let t_ = |k: &str| idioma::t(i, k).to_string();
     let nomes = |ids: &[i64], de: &std::collections::BTreeMap<i64, i64>| {
@@ -599,7 +602,8 @@ fn pergunta_dto(
         } else {
             vec![
                 ("retomar".to_string(), t_("pg.retomar_agora")),
-                ("contar".to_string(), t_("pg.contar_fora")),
+                // o total que vai contar: o tempo fora (spec 007)
+                ("contar".to_string(), tf(i, "pg.contar_n", &[&duracao(i, de, ate)])),
                 ("pausado".to_string(), t_("pg.pausado")),
             ]
         }
@@ -628,7 +632,9 @@ fn pergunta_dto(
                     curta: pasta_curta(&x),
                     comecou: chave_de_pasta(&x) == inicio,
                     agora: chave_de_pasta(&x) == agora,
-                    varios: crate::pastas::pasta_mae_com_cache(&x, &regras_vivas),
+                    // a regra (a), ou a (b) pela leitura que o laço guardou, fora da trava: o
+                    // snapshot nunca lê o disco (spec 008)
+                    varios: crate::pastas::pasta_mae(&x, &regras_vivas, varios_lidos.valor(&x)),
                     pasta: x,
                 })
                 .collect();
@@ -794,14 +800,22 @@ fn ligados(ids: &[i64]) -> &'static str {
     if ids.len() > 1 { "pg.ligados" } else { "pg.ligado" }
 }
 
-/// O estado no idioma da config (o "sistema" pelo idioma do Windows; rodada 23).
+/// O estado no idioma da config (o "sistema" pelo idioma do Windows; rodada 23), sem leitura das
+/// subpastas (o "vários projetos" só pela regra (a)).
 pub fn montar(banco: &Banco, motor: &Motor, agora: Ms) -> rusqlite::Result<Snapshot> {
+    montar_com(banco, motor, agora, &VariosLidos::default())
+}
+
+/// O estado no idioma da config, com a leitura das subpastas que o laço guardou (`varios_lidos`,
+/// spec 008): o "vários projetos" das pastas da pergunta junta a regra (a) e essa leitura. É o do
+/// app; nada aqui lê o disco.
+pub fn montar_com(banco: &Banco, motor: &Motor, agora: Ms, varios_lidos: &VariosLidos) -> rusqlite::Result<Snapshot> {
     let i = idioma::da_escolha(&banco.config_app()?.idioma);
-    montar_em(banco, motor, agora, i)
+    montar_em(banco, motor, agora, i, varios_lidos)
 }
 
 /// O estado com os textos do núcleo (as perguntas, os avisos, o "Sem grupo") no idioma `i`.
-pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma) -> rusqlite::Result<Snapshot> {
+pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lidos: &VariosLidos) -> rusqlite::Result<Snapshot> {
     let (corte, fuso) = (motor.cfg.corte_min, motor.cfg.fuso_min);
     let dia = dia_de(agora, corte, fuso);
     let dia_inicio = inicio_do_dia(dia, corte, fuso);
@@ -1053,7 +1067,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma) -> rusqlite
         perguntas: motor
             .perguntas
             .iter()
-            .map(|(id, p)| pergunta_dto(*id, p, &timers, &rotulos, &atividades, dia_inicio, corte, motor, i))
+            .map(|(id, p)| pergunta_dto(*id, p, &timers, &rotulos, &atividades, dia_inicio, corte, motor, i, varios_lidos))
             .chain(perguntas_de_conta(i, &contas, &espacos_dos_botoes, motor, dia))
             .collect(),
         lendo: motor.lendo_agora().map(str::to_string),
@@ -1305,7 +1319,8 @@ mod testes {
             p.opcoes,
             vec![
                 ("retomar".to_string(), "Retomar agora".to_string()),
-                ("contar".to_string(), "Contar o tempo fora".to_string()),
+                // spec 007: o botão diz o total que vai contar (o tempo fora)
+                ("contar".to_string(), "Contar 26 min".to_string()),
                 ("pausado".to_string(), "Deixar pausado".to_string()),
             ]
         );
@@ -1383,18 +1398,19 @@ mod testes {
         let mut m = motor(h(9, 0));
         m.perguntas.push((1, Pergunta::AppFechado { timer_ids: vec![t1, t2], de: h(8, 0), ate: h(8, 40), atividades: Default::default() }));
         m.perguntas.push((2, Pergunta::VoltaInatividade { timer_ids: vec![t1], de: h(0, 0) - 48 * MIN, ate: h(8, 12), atividades: Default::default() }));
-        m.perguntas.push((3, Pergunta::SessaoNova { sessao_id: "s1".into(), cwd: r"D:\Projetos\Site".into(), sugestao: String::new(), pasta_mae: false }));
-        let en = montar_em(&b, &m, h(9, 0), Idioma::En).unwrap();
+        m.perguntas.push((3, Pergunta::SessaoNova { sessao_id: "s1".into(), cwd: r"D:\Projetos\Site".into(), sugestao: String::new() }));
+        let en = montar_em(&b, &m, h(9, 0), Idioma::En, &VariosLidos::default()).unwrap();
         assert_eq!(en.idioma, "en");
         assert_eq!(en.perguntas[0].texto, format!("{APP_NOME} was closed for 40 min with A and B running. Resume?"));
-        assert_eq!(en.perguntas[0].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Resume now", "Count the time away", "Leave paused"]);
+        assert_eq!(en.perguntas[0].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Resume now", "Count 40 min", "Leave paused"]);
         assert_eq!(en.perguntas[1].texto, "You were away from the PC for 9h 00m. Count it in A from 00:00 (8h 12m)?");
         assert_eq!(en.perguntas[1].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Leave paused", "Count from 00:00"]);
         assert_eq!(en.perguntas[2].texto, r"New Claude session in the folder Projetos\Site. Which timer should count it?");
         assert_eq!(en.perguntas[2].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Choose the timer…", "+ New timer…", "Don’t count"]);
-        let pt = montar_em(&b, &m, h(9, 0), Idioma::Pt).unwrap();
+        let pt = montar_em(&b, &m, h(9, 0), Idioma::Pt, &VariosLidos::default()).unwrap();
         assert_eq!(pt.idioma, "pt-BR");
         assert_eq!(pt.perguntas[0].texto, format!("O {APP_NOME} ficou fechado 40 min com A e B ligados. Retomar?"));
+        assert_eq!(pt.perguntas[0].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Retomar agora", "Contar 40 min", "Deixar pausado"]);
         assert_eq!(pt.perguntas[1].texto, "Você ficou 9h 00min sem mexer no PC. Contar em A desde 00:00 (8h 12min)?");
         assert_eq!(pt.perguntas[2].opcoes.iter().map(|o| o.1.as_str()).collect::<Vec<_>>(), ["Escolher o timer…", "+ Novo timer…", "Não contar"]);
         // o "Sem grupo" também, e o idioma da config manda no `montar`
@@ -1666,13 +1682,11 @@ mod testes {
             sessao_id: "s1".into(),
             cwd: "G:\\Empresa\\projeto a\\".into(),
             sugestao: "projeto a".into(),
-            pasta_mae: false,
         }));
         m.perguntas.push((4, Pergunta::SessaoNova {
             sessao_id: "s2".into(),
             cwd: "D:/Clientes/Cliente D".into(),
             sugestao: "CLIENTE_D".into(),
-            pasta_mae: false,
         }));
         let s = montar(&b, &m, h(9, 0)).unwrap();
         let p = &s.perguntas[0];
@@ -1696,7 +1710,6 @@ mod testes {
             sessao_id: "s3".into(),
             cwd: "G:\\Empresa\\Flow\\.claude\\worktrees\\feat-029".into(),
             sugestao: "Flow".into(),
-            pasta_mae: false,
         }));
         let s = montar(&b, &m, h(9, 0)).unwrap();
         assert_eq!(s.perguntas[0].texto, "Sessão nova do Claude na pasta Empresa\\Flow. Em qual timer contar?");
@@ -1737,7 +1750,7 @@ mod testes {
         assert!(de_conta(&s).is_empty());
         assert_eq!(s.contas, vec![ContaDto { id: conta.into(), curta: "1a2b".into(), rotulo: None, origem: Some("cli".into()), visto_em: h(9, 0), espaco_id: None }]);
         let pessoal = b.criar_espaco("Pessoal", "#e86bd0").unwrap();
-        let s = montar_em(&b, &m, h(9, 1), Idioma::Pt).unwrap();
+        let s = montar_em(&b, &m, h(9, 1), Idioma::Pt, &VariosLidos::default()).unwrap();
         let p = &de_conta(&s)[0];
         assert_eq!(p.id, id_da_pergunta_de_conta(conta));
         assert!(p.id > 1 << 52 && p.id < 1 << 53, "longe dos ids do motor e inteiro na página");
@@ -1745,7 +1758,7 @@ mod testes {
         let valores: Vec<&str> = p.opcoes.iter().map(|o| o.0.as_str()).collect();
         assert_eq!(valores, [format!("conta:{conta}:espaco:1"), format!("conta:{conta}:espaco:{pessoal}"), format!("conta:{conta}:depois")]);
         assert_eq!(p.cores, vec![Some(crate::banco::COR_ESPACO_PRIMEIRO.to_string()), Some("#e86bd0".into()), None]);
-        assert_eq!(montar_em(&b, &m, h(9, 1), Idioma::En).unwrap().perguntas.last().unwrap().opcoes.last().unwrap().1, "Later");
+        assert_eq!(montar_em(&b, &m, h(9, 1), Idioma::En, &VariosLidos::default()).unwrap().perguntas.last().unwrap().opcoes.last().unwrap().1, "Later");
         // "Depois": só volta noutro dia de trabalho
         b.marcar_conta_perguntada(conta, h(9, 2)).unwrap();
         assert!(de_conta(&montar(&b, &m, h(18, 0)).unwrap()).is_empty());
@@ -1817,11 +1830,42 @@ mod testes {
             },
             h(9, 0),
         );
-        let s = montar_em(&b, &m, h(9, 0), Idioma::Pt).unwrap();
+        let s = montar_em(&b, &m, h(9, 0), Idioma::Pt, &VariosLidos::default()).unwrap();
         let p = &s.perguntas[0];
         assert_eq!((p.pasta.as_deref(), p.pastas.len()), (None, 0));
         assert_eq!((p.sessao_nome.as_deref(), p.origem.as_deref()), (Some("Receita"), Some("chat")));
         assert_eq!(p.texto, "Sessão nova do Claude. Em qual timer contar?");
+    }
+
+    /// Spec 008: o snapshot é montado com a trava, a cada estado; uma pasta de rede lenta
+    /// congelava a tela. O "vários projetos" das pastas da pergunta junta a regra (a) e a leitura
+    /// que o laço guardou, fora da trava (`pastas::VariosLidos`).
+    #[test]
+    fn a_pergunta_de_sessao_nova_nao_le_o_disco_das_pastas() {
+        let d = tempfile::tempdir().unwrap();
+        let mae = d.path().join("Projetos");
+        for p in ["site-novo", "app"] {
+            std::fs::create_dir_all(mae.join(p).join(".git")).unwrap();
+        }
+        let cwd = mae.to_string_lossy().to_string();
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Projetos", "#a00").unwrap();
+        let mut m = motor(h(9, 0));
+        // a pergunta nasce no motor, com a trava (o evento da fila)
+        m.evento(&EventoHook { cwd: cwd.clone(), ..ev(h(9, 0), "UserPromptSubmit", "s1") });
+        assert!(matches!(m.perguntas[..], [(_, Pergunta::SessaoNova { .. })]));
+        let varios = |m: &Motor, lidos: &VariosLidos| {
+            montar_com(&b, m, h(9, 0), lidos).unwrap().perguntas[0].pastas.iter().map(|x| (x.pasta.clone(), x.varios)).collect::<Vec<_>>()
+        };
+        let nenhum = VariosLidos::default();
+        assert_eq!(varios(&m, &nenhum), [(cwd.clone(), false)], "o disco não é lido");
+        // a regra (b): a leitura que o laço guardou (fora da trava)
+        let mut lidos = VariosLidos::default();
+        lidos.guardar(&cwd, true, h(9, 0));
+        assert_eq!(varios(&m, &lidos), [(cwd.clone(), true)]);
+        // a regra (a), sem o disco: a pasta é ancestral da pasta de outra regra
+        m.regras_pasta.push(RegraPasta { id: 1, pasta: format!("{cwd}\\app"), timer_id: t });
+        assert_eq!(varios(&m, &nenhum), [(cwd, true)]);
     }
 
     #[test]

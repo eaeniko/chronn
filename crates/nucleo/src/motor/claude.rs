@@ -447,15 +447,12 @@ impl Motor {
     /// A pergunta "Em qual timer contar?" da sessão sem timer, na pasta `cwd`.
     pub(super) fn pergunta_sessao_nova(&mut self, sessao_id: &str, cwd: &str) -> Mudanca {
         let raiz = raiz_do_projeto(cwd);
-        // a pasta-mae e conferida aqui, uma vez (o disco so nas subpastas diretas); sem pasta (o
-        // Chat), nada
-        // só as regras que valem (spec 004: a de um escondido fica inerte)
-        let pasta_mae = !raiz.trim().is_empty() && crate::pastas::pasta_mae(raiz, &self.regras_vivas());
+        // o aviso "vários projetos" não é conferido aqui: a pergunta nasce com a trava do núcleo,
+        // e o disco nunca é lido com ela (spec 008; o snapshot junta a regra (a) e a leitura do laço)
         self.nova_pergunta(Pergunta::SessaoNova {
             sessao_id: sessao_id.to_string(),
             cwd: cwd.to_string(),
             sugestao: sugestao_de_pasta(raiz),
-            pasta_mae,
         })
     }
 
@@ -502,7 +499,9 @@ impl Motor {
         // os trechos da sessao ficam com a atividade padrao do timer novo
         let atividade_id = self.atividade_padrao(Some(timer_id));
         if let Some(limite) = desde {
-            // os abertos sao todos do dia corrente e de depois do "Desligar" (ele fecha o aberto)
+            // os abertos vem todos (sao de depois do "Desligar", que fecha o aberto); um aberto de
+            // antes do inicio do dia (a fila relida ao abrir o app) tambem: o banco acompanha
+            // (`ReatribuirDesde` muda as linhas abertas da sessao; spec 007)
             for t in self.abertos.iter_mut().filter(|t| t.sessao_id.as_deref() == Some(sessao_id)) {
                 t.timer_id = Some(timer_id);
                 t.atividade_id = atividade_id;
@@ -618,8 +617,9 @@ impl Motor {
         s.timer_id = Some(timer_id);
         s.ligacao = Some(Ligacao::Herdada);
         let s = s.clone();
-        // os abertos sao todos do dia corrente (o corte do dia os divide); ficam com a atividade
-        // padrao do timer novo, como no banco
+        // os abertos vem todos, com a atividade padrao do timer novo; quase sempre sao do dia
+        // corrente (o corte do dia os divide), mas um de antes (a fila relida ao abrir o app) vem
+        // tambem: o banco acompanha (`ReatribuirDesde` muda as linhas abertas da sessao; spec 007)
         let atividade_id = self.atividade_padrao(Some(timer_id));
         for t in self.abertos.iter_mut().filter(|t| t.sessao_id.as_deref() == Some(sessao_id)) {
             t.timer_id = Some(timer_id);
@@ -995,6 +995,94 @@ mod testes {
         let corte = ms_local(2026, 11, 18, 0, 0, F);
         let v = m.tique(corte + 60_000);
         assert_eq!(trechos(&v), vec![fechou(Some(7), corte, MotivoFim::CorteDoDia), abriu(Some(7), corte)]);
+    }
+    // N09 (spec 007): o motor num instante fora do intervalo do chrono dava pânico no dia dele.
+    #[test] fn motor_com_instante_absurdo_nao_da_panico() {
+        for t in [Ms::MAX, Ms::MIN] {
+            let mut m = Motor::novo(ConfigMotor::de(&ConfigApp::default(), F), t);
+            m.tique(t);
+            m.evento(&ev("UserPromptSubmit", "s1", CLIENTE_D, t));
+            m.tique(t);
+        }
+    }
+    // N12 (spec 007): depois de o relógio do Windows voltar (dual boot, correção à mão), os eventos
+    // das sessões já vistas eram ignorados até o relógio alcançar o último evento delas.
+    #[test] fn relogio_que_volta_ignora_os_eventos() {
+        let mut m = motor();
+        // o relógio 3 h adiantado: a sessão trabalha e termina às "12:05"
+        m.tique(h(12, 0));
+        m.evento(&ev("UserPromptSubmit", "s1", CLIENTE_D, h(12, 0)));
+        m.evento(&ev("Stop", "s1", CLIENTE_D, h(12, 5)));
+        m.tique(h(12, 6));
+        // o relógio volta para as 09:06
+        let v = m.tique(h(9, 6));
+        let s = &m.sessoes["s1"];
+        assert!(s.ultimo_evento <= h(9, 6) && s.terminou_em.is_some_and(|t| t <= h(9, 6)), "{s:?}");
+        assert!(v.contains(&Mudanca::Sessao(s.clone())));
+        assert_eq!(m.agora_tarefas, h(9, 6));
+        // o pedido e o Stop seguintes abrem e fecham o trecho
+        assert_eq!(trechos(&m.evento(&ev("UserPromptSubmit", "s1", CLIENTE_D, h(9, 10)))), vec![abriu(Some(7), h(9, 10))]);
+        assert_eq!(trechos(&m.evento(&ev("Stop", "s1", CLIENTE_D, h(9, 15)))), vec![fechou(Some(7), h(9, 15), MotivoFim::Terminou)]);
+    }
+    // N12 (spec 007): o dia do motor que passou da meia-noite no relógio adiantado ficava lá, e a
+    // virada real seguinte não acontecia.
+    #[test] fn relogio_que_volta_desfaz_a_virada_falsa() {
+        let mut m = motor();
+        m.tique(h(23, 50));
+        // o relógio pula para depois da meia-noite e volta
+        m.tique(ms_local(2026, 11, 18, 0, 30, F));
+        assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
+        m.tique(h(23, 52));
+        assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap());
+        // o ▶ de agora para na virada real
+        m.play(1, h(23, 53));
+        let v = m.tique(ms_local(2026, 11, 18, 0, 1, F));
+        let meia_noite = ms_local(2026, 11, 18, 0, 0, F);
+        assert_eq!(trechos(&v), vec![Mudanca::Fechou { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, fim: meia_noite, motivo: MotivoFim::CorteDoDia }]);
+        assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
+    }
+    // Revisão I1 (spec 007): o trecho aberto com o relógio adiantado ficava com o início no
+    // "futuro" e, ao fechar depois da volta, com duração zero: o turno inteiro sumia.
+    #[test] fn relogio_que_volta_no_meio_do_turno_conta_os_dois_pedacos() {
+        let mut m = motor();
+        // o relógio 3 h adiantado: o turno e o ▶ às "12:01", a conversa lida desde as "12:02"
+        m.tique(h(12, 0));
+        m.evento(&ev("UserPromptSubmit", "s1", CLIENTE_D, h(12, 1)));
+        m.play(1, h(12, 1));
+        m.abertos.push(TrechoAberto { timer_id: Some(7), sessao_id: Some("s1".into()), origem: Origem::Leitura, inicio: h(12, 2), atividade_id: 1 });
+        m.bloqueadas.insert("s2".into(), h(12, 2));
+        m.fechou_no_stop.insert("s3".into(), h(12, 2));
+        m.pausado_desde.insert(9, h(12, 2));
+        m.lida_em.insert("s1".into(), h(12, 2));
+        m.tique(h(12, 3));
+        // o relógio volta para as 09:03: até as "12:03" contou de verdade; o ▶ e o Claude seguem
+        // agora, e a leitura só fecha (a amostra seguinte reabre)
+        let v = m.tique(h(9, 3));
+        let manual = |abriu: bool, t: Ms| match abriu {
+            true => Mudanca::Abriu { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, inicio: t, atividade_id: 1 },
+            false => Mudanca::Fechou { timer_id: Some(1), sessao_id: None, origem: Origem::Manual, fim: t, motivo: MotivoFim::CorteDoDia },
+        };
+        let leitura = Mudanca::Fechou { timer_id: Some(7), sessao_id: Some("s1".into()), origem: Origem::Leitura, fim: h(12, 3), motivo: MotivoFim::SemUso };
+        assert_eq!(trechos(&v), vec![leitura, fechou(Some(7), h(12, 3), MotivoFim::CorteDoDia), manual(false, h(12, 3)), abriu(Some(7), h(9, 3)), manual(true, h(9, 3))]);
+        assert_eq!(m.abertos.iter().map(|t| (t.origem, t.inicio)).collect::<Vec<_>>(), [(Origem::Claude, h(9, 3)), (Origem::Manual, h(9, 3))]);
+        assert_eq!(m.sessoes["s1"].estado, EstadoSessao::Trabalhando);
+        // os instantes no futuro voltam para um minuto antes de agora
+        assert_eq!([m.bloqueadas["s2"], m.fechou_no_stop["s3"], m.pausado_desde[&9], m.lida_em["s1"]], [h(9, 2); 4]);
+        // um comando às 09:11 e o Stop às 09:20: 2 min antes da volta e 17 min depois
+        assert!(trechos(&m.evento(&ev("PostToolUse", "s1", CLIENTE_D, h(9, 11)))).is_empty());
+        assert_eq!(trechos(&m.evento(&ev("Stop", "s1", CLIENTE_D, h(9, 20)))), vec![fechou(Some(7), h(9, 20), MotivoFim::Terminou)]);
+    }
+    // Sem salto (o relógio andando, ou 30 s para trás), nada muda.
+    #[test] fn relogio_andando_ou_um_pouco_para_tras_nao_muda_nada() {
+        let mut m = motor();
+        m.tique(h(9, 0));
+        m.evento(&ev("UserPromptSubmit", "s1", CLIENTE_D, h(9, 0) + 20_000));
+        let antes = m.sessoes["s1"].clone();
+        for t in [h(9, 0) + 5_000, h(9, 0) - 30_000, h(9, 1)] {
+            assert!(!m.tique(t).iter().any(|x| matches!(x, Mudanca::Sessao(_))));
+        }
+        assert_eq!(m.sessoes["s1"], antes);
+        assert_eq!(m.dia, chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap());
     }
     #[test] fn session_end_fecha_tudo() {
         let mut m = motor();

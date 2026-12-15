@@ -3,9 +3,10 @@
 // não arquivados, o Painel, os Cartões e a Linha do tempo ganham as abas "Todos · <espaço> · …";
 // com um só, a tela fica como antes. Também o "+ Novo" global (Timer, Grupo, Espaço) e o que vem
 // pré-escolhido nele. Sem DOM: testado com node --test.
-import { esc, cor } from './componentes.js';
+import { esc, cor, varsDaCor } from './componentes.js';
 import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia } from './formato.js';
 import { TEXTOS } from './textos.js';
+import { icone } from './icones.js';
 
 /** O primeiro espaço (o padrão das colunas `espaco_id`). */
 export const ESPACO_PRIMEIRO = 1;
@@ -328,7 +329,8 @@ export function pontoDoEspaco(snap, timer) {
   if (!comAbas(snap)) return '';
   const e = espacoPorId(snap, timer.espaco_id ?? ESPACO_PRIMEIRO);
   if (!e) return '';
-  return `<i class="desp" style="--e:${cor(e.cor)}" title="${esc(`${TEXTOS.espaco}: ${e.nome}`)}" aria-label="${esc(`${TEXTOS.espaco}: ${e.nome}`)}"></i>`;
+  // spec 018 (US 018.3, D44): o espaço não fica só na cor, o nome vai na dica e no leitor de tela
+  return `<i class="desp" style="--e:${cor(e.cor)}" role="img" title="${esc(`${TEXTOS.espaco}: ${e.nome}`)}" aria-label="${esc(`${TEXTOS.espaco}: ${e.nome}`)}"></i>`;
 }
 
 /** As formas do espaço no dock recolhido (Ajustes → Dock, rodada 24); a primeira é o padrão. */
@@ -352,12 +354,22 @@ export function espacoNoRecolhido(snap, timer) {
  * O ponto do timer no dock recolhido (rodada 24): um só. Na cor do timer (o `--c` da linha) ou,
  * no modo "cor", na do espaço, com o mesmo halo de rodando. Com o espaço à mão, fora do modo
  * "texto" (lá o nome já está escrito), a dica diz "Relatório · espaço Pessoal".
+ *
+ * Com o `estado` (`{ icone, dica }`, o D2 da spec 018), o ponto vira o selo: o círculo maior, com
+ * o ícone do estado dentro e a etiqueta inteira na dica (antes da do espaço, quando houver). No
+ * modo "cor", o selo leva também o tom do ícone sobre a cor do espaço (`--c-sobre`).
  */
-export function pontoRecolhido(timer, { modo, espaco }) {
-  if (!espaco || modo === 'texto') return '<i></i>';
-  const dica = esc(TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome));
-  const estilo = modo === 'cor' ? ` style="--c:${cor(espaco.cor)}"` : '';
-  return `<i${estilo} title="${dica}" aria-label="${dica}"></i>`;
+export function pontoRecolhido(timer, { modo, espaco }, estado = null) {
+  const comEspaco = Boolean(espaco) && modo !== 'texto';
+  if (!estado) {
+    if (!comEspaco) return '<i></i>';
+    const dica = esc(TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome));
+    const estilo = modo === 'cor' ? ` style="--c:${cor(espaco.cor)}"` : '';
+    return `<i${estilo} role="img" title="${dica}" aria-label="${dica}"></i>`;
+  }
+  const dica = esc([estado.dica, comEspaco ? TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome) : ''].filter(Boolean).join('\n'));
+  const estilo = comEspaco && modo === 'cor' ? ` style="${varsDaCor('--c', espaco.cor)}"` : '';
+  return `<i class="selo"${estilo} role="img" title="${dica}" aria-label="${dica}">${icone(estado.icone)}</i>`;
 }
 
 /**

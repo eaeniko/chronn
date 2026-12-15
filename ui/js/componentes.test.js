@@ -79,6 +79,6 @@ test('rodada 15: conversa nova numa pasta com regra, Certo destacado, Outro e No
 test('rodada 15: cada sessão ligada tem o ✎ e o ✕ (desligar) continua', async () => {
   const { destino } = await import('./componentes.js');
   const h = destino({ id: 4, link_card: null, sessoes: [{ id: 's"1', nome: 'Flow', cwd: 'G:/Flow', estado: 'parada' }] }, null);
-  assert.match(h, /<button class="x" data-acao="editar-sessao" data-sessao="s&quot;1" data-timer="4" title="Ver e mudar a sessão" aria-label="Ver e mudar Flow">✎<\/button>/);
+  assert.match(h, /<button class="x" data-acao="editar-sessao" data-sessao="s&quot;1" data-timer="4" title="Ver e mudar a sessão" aria-label="Ver e mudar Flow"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="lapis">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.match(h, /data-acao="desligar" data-sessao="s&quot;1"/);
 });

@@ -9,6 +9,7 @@ import { campoDockEspaco } from './ajustes.js';
 import { nomeNovo, ligarRenomear, depoisDoClique, JANELA_DO_CLIQUE } from './renomear.js';
 import { GRUPO_NOME_MAX } from './editar.js';
 import { DICIONARIOS, definirIdioma } from './textos.js';
+import { icone } from './icones.js';
 
 const fonte = (nome) => readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8');
 
@@ -36,7 +37,7 @@ test('rodada 24: as três formas do espaço no dock recolhido, com 2 espaços', 
     const esp = espacoNoRecolhido(snapDe(escolha), LEITURA);
     assert.equal(esp.modo, 'timer');
     assert.equal(esp.espaco.nome, 'Pessoal');
-    assert.equal(pontoRecolhido(LEITURA, esp), '<i title="Leitura · espaço Pessoal" aria-label="Leitura · espaço Pessoal"></i>');
+    assert.equal(pontoRecolhido(LEITURA, esp), '<i role="img" title="Leitura · espaço Pessoal" aria-label="Leitura · espaço Pessoal"></i>');
     assert.equal(espacoEmTexto(esp), '');
   }
   // B: o ponto do timer, sem dica; o nome do espaço na linha da situação, na cor dele
@@ -45,7 +46,7 @@ test('rodada 24: as três formas do espaço no dock recolhido, com 2 espaços', 
   assert.equal(espacoEmTexto(b), '<span class="sesp" style="--e:#e86bd0">Pessoal</span>');
   // C: um ponto só, na cor do espaço (o --c dele: o mesmo halo de rodando), com a dica
   const c = espacoNoRecolhido(snapDe('cor'), LEITURA);
-  assert.equal(pontoRecolhido(LEITURA, c), '<i style="--c:#e86bd0" title="Leitura · espaço Pessoal" aria-label="Leitura · espaço Pessoal"></i>');
+  assert.equal(pontoRecolhido(LEITURA, c), '<i style="--c:#e86bd0" role="img" title="Leitura · espaço Pessoal" aria-label="Leitura · espaço Pessoal"></i>');
   assert.equal(espacoEmTexto(c), '');
   // o timer sem espaço gravado é do primeiro
   assert.equal(espacoNoRecolhido(snapDe('cor'), { ...LEITURA, espaco_id: undefined }).espaco.nome, 'Trabalho');
@@ -67,18 +68,20 @@ test('rodada 24: o dock recolhido usa um ponto só, e a linha do "Espaço em tex
   const d = fonte('dock.js');
   const rec = d.slice(d.indexOf('function timerRecolhido'), d.indexOf('function recolhido('));
   assert.match(rec, /const esp = espacoNoRecolhido\(snap, /);
-  assert.match(rec, />\$\{pontoRecolhido\(t, esp\)\}\$\{nomeRecolhido\(t, sit, esp\)\}/);
+  // spec 018 (D2): o ponto é o selo do estado, e continua um só
+  assert.match(rec, />\$\{pontoRecolhido\(t, esp, estadoDoSelo\(t, sit\)\)\}\$\{nomeRecolhido\(t, sit, esp\)\}/);
   assert.doesNotMatch(rec, /<i><\/i>|pontoDoEspaco/, 'sem o segundo ponto');
-  // B: "Pessoal · escrevendo" (sem situação, só "Pessoal"), numa linha só com as reticências
+  // B: só "Pessoal" (spec 018: o estado foi para o selo), numa linha só com as reticências
   const nome = d.slice(d.indexOf('function nomeRecolhido'), d.indexOf('function corDaReuniao'));
-  assert.match(nome, /if \(!sit && !espaco\) return nome;/);
-  assert.match(nome, /const resto = e \? `<span class="mais"> · <\/span>\$\{htmlEtiqueta\(e, 16\)\}` : '';/);
-  assert.match(nome, /<small class="sit\$\{e \? ` \$\{e\.p1\.k\}` : ''\}" title="\$\{dica\}">\$\{espaco\}\$\{resto\}<\/small>/);
+  assert.match(nome, /const linha = espaco \? `<span class="tx"><small class="sit" title="\$\{esc\(esp\.espaco\.nome\)\}">\$\{espaco\}<\/small>\$\{nome\}<\/span>` : nome;/);
+  assert.doesNotMatch(nome, /htmlEtiqueta/, 'sem a etiqueta na linha do espaço');
   const css = fonte('../css/dock.css');
   assert.match(css, /\.dk \.sit \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;/);
-  // o nome do espaço com o mesmo ajuste de contraste do nome do timer (revisão da rodada 24)
-  assert.match(css, /\.dk \.sit \.sesp \{ color: color-mix\(in srgb, var\(--e\), #000 var\(--texto-cor\)\); font-weight: 600; \}/);
-  assert.match(css, /\[style\*="--c"\] \{ --ct: color-mix\(in srgb, var\(--c\), #000 var\(--texto-cor\)\); \}/, 'a mesma regra do --ct');
+  // o nome do espaço com contraste nos dois temas (revisão da rodada 24). Spec 017: a cor do espaço
+  // não vira texto (nem a do timer): o texto neutro, com o quadradinho na cor do espaço antes
+  assert.match(css, /\.dk \.sit \.sesp \{ color: var\(--tx2\); font-weight: 600; \}/);
+  assert.match(css, /\.dk \.sit \.sesp::before \{[^}]*background: var\(--e\);/);
+  assert.doesNotMatch(css, /--texto-cor|var\(--ct\)|var\(--at\)/, 'nenhuma cor de timer, espaço ou atividade como texto');
   // o expandido não muda: o ponto do espaço continua lá
   assert.match(d, /<i><\/i>\$\{pontoDoEspaco\(snap, t\)\}<span class="nm"/);
 });
@@ -89,16 +92,18 @@ test('rodada 24: Ajustes → Dock: "Espaço no dock recolhido", com as três pr�
   assert.match(h, /role="radiogroup" aria-labelledby="aj-dock-espaco"/);
   assert.deepEqual([...h.matchAll(/name="dock_espaco" value="(\w+)"/g)].map((m) => m[1]), ['timer', 'texto', 'cor']);
   assert.match(h, /value="timer" checked>/, 'sem escolha, "Só o timer"');
-  assert.match(h, /<em class="dkp" aria-hidden="true"><i><\/i><b><strong>Relatório<\/strong><\/b><\/em>Só o timer/);
-  assert.match(h, /<em class="dkp" aria-hidden="true"><i><\/i><b><small><u>Pessoal<\/u> · escrevendo<\/small><strong>Relatório<\/strong><\/b><\/em>Espaço em texto/);
-  assert.match(h, /<em class="dkp" aria-hidden="true"><i class="e"><\/i><b><strong>Relatório<\/strong><\/b><\/em>Cor do espaço/);
+  // spec 018 (D2): a prévia com o selo do dock (o lápis do "escrevendo"); no "Espaço em texto", só o espaço em cima
+  const selo = (c) => `<i class="${c}">${icone('lapis')}</i>`;
+  assert.ok(h.includes(`<em class="dkp" aria-hidden="true">${selo('selo')}<b><strong>Relatório</strong></b></em>Só o timer`));
+  assert.ok(h.includes(`<em class="dkp" aria-hidden="true">${selo('selo')}<b><small><u>Pessoal</u></small><strong>Relatório</strong></b></em>Espaço em texto`));
+  assert.ok(h.includes(`<em class="dkp" aria-hidden="true">${selo('selo e')}<b><strong>Relatório</strong></b></em>Cor do espaço`));
   assert.match(h, /com um só, as três ficam iguais a "Só o timer"/);
   assert.match(campoDockEspaco('cor'), /value="cor" checked>/);
   em('en', () => {
     const e = campoDockEspaco('texto');
     assert.match(e, /Space on the collapsed dock/);
     assert.match(e, /value="texto" checked>/);
-    assert.match(e, /<u>Personal<\/u> · writing<\/small><strong>Report<\/strong>/);
+    assert.match(e, /<u>Personal<\/u><\/small><strong>Report<\/strong>/);
     assert.match(e, /Timer only[\s\S]*Space as text[\s\S]*Space color/);
     assert.match(e, /with just one, all three look like “Timer only”/);
   });

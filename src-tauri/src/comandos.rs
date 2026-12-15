@@ -440,7 +440,7 @@ pub fn conta_esquecer(app: AppHandle, estado: State<'_, Estado>, conta: String) 
 pub fn salvar_config(app: AppHandle, estado: State<'_, Estado>, config: ConfigApp) -> Result<Snapshot, String> {
     let antes = trava(&estado).banco.config_app().map_err(texto)?.pastas_ignoradas;
     let snap = agir(&app, &estado, |n, agora| {
-        n.salvar_config(&config, &fila::caminhos::hook_json())?;
+        n.salvar_config(&config, &fila::caminhos::hook_json(), agora)?;
         // "Zerar sozinho na virada" ligado agora: conta a partir do corte de hoje
         n.zerar_na_virada(agora)?;
         Ok(vec![])
@@ -498,14 +498,21 @@ pub fn regras_pasta(estado: State<'_, Estado>) -> Result<Vec<RegraDto>, String> 
 }
 
 /// Confere uma regra de pasta antes de gravar (rodada 15): a pasta onde ela fica, se é uma
-/// pasta-mãe, se a regra já é de outro timer e se pode ficar ali.
+/// pasta-mãe, se a regra já é de outro timer e se pode ficar ali. Assíncrono (spec 008): as
+/// subpastas são lidas fora da thread da interface e antes de pegar a trava (a pasta de rede,
+/// nunca), e a leitura entra pronta na conferência.
 #[tauri::command(rename_all = "snake_case")]
-pub fn conferir_regra(
+pub async fn conferir_regra(
     estado: State<'_, Estado>,
     pasta: String,
     timer_id: Option<i64>,
 ) -> Result<crate::estado_app::ConferenciaRegra, String> {
-    trava(&estado).conferir_regra(&pasta, timer_id)
+    let raiz = nucleo::pastas::pasta_da_regra(&pasta).to_string();
+    let varios = tauri::async_runtime::spawn_blocking(move || crate::estado_app::ler_varios(&raiz))
+        .await
+        .map_err(texto)?
+        .unwrap_or(false);
+    trava(&estado).conferir_regra(&pasta, timer_id, varios)
 }
 
 /// Grava uma regra de pasta no timer (ou troca a pasta de uma dele, `trocar`) e devolve a lista
@@ -657,15 +664,21 @@ pub fn minimizar_visto() {
 /// "+ Novo timer…" da pergunta de sessão nova (dock): abre a janela principal com o "Novo timer"
 /// já preenchido pela pasta da sessão; ao salvar, a página liga a sessão ao timer criado.
 /// `pasta` e `sempre` (rodada 27): o "Sempre que for na pasta" da pergunta, com a pasta escolhida.
+/// Assíncrono (spec 008): as subpastas da pasta são lidas fora da thread da interface e sem a
+/// trava (`estado_app::pedir_novo_timer`), como no `conferir_regra`.
 #[tauri::command(rename_all = "snake_case")]
-pub fn pedir_novo_timer(
+pub async fn pedir_novo_timer(
     app: AppHandle,
-    estado: State<'_, Estado>,
     sessao_id: String,
     pasta: Option<String>,
     sempre: Option<bool>,
 ) -> Result<(), String> {
-    let pedido = trava(&estado).pedido_novo_timer(&sessao_id, pasta.as_deref(), sempre)?;
+    let a = app.clone();
+    let pedido = tauri::async_runtime::spawn_blocking(move || {
+        crate::estado_app::pedir_novo_timer(&a.state::<Estado>(), &sessao_id, pasta.as_deref(), sempre)
+    })
+    .await
+    .map_err(texto)??;
     janelas::pedir_novo_timer(&app, pedido);
     Ok(())
 }
@@ -1060,14 +1073,19 @@ pub fn backup_restaurar(app: AppHandle, estado: State<'_, Estado>, nome: String)
     Ok(snap)
 }
 
+/// Abre a pasta no Explorer (fora do Windows, o `open`), sem esperar: o "Abrir pasta" dos backups
+/// e o "Sim" da caixa dos dados que não abrem (spec 008).
+pub fn abrir_no_explorador(pasta: &Path) -> std::io::Result<()> {
+    let programa = if cfg!(windows) { "explorer" } else { "open" };
+    std::process::Command::new(programa).arg(pasta).spawn().map(drop)
+}
+
 /// "Abrir pasta": a pasta dos backups no Explorer.
 #[tauri::command(rename_all = "snake_case")]
 pub fn backups_abrir_pasta() -> Result<(), String> {
     let dir = fila::caminhos::backups();
     std::fs::create_dir_all(&dir).map_err(texto)?;
-    let programa = if cfg!(windows) { "explorer" } else { "open" };
-    std::process::Command::new(programa).arg(&dir).spawn().map_err(|e| tfa("erro.abrir_pasta", &[&e.to_string()]))?;
-    Ok(())
+    abrir_no_explorador(&dir).map_err(|e| tfa("erro.abrir_pasta", &[&e.to_string()]))
 }
 
 // ---- iniciar com o Windows ----

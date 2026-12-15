@@ -3,6 +3,7 @@
 // por delegação em quem monta a tela, pelos atributos data-acao / data-timer / data-grupo.
 import { relogio, relogioGrande, curto, horaMin, msDoTimer, contasAcumuladas, hojeDesdeZerar, desdeTexto, desdeDeAntes, hojeDoNumero, totalDoGrupo, rotuloDeLink, rotuloDoDestino, textoDoAjuste, podeEncerrar, tempoPorAtividade, linhasDeAtividade, itensDoMenuZerar, trocarTexto, situacaoNaTela, etiquetaComposta, ehLembrete, SITUACAO, TRABALHO, REUNIAO, minusculas } from './formato.js';
 import { TEXTOS } from './textos.js';
+import { icone, iconeDoEstado } from './icones.js';
 
 export { msDoTimer, rotuloDeLink, rotuloDoDestino, podeEncerrar };
 
@@ -41,8 +42,11 @@ export const esperaAppAtual = () => esperaAppMin;
 
 /**
  * O HTML de uma etiqueta (`etiquetaComposta`), com a cor de cada parte (classes `s-<estado>`).
- * Com mais de `max` letras, a segunda parte vira um ponto na cor dela, com a etiqueta inteira na
- * dica (rodada 14). `sem1`: sem a primeira parte (o cartão com a reunião já tem a etiqueta dela).
+ * Com mais de `max` letras, a segunda parte vira o ícone do estado dela (spec 018, US 018.3: antes
+ * era um ponto de cor, D29 e D44), no tom dela, com a etiqueta inteira na dica (rodada 14). O
+ * leitor de tela já leu a primeira parte e ouve do ícone só a segunda (sem repetir a etiqueta). Um
+ * estado fora da tabela ganha o ícone neutro (`iconeDoEstado`). `sem1`: sem a primeira parte (o
+ * cartão com a reunião já tem a etiqueta dela).
  */
 export function htmlEtiqueta(e, max = Infinity, sem1 = false) {
   if (!e) return '';
@@ -50,7 +54,9 @@ export function htmlEtiqueta(e, max = Infinity, sem1 = false) {
   if (!e.p2) return p1;
   // sem a primeira parte, só a segunda ("· esperando você") conta no espaço
   const tamanho = sem1 ? e.p2.texto.length + 2 : e.texto.length;
-  if (tamanho > max) return `${p1}<span class="pt2 s-${e.p2.k}" title="${esc(e.texto)}"></span>`;
+  if (tamanho > max) {
+    return `${p1}<span class="pt2 s-${e.p2.k}" role="img" title="${esc(e.texto)}" aria-label="${esc(e.p2.texto)}">${icone(iconeDoEstado(e.p2.k))}</span>`;
+  }
   // spec 009: "▶ ligado · lendo"
   return `${p1}<span class="mais">${sem1 ? '· ' : ' · '}</span><span class="s-${e.p2.k}">${esc(e.p2.texto)}</span>`;
 }
@@ -92,8 +98,50 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 
-/** Só cores hex entram no atributo style. */
-export const cor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c ?? '') ? c : '#8b8e98');
+/** A cor guardada é um hex (a única que entra no atributo style)? */
+export const ehCor = (c) => /^#[0-9a-f]{3,8}$/i.test(c ?? '');
+
+/**
+ * A cor para o atributo style. Sem um hex válido, o token do cinza da paleta (spec 017: nenhuma
+ * cor fixa fora do tema.css); quem precisa de um hex de verdade (o seletor de cor) usa `ehCor`.
+ */
+export const cor = (c) => (ehCor(c) ? c : 'var(--sem-cor)');
+
+/** O --sobre-cor do tema.css, o ícone quase preto do botão aceso, em RGB (o teste confere que é o mesmo). */
+export const SOBRE_COR_RGB = [17, 17, 19];
+
+/** Luminância relativa da WCAG de um [r, g, b] de 0 a 255. */
+function luminancia(rgb) {
+  const [r, g, b] = rgb.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** O [r, g, b] de um hex de 3, 4, 6 ou 8 dígitos (a transparência fica de fora); senão, null. */
+function rgbDoHex(c) {
+  const h = ehCor(c) ? c.slice(1) : '';
+  if (h.length === 3 || h.length === 4) return [...h.slice(0, 3)].map((d) => parseInt(d + d, 16));
+  if (h.length === 6 || h.length === 8) return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return null;
+}
+
+/**
+ * O ícone sobre o botão aceso na cor `c` (spec 017, D15): o quase preto (`--sobre-cor`) quando ele
+ * dá 3:1 ou mais com a cor (WCAG 1.4.11), senão o claro (`--sobre-cor-claro`). Vale para qualquer
+ * cor: a da paleta e a livre de uma atividade. Sem um hex válido, a cor é o `--sem-cor`, onde o
+ * quase preto passa.
+ */
+export function iconeSobre(c) {
+  const rgb = rgbDoHex(c);
+  if (!rgb) return 'var(--sobre-cor)';
+  const contraste = (luminancia(rgb) + 0.05) / (luminancia(SOBRE_COR_RGB) + 0.05);
+  return contraste >= 3 ? 'var(--sobre-cor)' : 'var(--sobre-cor-claro)';
+}
+
+/**
+ * As variáveis de uma cor no atributo style: a cor (`--c` ou `--a`) e o ícone sobre ela
+ * (`--c-sobre` ou `--a-sobre`), que o botão aceso usa.
+ */
+export const varsDaCor = (nome, c) => `${nome}:${cor(c)};${nome}-sobre:${iconeSobre(c)}`;
 
 /**
  * Ajuste à mão de hoje do timer: { texto: "+15 min", dica: "ajustado à mão: +15 min · reunião" },
@@ -116,22 +164,16 @@ export function marcaAjuste(timer) {
   return a ? `<div class="mao" title="${esc(a.dica)}">${esc(TEXTOS.ajustadoAMao(a.texto))}</div>` : '';
 }
 
+/** O ícone de cada botão do timer, do conjunto (icones.js). */
 const ICONE = {
-  play: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 1.4v7.2c0 .4.4.6.7.4l5.6-3.6a.5.5 0 0 0 0-.8L3.3 1c-.3-.2-.7 0-.7.4z"/></svg>',
-  pausar: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="2" y="1.4" width="2.2" height="7.2" rx=".6"/><rect x="5.8" y="1.4" width="2.2" height="7.2" rx=".6"/></svg>',
-  encerrar: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.9" y="1.9" width="6.2" height="6.2" rx="1"/></svg>',
-  // 👥: duas pessoas, na cor do texto (discreto, como os outros ícones)
-  reuniao:
-    '<svg viewBox="0 0 12 10" aria-hidden="true"><circle cx="4.2" cy="2.7" r="1.9"/><path d="M.6 9.2c0-2 1.6-3.5 3.6-3.5s3.6 1.5 3.6 3.5z"/><circle cx="8.6" cy="3.1" r="1.6" opacity=".75"/><path d="M8.3 5.9c1.8 0 3.1 1.3 3.1 3.3H8.7c0-1.3-.4-2.4-1.2-3.1.3-.1.5-.2.8-.2z" opacity=".75"/></svg>',
-  // Trabalho: um notebook
-  trabalho:
-    '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M2.2 1h7.6c.4 0 .7.3.7.7V7H1.5V1.7c0-.4.3-.7.7-.7zm.5 1.2v3.6h6.6V2.2z"/><path d="M0 7.7h12c0 .7-.5 1.3-1.2 1.3H1.2C.5 9 0 8.4 0 7.7z"/></svg>',
-  // Estudo: um livro aberto
-  estudo:
-    '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M5.4 2.1C4.3 1.3 2.7 1 .8 1.1c-.3 0-.5.2-.5.5v6.2c0 .3.2.5.5.5 1.8-.1 3.3.2 4.6 1zM6.6 2.1c1.1-.8 2.7-1.1 4.6-1 .3 0 .5.2.5.5v6.2c0 .3-.2.5-.5.5-1.8-.1-3.3.2-4.6 1z"/></svg>',
-  // as outras atividades: uma etiqueta
-  atividade:
-    '<svg viewBox="0 0 12 10" aria-hidden="true"><path d="M1 1.6C1 1.3 1.3 1 1.6 1h4.2c.2 0 .3.1.4.2l4.5 3.4c.3.2.3.6 0 .8L6.2 8.8c-.1.1-.3.2-.4.2H1.6c-.3 0-.6-.3-.6-.6zM3.2 4a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"/></svg>',
+  play: icone('play'),
+  pausar: icone('pausa'),
+  encerrar: icone('parar'),
+  reuniao: icone('pessoas'),
+  // as atividades: Trabalho, um notebook; Estudo, um livro; as outras, uma etiqueta
+  trabalho: icone('laptop'),
+  estudo: icone('livro'),
+  atividade: icone('etiqueta'),
 };
 
 /** O ícone da atividade: Trabalho, Reunião e Estudo têm o seu; as outras, uma etiqueta. */
@@ -161,7 +203,7 @@ export function botaoReuniao(timer, classe) {
     : timer.manual_atividade_id
       ? TEXTOS.reuniaoDicaTroca(nome, min)
       : TEXTOS.reuniaoDica(nome, min);
-  const cor = /^#[0-9a-f]{3,8}$/i.test(r.cor ?? '') ? ` style="--a:${r.cor}"` : '';
+  const cor = ehCor(r.cor) ? ` style="${varsDaCor('--a', r.cor)}"` : '';
   return `<button class="${classe} reu${on ? ' on' : ''}" data-acao="${on ? 'parar-reuniao' : 'reuniao'}" data-timer="${timer.id}" title="${dica}" aria-label="${TEXTOS.comTimer(on ? TEXTOS.encerrarAtividade(min) : nome, esc(timer.nome))}" aria-pressed="${on}"${cor}>${ICONE.reuniao}</button>`;
 }
 
@@ -231,9 +273,9 @@ export function linhasAtividades(timer, agora) {
     const botoes = a.arquivada
       ? ''
       : `<button class="lp" data-acao="${acao}" data-timer="${timer.id}" data-atividade="${a.id}" title="${dica}" aria-label="${TEXTOS.comTimer(dica, nomeT)}">${ICONE[a.rodando ? 'pausar' : 'play']}</button>` +
-        `<button class="lz" data-acao="zerar-atividade" data-timer="${timer.id}" data-atividade="${a.id}" title="${TEXTOS.zerarSo(nome)}" aria-label="${TEXTOS.comTimer(TEXTOS.zerarSo(nome), nomeT)}"${a.ms >= 1000 ? '' : ' hidden'}>↺</button>` +
-        `<button class="le" data-acao="ajustar-atividade" data-timer="${timer.id}" data-atividade="${a.id}" title="${TEXTOS.ajustarHojeAtividade(min)}" aria-label="${TEXTOS.comTimer(TEXTOS.ajustarHojeAtividade(min), nomeT)}">✎</button>`;
-    return `<div class="${cls}" style="--a:${cor(a.cor)}"><i class="pt" aria-hidden="true"></i><span class="lic">${iconeDaAtividade(a.id)}</span><span class="nm">${nome}</span>${a.rodando ? `<em class="st">${TEXTOS.rodandoEtq}</em>` : ''}<span class="t mono" data-at="${timer.id}:${a.id}">${relogio(a.ms)}</span>${botoes}</div>`;
+        `<button class="lz" data-acao="zerar-atividade" data-timer="${timer.id}" data-atividade="${a.id}" title="${TEXTOS.zerarSo(nome)}" aria-label="${TEXTOS.comTimer(TEXTOS.zerarSo(nome), nomeT)}"${a.ms >= 1000 ? '' : ' hidden'}>${icone('zerar')}</button>` +
+        `<button class="le" data-acao="ajustar-atividade" data-timer="${timer.id}" data-atividade="${a.id}" title="${TEXTOS.ajustarHojeAtividade(min)}" aria-label="${TEXTOS.comTimer(TEXTOS.ajustarHojeAtividade(min), nomeT)}">${icone('lapis')}</button>`;
+    return `<div class="${cls}" style="${varsDaCor('--a', a.cor)}"><i class="pt" aria-hidden="true"></i><span class="lic">${iconeDaAtividade(a.id)}</span><span class="nm">${nome}</span>${a.rodando ? `<em class="st">${TEXTOS.rodandoEtq}</em>` : ''}<span class="t mono" data-at="${timer.id}:${a.id}">${relogio(a.ms)}</span>${botoes}</div>`;
   });
   return `<div class="lats" role="group" aria-label="${TEXTOS.porAtividadeDesdeZerar}">${linhas.join('')}</div>`;
 }
@@ -327,7 +369,7 @@ export function cartaoTimer(timer, agora, selecionado) {
   const cls = ['k', timer.rodando && 'on', selecionado && 'sel', !timer.rodando && ms < 1000 && 'zero']
     .filter(Boolean)
     .join(' ');
-  return `<div class="${cls}" style="--c:${cor(timer.cor)}" data-timer="${timer.id}" tabindex="0">
+  return `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">
   <div class="h"><i></i><span class="nm">${esc(timer.nome)}</span>${botaoMenuTimer(timer)}${botaoReuniao(timer, 'pe')}</div>
   ${linhaExtra(timer, agora)}
   <div class="r"><span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span><span class="bts">${botaoEncerrar(timer, 'pe')}${botaoPlay(timer, 'pl')}</span></div>
@@ -354,7 +396,7 @@ export function comOAtual(ops, valor, rotuloFora) {
 
 /** O ⋯ do cartão de um timer (rodada 21): Editar e "Mover para…". */
 export const botaoMenuTimer = (timer) =>
-  `<button class="km" data-acao="menu-timer" data-timer="${timer.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(timer.nome)}" aria-haspopup="menu" aria-expanded="false">⋯</button>`;
+  `<button class="km" data-acao="menu-timer" data-timer="${timer.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(timer.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;
 
 /**
  * A chave de um grupo na tela (abrir/fechar, o total do cabeçalho). Cada espaço tem o seu "Sem
@@ -400,14 +442,17 @@ export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh') {
   const editar =
     grupo.id === null
       ? ''
-      : `<button class="ge" data-acao="menu-grupo" data-grupo="${grupo.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(grupo.nome)}" aria-haspopup="menu" aria-expanded="false">⋯</button>`;
+      : `<button class="ge" data-acao="menu-grupo" data-grupo="${grupo.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(grupo.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;
   return `<div class="${classe}">
     <button class="gd" data-acao="dobrar" data-grupo="${chave}" aria-expanded="${aberto}">
-      <span class="fd" aria-hidden="true">${aberto ? '▾' : '▸'}</span><b>${esc(grupo.nome)}</b>${selo ? `<span class="lk">${selo}</span>` : ''}
+      ${setaDeDobrar(aberto)}<b>${esc(grupo.nome)}</b>${selo ? `<span class="lk">${selo}</span>` : ''}
     </button>${editar}
     <span class="tt mono" data-total-grupo="${chave}" title="${esc(total.dica)}">${esc(total.texto)}</span>
   </div>`;
 }
+
+/** A seta de abrir e fechar um grupo (ou a linha do tempo do Painel): para baixo aberta, para o lado fechada. */
+export const setaDeDobrar = (aberto) => `<span class="fd" aria-hidden="true">${icone(aberto ? 'seta' : 'setaDir')}</span>`;
 
 /** Seção do grupo; `cartao(timer)` desenha cada timer (padrão: o cartão do Painel). */
 export function secaoGrupo(grupo, agora, aberto, selecionado = null, cartao = null) {
@@ -429,7 +474,7 @@ export function relogioFoco(timer, agora, grupo = null) {
   const caminho = grupo && grupo.id !== null ? `<div class="path">${esc(grupo.nome)}</div>` : '';
   // parado: o lembrete ("esperando você", "segundo plano") ou o encerrado
   const motivo = timer.rodando && timer.motivo ? motivoNaTela(timer, agora) : textoLembrete(timer, agora) || marcaEncerrado(timer);
-  return `<div class="foco-topo" style="--c:${cor(timer.cor)}">
+  return `<div class="foco-topo" style="${varsDaCor('--c', timer.cor)}">
   <div class="n"><i></i><span>${esc(timer.nome)}</span></div>
   ${caminho}
 </div>
@@ -455,7 +500,7 @@ export function botaoZerar(timer, classe = '', agora = Date.now()) {
   const menu = itensDoMenuZerar(timer, atividades, agora).length > 0;
   const cls = classe ? `class="${classe}" ` : '';
   const extra = menu ? ' aria-haspopup="menu" aria-expanded="false"' : '';
-  return `<button ${cls}data-acao="zerar" data-timer="${timer.id}" title="${esc(menu ? TEXTOS.dicaZerarMenu : TEXTOS.dicaZerar)}" aria-label="${esc(TEXTOS.zerarTimer(timer.nome))}"${extra}>↺</button>`;
+  return `<button ${cls}data-acao="zerar" data-timer="${timer.id}" title="${esc(menu ? TEXTOS.dicaZerarMenu : TEXTOS.dicaZerar)}" aria-label="${esc(TEXTOS.zerarTimer(timer.nome))}"${extra}>${icone('zerar')}</button>`;
 }
 
 /**
@@ -480,7 +525,7 @@ export function controles(timer, agora = Date.now()) {
   ${botaoReuniao(timer, 'rc')}
   ${botaoPlay(timer, 'big')}
   ${botaoEncerrar(timer, 'ec', true)}
-  <button data-acao="editar" data-timer="${timer.id}" title="${TEXTOS.editar}" aria-label="${TEXTOS.editarOTimer}">✎</button>
+  <button data-acao="editar" data-timer="${timer.id}" title="${TEXTOS.editar}" aria-label="${TEXTOS.editarOTimer}">${icone('lapis')}</button>
 </div>`;
 }
 
@@ -757,8 +802,8 @@ export function destino(timer, grupo) {
   const sessoes = timer.sessoes
     .map(
       (s) => `<div class="l s"><span class="sn" title="${esc(s.cwd)}">${esc(s.nome)}</span><em>${esc(estadoDaSessao(s.estado))}</em>
-  <button class="x" data-acao="editar-sessao" data-sessao="${esc(s.id)}" data-timer="${timer.id}" title="${TEXTOS.verMudarSessao}" aria-label="${esc(TEXTOS.verMudar(s.nome))}">✎</button>
-  <button class="x" data-acao="desligar" data-sessao="${esc(s.id)}" title="${TEXTOS.desligarSessao}" aria-label="${esc(TEXTOS.desligar(s.nome))}">✕</button></div>`,
+  <button class="x" data-acao="editar-sessao" data-sessao="${esc(s.id)}" data-timer="${timer.id}" title="${TEXTOS.verMudarSessao}" aria-label="${esc(TEXTOS.verMudar(s.nome))}">${icone('lapis')}</button>
+  <button class="x" data-acao="desligar" data-sessao="${esc(s.id)}" title="${TEXTOS.desligarSessao}" aria-label="${esc(TEXTOS.desligar(s.nome))}">${icone('x')}</button></div>`,
     )
     .join('');
   return `<div class="dest">
