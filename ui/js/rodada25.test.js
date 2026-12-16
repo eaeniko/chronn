@@ -115,7 +115,8 @@ test('rodada 25: Ajustes → Sobre: a versão com o canal, a busca automática l
   assert.match(a, /if \(auto && auto !== document\.activeElement\) auto\.checked = c\.atualizar_auto !== false;/);
   const h = htmlAtualizacao({ ligada: true, ultima: null, app: 'Chronn' });
   assert.match(h, /<button type="button" class="bt" data-aj="atu-verificar">Verificar atualizações<\/button>/);
-  assert.match(h, /<input type="checkbox" name="atualizar_auto" checked><span>Procurar atualizações automaticamente<small>Uma vez por dia, ao abrir o app\. Procurar e baixar atualizações é o único uso da internet do Chronn\.<\/small>/);
+  // spec 037: a dica fala também da contagem (a caixa logo abaixo)
+  assert.match(h, /<input type="checkbox" name="atualizar_auto" checked><span>Procurar atualizações automaticamente<small>Uma vez por dia, ao abrir o app\. A busca e a contagem abaixo são o único uso da internet do Chronn\.<\/small>/);
   assert.match(h, /data-atu="ultima">Ainda não houve verificação</);
   assert.doesNotMatch(htmlAtualizacao({ ligada: false, ultima: null }), /name="atualizar_auto" checked/);
   assert.match(htmlAtualizacao({ ligada: true, estado: 'procurando' }), /data-aj="atu-verificar" disabled>/);
@@ -127,7 +128,7 @@ test('rodada 25: Ajustes → Sobre: a versão com o canal, a busca automática l
     assert.equal(textoDaUltima(ms), 'Last checked: Nov 20, 2026 15:04');
     const e = htmlAtualizacao({ ligada: true, ultima: null, app: 'Chronn' });
     assert.match(e, />Check for updates</);
-    assert.match(e, /Check for updates automatically<small>Once a day, when the app opens\. Checking for and downloading updates is the only thing Chronn uses the internet for\./);
+    assert.match(e, /Check for updates automatically<small>Once a day, when the app opens\. This check and the count below are the only things Chronn uses the internet for\./);
   });
 });
 

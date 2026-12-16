@@ -1,5 +1,7 @@
 # Chronn
 
+![Copies on the latest version](https://img.shields.io/github/downloads/eaeniko/chronn/latest/contagem?label=copies%20on%20the%20latest%20version)
+
 **English** · [Português](README.pt-BR.md)
 
 Timers for your working time, on Windows. Press play yourself, or let Chronn count on its own
@@ -9,10 +11,11 @@ Claude app).
 > **Alpha.** Chronn is in early development: expect rough edges, and back up your data before
 > updating. Feedback is welcome in [Issues](../../issues).
 
-- **Local:** everything runs on your computer. Chronn uses no AI and collects no data. Its only
-  connection to the internet is the update check: once a day, when the app opens, it asks GitHub
-  whether there is a new version, sending nothing about you. You can turn it off in
-  Settings → About.
+- **Local:** everything runs on your computer. Chronn uses no AI and collects nothing about you or
+  your work. It only goes online to ask GitHub whether there is a new version and, once a week and
+  on each new version, to download an empty file from GitHub: that file's download count tells how
+  many copies are in use. Nothing identifies you or your copy. You can turn off the count, or the
+  whole check, in Settings → About.
 - **You decide** which apps to connect, which folders count and in which timer.
 - **For your personal tracking**, not for company monitoring.
 
@@ -46,7 +49,7 @@ Claude app).
 
 ## Install
 
-Download `Chronn_<version>_x64-setup.exe` from [Releases](../../releases). The installer is not
+Download `Chronn_<version>_x64-setup.exe` from [Releases](../../releases/latest). The installer is not
 code-signed yet: Windows shows "Windows protected your PC"; click **More info → Run anyway**.
 
 Data lives in `%USERPROFILE%\.worktimer\`. Uninstalling removes the Claude Code hooks (backing up

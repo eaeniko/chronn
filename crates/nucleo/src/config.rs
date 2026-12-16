@@ -105,6 +105,17 @@ pub struct ConfigApp {
     /// Quando a última busca de atualização deu certo (ms desde 1970), automática ou pelo
     /// "Verificar atualizações"; nula antes da primeira.
     pub atualizacao_ultima: Option<i64>,
+    /// "Contar esta cópia (anônimo)" (Ajustes → Sobre, spec 037): ligada por padrão, também para a
+    /// config de antes. Com ela e a busca automática ligadas, a cópia baixa do GitHub um arquivo
+    /// vazio por semana e um por versão (`contagem::pedidos_devidos`).
+    pub contar_copia: bool,
+    /// A pessoa respondeu ao aviso de uma vez da contagem ("Entendi" ou "Desligar a contagem"; spec
+    /// 037). Falso na config de antes: o aviso aparece uma vez. Só o comando `contagem_aviso` muda.
+    pub contagem_avisada: bool,
+    /// A última semana ISO (`"2026-W51"`) e a última versão (`"0.6.7"`) contadas (spec 037), nulas
+    /// antes da primeira: a cópia não conta duas vezes. Só a contagem muda as duas.
+    pub contagem_semana: Option<String>,
+    pub contagem_versao: Option<String>,
     /// As distros do WSL com o Claude Code ligado (rodada 28): o Chronn lê a fila de cada uma, pelo
     /// Windows, enquanto ela roda. Só o "Ligar" e o "Desligar" da distro mudam isto.
     pub wsl_distros: Vec<String>,
@@ -200,6 +211,10 @@ impl Default for ConfigApp {
             dock_espaco: DOCK_ESPACO_TIMER.into(),
             atualizar_auto: true,
             atualizacao_ultima: None,
+            contar_copia: true,
+            contagem_avisada: false,
+            contagem_semana: None,
+            contagem_versao: None,
             wsl_distros: vec![],
             total_topo: TOTAL_OS_DOIS.into(),
             varios_play: false,

@@ -1492,9 +1492,16 @@ window.__TAURI__.event.listen('novo-timer', verNovoTimer);
 window.__TAURI__.event.listen('ligar-sessao', verLigarSessao);
 verLigarSessao();
 // um aviso do dock com o dock escondido (rodada 15): a faixa daqui; o "Desfazer" volta ao dock,
-// que faz o que ele faz
+// que faz o que ele faz. O segundo botão também (spec 037: o "Desligar a contagem"; o "Religar
+// sempre sozinho" dos hooks), como o botão 2 do aviso
 window.__TAURI__.event.listen('aviso-do-dock', ({ payload: a }) =>
-  faixa(a.texto, a.botao ?? null, a.botao ? () => chamar('aviso_clicado', { id: a.id }) : null, a.ms ?? 4000),
+  faixa(
+    a.texto,
+    a.botao ?? null,
+    a.botao ? () => chamar('aviso_clicado', { id: a.id }) : null,
+    a.ms ?? 4000,
+    a.botao2 ? { rotulo: a.botao2, aoClicar: () => chamar('aviso_clicado', { id: a.id, qual: 2 }) } : null,
+  ),
 );
 ligarFaixaHooks();
 ligarFaixaWsl();

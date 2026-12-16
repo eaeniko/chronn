@@ -629,7 +629,14 @@ const PT = {
   atuAtualizar: 'Atualizar',
   atuErro: 'Não foi possível verificar (sem internet?)',
   atualizarAuto: 'Procurar atualizações automaticamente',
-  atualizarAutoDica: (app) => `Uma vez por dia, ao abrir o app. Procurar e baixar atualizações é o único uso da internet do ${app}.`,
+  atualizarAutoDica: (app) => `Uma vez por dia, ao abrir o app. A busca e a contagem abaixo são o único uso da internet do ${app}.`,
+  // spec 037: a contagem anônima de cópias (Ajustes → Sobre e o aviso de uma vez no dock)
+  contarCopia: 'Contar esta cópia (anônimo)',
+  contarCopiaDica: (app) =>
+    `Uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio. O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.`,
+  avisoContagem: (app) =>
+    `Novo: uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio, só para contar quantas cópias estão em uso. Nada identifica você nem esta cópia. Dá para desligar aqui ou em Ajustes → Sobre.`,
+  desligarContagem: 'Desligar a contagem',
   atuSoNoUso: 'no perfil de teste, a instalação fica desligada',
   atuUltima: (data) => `Última verificação: ${data}`,
   atuNunca: 'Ainda não houve verificação',
@@ -1600,7 +1607,14 @@ const EN = {
   atuAtualizar: 'Update',
   atuErro: 'Couldn’t check (no internet?)',
   atualizarAuto: 'Check for updates automatically',
-  atualizarAutoDica: (app) => `Once a day, when the app opens. Checking for and downloading updates is the only thing ${app} uses the internet for.`,
+  atualizarAutoDica: (app) => `Once a day, when the app opens. This check and the count below are the only things ${app} uses the internet for.`,
+  // spec 037: the anonymous copy count (Settings → About and the one-time notice in the dock)
+  contarCopia: 'Count this copy (anonymous)',
+  contarCopiaDica: (app) =>
+    `Once a week and on each new version, ${app} downloads an empty file from GitHub. The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.`,
+  avisoContagem: (app) =>
+    `New: once a week and on each new version, ${app} downloads an empty file from GitHub, only to count how many copies are in use. Nothing identifies you or this copy. You can turn it off here or in Settings → About.`,
+  desligarContagem: 'Turn off the count',
   atuSoNoUso: 'installing is turned off in the test profile',
   atuUltima: (data) => `Last checked: ${data}`,
   atuNunca: 'Not checked yet',

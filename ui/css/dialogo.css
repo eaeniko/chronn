@@ -175,6 +175,7 @@ details.mais > summary:focus-visible { outline: 2px solid var(--foco); outline-o
 .chk { display: flex; align-items: flex-start; gap: var(--e-2); min-height: 1.5rem; cursor: pointer; color: var(--tx2); }
 .chk input { margin: 2px 0 0; accent-color: var(--acento); width: 15px; height: 15px; flex-shrink: 0; }
 .chk span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.aj-atu .chk:has(input:disabled) { color: var(--mu); cursor: default; }
 
 /* desde o início / daqui para frente */
 .escolhas { display: flex; flex-direction: column; gap: var(--e-1); }

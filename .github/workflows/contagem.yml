@@ -1,0 +1,78 @@
+# Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
+# Spec 037: a contagem anônima de cópias. A cada versão publicada, sobe o arquivo `contagem` (1 byte)
+# na release dela e completa os arquivos das semanas na release `contagem`. Sem agendamento: o GitHub
+# desliga workflows agendados de repositório público parado. Também roda à mão (Run workflow).
+# Nunca substitui um arquivo existente: trocar um arquivo zera o contador dele.
+name: Copy count
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: contagem
+  cancel-in-progress: false
+
+jobs:
+  contagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Version file
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # só as versões vX.Y.Z; a release `contagem` (ou qualquer outra tag) não leva o arquivo
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "A tag não é de uma versão: nada a fazer."
+            exit 0
+          fi
+          nomes=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          if grep -qxF contagem <<< "$nomes"; then
+            echo "A release $TAG já tem o contagem."
+            exit 0
+          fi
+          printf 0 > "$RUNNER_TEMP/contagem"
+          gh release upload "$TAG" "$RUNNER_TEMP/contagem"
+          echo "Subi o contagem na release $TAG."
+
+      - name: Weekly files
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOJE="${HOJE:-$(date -u +%F)}"
+          SEMANAS="${SEMANAS:-104}"
+          # a segunda-feira da semana de hoje, e daí de 7 em 7 dias
+          dia=$(date -u -d "$HOJE" +%u)
+          segunda=$(date -u -d "$HOJE -$((dia - 1)) days" +%F)
+          todos=()
+          for ((i = 0; i < SEMANAS; i++)); do
+            todos+=("$(date -u -d "$segunda +$((7 * i)) days" +semana-%G-W%V)")
+          done
+          if ! nomes=$(gh release view contagem --json assets --jq '.assets[].name'); then
+            gh release create contagem --prerelease --latest=false --title "Copy count" --notes "Anonymous copy count, not a version. Once a week, each copy of Chronn downloads the 1-byte file of the week (semana-YYYY-Wnn, the ISO week); the download counts show how many copies are in use. Nothing identifies a copy. Turn it off in Settings → About."
+            nomes=""
+          fi
+          arquivos=()
+          for nome in "${todos[@]}"; do
+            if ! grep -qxF "$nome" <<< "$nomes"; then
+              printf 0 > "$RUNNER_TEMP/$nome"
+              arquivos+=("$RUNNER_TEMP/$nome")
+            fi
+          done
+          if [ "${#arquivos[@]}" -eq 0 ]; then
+            echo "Nada a subir: as $SEMANAS semanas já estão na release."
+            exit 0
+          fi
+          gh release upload contagem "${arquivos[@]}"
+          echo "Subi ${#arquivos[@]} arquivos; a release vai até ${todos[-1]}."

@@ -1,5 +1,7 @@
 # Chronn
 
+![Cópias na versão atual](https://img.shields.io/github/downloads/eaeniko/chronn/latest/contagem?label=c%C3%B3pias%20na%20vers%C3%A3o%20atual)
+
 [English](README.md) · **Português**
 
 Timers para o seu tempo de trabalho, no Windows. Você dá play à mão, ou o Chronn conta sozinho
@@ -9,9 +11,11 @@ do Claude).
 > **Alpha.** O Chronn está no começo: espere arestas e faça backup dos dados antes de atualizar.
 > Sugestões e problemas são bem-vindos em [Issues](../../issues).
 
-- **Local:** tudo roda no seu computador. O Chronn não usa IA e não coleta dados. A única conexão
-  com a internet é a busca de atualizações: uma vez por dia, ao abrir, ele pergunta ao GitHub se
-  há versão nova, sem enviar nada sobre você. Dá para desligar em Ajustes → Sobre.
+- **Local:** tudo roda no seu computador. O Chronn não usa IA e não coleta nada sobre você nem
+  sobre o seu trabalho. Ele só vai à rede para perguntar ao GitHub se há versão nova e, uma vez por
+  semana e a cada versão nova, para baixar do GitHub um arquivo vazio: o número de downloads desse
+  arquivo diz quantas cópias estão em uso. Nada identifica você nem a sua cópia. Dá para desligar a
+  contagem, ou a busca inteira, em Ajustes → Sobre.
 - **Você decide:** quais apps conectar, quais pastas contam e em qual timer.
 - **Para o seu controle pessoal**, não para controle empresarial.
 
@@ -44,7 +48,7 @@ do Claude).
 
 ## Instalar
 
-Baixe o `Chronn_<versão>_x64-setup.exe` em [Releases](../../releases). O instalador ainda não
+Baixe o `Chronn_<versão>_x64-setup.exe` em [Releases](../../releases/latest). O instalador ainda não
 tem assinatura digital: o Windows mostra "O Windows protegeu o computador"; clique em
 **Mais informações → Executar assim mesmo**.
 

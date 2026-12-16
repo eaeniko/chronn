@@ -20,7 +20,7 @@
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
-import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
+import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks, avisoDaContagem } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -441,6 +441,37 @@ function verHooks(s) {
   }
 }
 
+// ---- o aviso de uma vez da contagem anônima (spec 037) ----
+// Na janela de aviso, como os dos hooks: um de cada vez (com outro aviso à vista, tenta de novo
+// daqui a pouco) e no máximo uma vez por abertura; tirado do lugar por outro aviso, volta depois.
+// "Entendi" e "Desligar a contagem" são a resposta (o núcleo grava, e só então a contagem sai:
+// D2); o prazo vencido não é, e o aviso volta na próxima abertura.
+const AVISO_CONTAGEM_MS = 60_000;
+let contagemMostrada = false;
+let contagemDeNovo = null;
+function verContagem(s) {
+  clearTimeout(contagemDeNovo);
+  if (contagemMostrada) return;
+  const a = avisoDaContagem(s.config);
+  if (!a) return;
+  if (avisoAtual) {
+    contagemDeNovo = setTimeout(() => snap && verContagem(snap), 2_000);
+    return;
+  }
+  contagemMostrada = true;
+  avisoForaDoDock(a.texto, TEXTOS.entendi, () => chamar('contagem_aviso', { desligar: false }), AVISO_CONTAGEM_MS, {
+    botao2: TEXTOS.desligarContagem,
+    acao2: () => chamar('contagem_aviso', { desligar: true }),
+    aoSair: (motivo) => {
+      // outro aviso tomou o lugar: este volta quando a vez chegar
+      if (motivo === 'interrompido') {
+        contagemMostrada = false;
+        contagemDeNovo = setTimeout(() => snap && verContagem(snap), 2_000);
+      }
+    },
+  });
+}
+
 // ---- dicas (rodada 16) ----
 // O que acontece no dock (com ele à vista) mostra a dica na janela de aviso, por 15 s ou até o
 // clique. A janela principal à vista pede antes (a do dock espera 1,5 s). O núcleo dá a vez, uma
@@ -793,5 +824,6 @@ aoMudar((s) => {
   verDicas(s);
   verLeituraApp(s);
   verHooks(s);
+  verContagem(s);
 });
 ligarRelogio();

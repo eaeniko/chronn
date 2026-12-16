@@ -235,8 +235,8 @@ pub async fn atualizacao_instalar(app: AppHandle) -> Result<(), String> {
 
 /// A config que a busca automática lê: a do banco de verdade, ou nada (revisão final da spec 008,
 /// M1). Com o núcleo sem banco (`quebrado`), o banco em memória daria a config padrão, com a busca
-/// ligada, e o app iria à internet mesmo com a opção desligada.
-fn config_para_buscar(estado: &Estado) -> Option<nucleo::config::ConfigApp> {
+/// ligada, e o app iria à internet mesmo com a opção desligada. A contagem (spec 037) relê por aqui.
+pub(crate) fn config_para_buscar(estado: &Estado) -> Option<nucleo::config::ConfigApp> {
     let n = estado_app::trava(estado);
     n.checar_banco().ok()?;
     n.banco.config_app().ok()
@@ -259,6 +259,8 @@ pub fn buscar_se_devida(app: &AppHandle) {
     if !devida {
         return;
     }
+    // a contagem anônima (spec 037), numa tarefa à parte: a busca não espera por ela
+    crate::contagem::contar_se_devida(app, &cfg);
     let Some(vez) = vez_da_automatica() else {
         log_debug!("worktimer: busca automática de atualização: outra busca rodando; fica para a próxima");
         return;

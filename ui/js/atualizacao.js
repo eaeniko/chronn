@@ -126,14 +126,18 @@ export const textoDaUltima = (ms) => (ms ? TEXTOS.atuUltima(dataHoraLocal(ms)) :
 
 /**
  * O bloco de atualização do Sobre: o botão com o resultado na linha, a caixa da busca automática
- * (com a dica: uma vez por dia; procurar e baixar atualizações é o único uso da internet do app)
- * e a data da última busca.
+ * (com a dica: uma vez por dia; a busca e a contagem são o único uso da internet do app), a caixa
+ * "Contar esta cópia (anônimo)" (spec 037: marcada com `contar`, apagada sem a busca automática,
+ * porque a contagem sai com ela) e a data da última busca.
  */
-export function htmlAtualizacao({ ligada, ultima, estado = null, novidade = null, app = '' }) {
+export function htmlAtualizacao({ ligada, ultima, estado = null, novidade = null, app = '', contar = true }) {
   return `<div class="aj-atu" data-bloco="atualizacao">
 <div class="aj-atu-linha"><button type="button" class="bt" data-aj="atu-verificar"${estado === 'procurando' ? ' disabled' : ''}>${esc(TEXTOS.verificarAtualizacoes)}</button><span data-atu="resultado" role="status">${linhaDaVerificacao(estado, novidade)}</span></div>
 <label class="chk">
   <input type="checkbox" name="atualizar_auto"${ligada ? ' checked' : ''}><span>${esc(TEXTOS.atualizarAuto)}<small>${esc(TEXTOS.atualizarAutoDica(app))}</small></span>
+</label>
+<label class="chk">
+  <input type="checkbox" name="contar_copia"${contar ? ' checked' : ''}${ligada ? '' : ' disabled'}><span>${esc(TEXTOS.contarCopia)}<small>${esc(TEXTOS.contarCopiaDica(app))}</small></span>
 </label>
 <small class="aj-atu-data" data-atu="ultima">${esc(textoDaUltima(ultima))}</small>
 </div>`;

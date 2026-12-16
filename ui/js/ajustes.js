@@ -850,7 +850,7 @@ ${caixa('zerar_na_virada', TEXTOS.zerarNaVirada, TEXTOS.zerarNaViradaDica, c.zer
     TEXTOS.secoes.sobre,
     `<div class="aj-sobre"><div class="logo"><b aria-hidden="true"></b>${esc(NOME_APP)}</div>
 <p>${TEXTOS.versao} <span class="mono">${esc(textoDaVersao(dados.info?.versao ?? '?', dados.info?.canal))}</span></p>
-${htmlAtualizacao({ ligada: c.atualizar_auto !== false, ultima: c.atualizacao_ultima ?? null, estado: verificacao.estado, novidade: verificacao.novidade, app: NOME_APP })}
+${htmlAtualizacao({ ligada: c.atualizar_auto !== false, ultima: c.atualizacao_ultima ?? null, estado: verificacao.estado, novidade: verificacao.novidade, app: NOME_APP, contar: c.contar_copia !== false })}
 ${htmlCreditos(dados.info?.assinatura)}
 ${campoModoDev(c.modo_dev)}</div>`,
   )}
@@ -1191,8 +1191,13 @@ async function aoMudar(ev) {
     const v = el.checked;
     return salvar((c) => (c.religar_hooks = v));
   }
-  if (nome === 'dock_situacao' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'varios_play' || nome === 'parar_play_claude') {
+  if (nome === 'dock_situacao' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'contar_copia' || nome === 'varios_play' || nome === 'parar_play_claude') {
     const v = el.checked;
+    // spec 037: sem a busca automática, a contagem não sai: a caixa dela fica apagada na hora
+    if (nome === 'atualizar_auto') {
+      const contar = raiz?.querySelector('input[name="contar_copia"]');
+      if (contar) contar.disabled = !v;
+    }
     return salvar((c) => (c[nome] = v));
   }
   if (nome === 'modo_dev') {
@@ -1531,6 +1536,12 @@ export function atualizarAjustes(snap) {
   // a busca de atualização (rodada 25): ligada por padrão, e a data da última busca
   const auto = raiz.querySelector('input[name="atualizar_auto"]');
   if (auto && auto !== document.activeElement) auto.checked = c.atualizar_auto !== false;
+  // "Contar esta cópia" (spec 037): ligada por padrão, apagada sem a busca automática
+  const contar = raiz.querySelector('input[name="contar_copia"]');
+  if (contar) {
+    if (contar !== document.activeElement) contar.checked = c.contar_copia !== false;
+    contar.disabled = c.atualizar_auto === false;
+  }
   const ultima = raiz.querySelector('[data-atu="ultima"]');
   if (ultima) ultima.textContent = textoDaUltima(c.atualizacao_ultima ?? null);
   const dicasLigadas = raiz.querySelector('input[name="dicas_ligadas"]');

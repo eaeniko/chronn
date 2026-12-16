@@ -1,6 +1,6 @@
 [package]
 name = "work-timer"
-version = "0.6.6"
+version = "0.6.7"
 edition = "2021"
 
 [build-dependencies]
@@ -17,13 +17,15 @@ sinais = { path = "../crates/sinais" }
 chrono = "0.4"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
+# a contagem anônima (spec 037) e o erro de prazo de verdade nos testes do atualizador (spec 008): o
+# cliente do plugin, nas mesmas versões. Sem as features padrão: o TLS (`rustls-no-provider`) e o
+# proxy do sistema vêm das features padrão do `tauri-plugin-updater`, que usa este mesmo `reqwest`
+# (unificação de features); o rustls dele vem sem o provedor de cripto, que o app instala (`ring`)
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [dev-dependencies]
 tempfile = "3"
-# o erro de prazo de verdade nos testes do atualizador (spec 008): o cliente do plugin, nas mesmas
-# versões (o rustls dele vem sem o provedor de cripto, que o teste instala)
-reqwest = { version = "0.13", default-features = false }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.6"

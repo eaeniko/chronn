@@ -3,6 +3,19 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.7] - 2026-12-16
+
+### Added
+- Anonymous copy count: once a week and on each new version, Chronn downloads an empty file from
+  GitHub, and the download counts show how many copies are in use. Nothing identifies you or your
+  copy. Turn it off in Settings → About ("Count this copy (anonymous)").
+- Nothing is counted before you answer a one-time notice on the dock: "Got it" or "Turn off the
+  count". With the update check off, nothing goes out.
+
+### Changed
+- Restoring a backup keeps this PC's choices for the update check and the copy count, so an old
+  backup never turns them back on.
+
 ## [0.6.6] - 2026-12-15
 
 ### Changed

@@ -673,7 +673,9 @@ impl Nucleo {
     /// 4. só então roda a rotação, sem apagar o escolhido nem o de antes de restaurar.
     ///
     /// A leitura das filas continua de onde está (os eventos já contados não voltam a contar), e
-    /// o "Iniciar com o Windows" fica como está agora (é o registro que manda).
+    /// o "Iniciar com o Windows" fica como está agora (é o registro que manda), como a contagem
+    /// (spec 037: a semana e a versão contadas, a resposta ao aviso, o "Contar esta cópia" e a
+    /// busca automática, que leva a contagem junto).
     #[allow(clippy::too_many_arguments)]
     pub fn restaurar_backup(
         &mut self,
@@ -707,7 +709,17 @@ impl Nucleo {
             let b = Banco::abrir(&novo).map_err(texto)?;
             b.gravar_valor("fila_offset", &self.fila_offset.to_string()).map_err(texto)?;
             let mut cfg = b.config_app().map_err(texto)?;
-            cfg.iniciar_com_windows = self.banco.config_app().map_err(texto)?.iniciar_com_windows;
+            let atual = self.banco.config_app().map_err(texto)?;
+            cfg.iniciar_com_windows = atual.iniciar_com_windows;
+            // a contagem (spec 037) é da máquina: a semana e a versão já contadas, a resposta ao
+            // aviso, o "Contar esta cópia" e a busca automática, que leva a contagem junto, ficam
+            // (senão a cópia contaria de novo, o aviso voltaria, ou um backup velho religaria a
+            // busca e a contagem sem aviso)
+            cfg.contagem_avisada = atual.contagem_avisada;
+            cfg.contagem_semana = atual.contagem_semana;
+            cfg.contagem_versao = atual.contagem_versao;
+            cfg.contar_copia = atual.contar_copia;
+            cfg.atualizar_auto = atual.atualizar_auto;
             b.salvar_config_app(&cfg).map_err(texto)
         };
         if let Err(e) = preparar() {
@@ -1894,6 +1906,11 @@ impl Nucleo {
             dicas_vistas: atual.dicas_vistas.clone(),
             // só a busca de atualização muda isto (rodada 25)
             atualizacao_ultima: atual.atualizacao_ultima,
+            // a contagem (spec 037): só ela muda a semana e a versão contadas, e só o comando
+            // `contagem_aviso` muda a resposta ao aviso (o `contar_copia` vem da página)
+            contagem_avisada: atual.contagem_avisada,
+            contagem_semana: atual.contagem_semana.clone(),
+            contagem_versao: atual.contagem_versao.clone(),
             // só o "Ligar" e o "Desligar" de uma distro do WSL mudam isto (rodada 28)
             wsl_distros: atual.wsl_distros.clone(),
             // os hooks ligados no Windows e a última vez que foram religados (spec 036)
@@ -3560,6 +3577,27 @@ pub(crate) mod testes {
         assert!(n.banco.config_app().unwrap().tour_visto);
     }
 
+    /// Spec 037: a semana e a versão contadas e a resposta ao aviso só mudam pelo Rust (a contagem
+    /// e o `contagem_aviso`). Os Ajustes abertos com a config velha não as voltam atrás (senão a
+    /// cópia contaria duas vezes, ou o aviso voltaria); o "Contar esta cópia" vem da página.
+    #[test]
+    fn a_contagem_so_muda_pelo_rust() {
+        let mut n = nucleo(h(9, 0));
+        n.guardar_dock(|c| {
+            c.contagem_semana = Some("2026-W51".into());
+            c.contagem_versao = Some("0.6.7".into());
+            c.contagem_avisada = true;
+        })
+        .unwrap();
+        // a página velha: a config padrão, com a caixa desmarcada
+        let d = tempfile::tempdir().unwrap();
+        let da_pagina = ConfigApp { contar_copia: false, ..ConfigApp::default() };
+        n.salvar_config(&da_pagina, &d.path().join("hook.json"), h(9, 0)).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.contagem_semana.as_deref(), c.contagem_versao.as_deref(), c.contagem_avisada), (Some("2026-W51"), Some("0.6.7"), true));
+        assert!(!c.contar_copia, "a caixa vem da página");
+    }
+
     #[test]
     fn desfazer_tirar_a_regra_nao_toma_a_pasta_de_outro_timer() {
         let mut n = nucleo(h(9, 0));
@@ -5078,6 +5116,39 @@ pub(crate) mod testes {
         assert_eq!(l[0].nome, "2026-11-19_0019.db");
         assert_eq!(l[14].nome, "2026-11-18_0800.db");
         assert_eq!(l[15].nome, "2026-11-17_1500.db");
+    }
+
+    /// Spec 037: restaurar um backup não volta a contagem atrás. A semana e a versão contadas, a
+    /// resposta ao aviso, o "Contar esta cópia" e a busca automática são da máquina, como o
+    /// "Iniciar com o Windows": com os do backup, a cópia contaria de novo a semana ou a versão, o
+    /// aviso voltaria, ou a busca e a contagem desligadas voltariam a ligar sem aviso.
+    #[test]
+    fn restaurar_um_backup_mantem_a_contagem() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join(".worktimer");
+        let banco = fila::caminhos::banco_em(&base);
+        let dir = base.join("backups");
+        let mut n = nucleo_em(&base, h(9, 0));
+        // o backup é de antes do aviso e da primeira contagem
+        let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+        n.guardar_dock(|c| {
+            c.contagem_avisada = true;
+            c.contagem_semana = Some("2026-W51".into());
+            c.contagem_versao = Some("0.6.7".into());
+            // e a pessoa desligou a contagem depois do backup
+            c.contar_copia = false;
+            // e também a busca automática inteira, que leva a contagem junto
+            c.atualizar_auto = false;
+        })
+        .unwrap();
+        let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+        n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.contagem_avisada, c.contagem_semana.as_deref(), c.contagem_versao.as_deref()), (true, Some("2026-W51"), Some("0.6.7")));
+        // a escolha de privacidade é da máquina: o backup velho não religa a contagem calado
+        assert!(!c.contar_copia, "a contagem desligada fica desligada");
+        // nem religa a busca automática, que é o interruptor geral da busca e da contagem
+        assert!(!c.atualizar_auto, "a busca automática desligada fica desligada");
     }
 
     #[test]

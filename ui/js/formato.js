@@ -2,6 +2,7 @@
 // Formatação de tempo e posições da linha do tempo (sem DOM; testado com node --test). Os textos
 // vêm do `textos.js`, no idioma de agora; as datas e os dias da semana, pelo `Intl` (rodada 23).
 import { TEXTOS, localeAtual } from './textos.js';
+import { NOME_APP, PERFIL_TESTE } from './nome.js';
 
 const S = 1000;
 const M = 60 * S;
@@ -706,6 +707,18 @@ export function avisoDaLeituraApp(l, avisada, diaInicio) {
   const chave = String(l.desde);
   if (chave === avisada) return null;
   return { chave, texto: TEXTOS.avisoLeituraApp(quandoDaFalha(l.desde, diaInicio)) };
+}
+
+/**
+ * Spec 037: o aviso de uma vez da contagem anônima no dock: `{ texto }` enquanto a pessoa não
+ * respondeu ("Entendi" ou "Desligar a contagem"; `contagem_avisada`), com a contagem e a busca
+ * automática ligadas e fora do perfil de teste; senão, `null`. Até a resposta, nenhum pedido sai
+ * (D2, no núcleo).
+ */
+export function avisoDaContagem(config, teste = PERFIL_TESTE) {
+  if (!config || teste) return null;
+  if (config.contar_copia === false || config.atualizar_auto === false || config.contagem_avisada === true) return null;
+  return { texto: TEXTOS.avisoContagem(NOME_APP) };
 }
 
 /**

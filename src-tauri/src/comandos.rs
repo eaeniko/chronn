@@ -857,6 +857,36 @@ pub fn dock_aba(app: AppHandle, estado: State<'_, Estado>, espaco_id: Option<i64
     })
 }
 
+/// A resposta ao aviso de uma vez da contagem (spec 037): respondido; com "Desligar a contagem",
+/// a opção "Contar esta cópia" desligada.
+fn responder_aviso_da_contagem(c: &mut ConfigApp, desligar: bool) {
+    c.contagem_avisada = true;
+    if desligar {
+        c.contar_copia = false;
+    }
+}
+
+/// "Entendi" (`desligar` falso) ou "Desligar a contagem" no aviso de uma vez da contagem anônima
+/// (spec 037). Até a resposta, nenhum pedido sai (D2). Pelo `agir`, como o `dock_aba`: o estado
+/// novo vai às duas janelas. Com "Entendi", a primeira contagem sai já, com a config gravada: a
+/// busca da abertura rodou antes da resposta, e a seguinte só viria no outro dia (o
+/// `contar_se_devida` confere a busca automática, a opção e o perfil de teste). Com "Desligar a
+/// contagem", nada sai.
+#[tauri::command(rename_all = "snake_case")]
+pub fn contagem_aviso(app: AppHandle, estado: State<'_, Estado>, desligar: bool) -> Result<Snapshot, String> {
+    let mut salva = None;
+    let snap = agir(&app, &estado, |n, _| {
+        salva = Some(n.guardar_dock(|c| responder_aviso_da_contagem(c, desligar))?);
+        Ok(vec![])
+    })?;
+    if !desligar {
+        if let Some(cfg) = salva {
+            crate::contagem::contar_se_devida(&app, &cfg);
+        }
+    }
+    Ok(snap)
+}
+
 /// A página chama meio segundo depois de o dock se mover ou mudar de tamanho; só o arrastar da
 /// pessoa vira a escolha gravada (spec 005, US 005.3): o que o app ou o Windows moveram, não. Os
 /// números da página ficam só por compatibilidade (o Rust usa o retângulo que ele viu no arrastar).
@@ -1356,6 +1386,58 @@ mod testes {
         assert!(!pasta_do_perfil_teste(Path::new("C:/%x%/.worktimer-perfil-teste")));
         // fora do perfil de teste, o comando nem existe (os testes rodam no normal)
         assert!(!crate::perfil::e_teste());
+    }
+
+    /// Spec 037: a resposta ao aviso de uma vez da contagem. "Entendi" e "Desligar a contagem"
+    /// marcam o aviso como respondido (a contagem pode começar: D2); só o segundo desliga a opção.
+    /// Pelo `agir`, como o `dock_aba`, o estado novo vai às duas janelas.
+    #[test]
+    fn a_resposta_ao_aviso_da_contagem() {
+        use nucleo::banco::Banco;
+        const F: i32 = -180;
+        let agora = nucleo::tempo::ms_local(2026, 12, 15, 9, 0, F);
+        let dia = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let n = Nucleo::abrir(Banco::abrir_memoria().unwrap(), agora, F, dia).unwrap();
+        let antes = n.banco.config_app().unwrap();
+        assert_eq!((antes.contagem_avisada, antes.contar_copia), (false, true));
+        // "Entendi": respondido, e a contagem fica ligada
+        let c = n.guardar_dock(|c| responder_aviso_da_contagem(c, false)).unwrap();
+        assert_eq!((c.contagem_avisada, c.contar_copia), (true, true));
+        // "Desligar a contagem": respondido e desligada
+        n.guardar_dock(|c| c.contagem_avisada = false).unwrap();
+        let c = n.guardar_dock(|c| responder_aviso_da_contagem(c, true)).unwrap();
+        assert_eq!((c.contagem_avisada, c.contar_copia), (true, false));
+        assert_eq!(n.banco.config_app().unwrap(), c, "gravado");
+        // o comando, pelo código (só o código, sem os testes): grava a resposta pelo `agir` e, depois
+        // de gravar e só sem o `desligar`, conta já com a config gravada (a busca da abertura rodou
+        // antes da resposta; sem isto, a primeira contagem esperaria a busca do dia seguinte)
+        use crate::testes::junto;
+        let f = junto(include_str!("comandos.rs"));
+        let codigo = &f[..f.find("#[cfg(test)]").unwrap()];
+        let inicio = codigo.find("pubfncontagem_aviso(").expect("o comando");
+        let corpo = &codigo[inicio..][..codigo[inicio..].find("#[tauri::command").unwrap()];
+        let agir = corpo.find("agir(&app,&estado,").expect("pelo `agir`");
+        let gravada = corpo.find("guardar_dock(|c|responder_aviso_da_contagem(c,desligar))").expect("a resposta gravada");
+        let so_entendi = corpo.find("if!desligar{").expect("só com o \"Entendi\"");
+        let conta = corpo.find("crate::contagem::contar_se_devida(&app,").expect("a contagem");
+        assert!(agir < gravada && gravada < so_entendi && so_entendi < conta, "a contagem depois de gravar, dentro do `if !desligar`");
+        assert_eq!(corpo.matches("contar_se_devida(").count(), 1, "uma chamada só");
+        assert!(junto(include_str!("main.rs")).contains("comandos::contagem_aviso,"));
+        // com a config gravada de cada resposta, o que a contagem pediria agora: tudo com
+        // "Entendi", nada com "Desligar a contagem"
+        use nucleo::contagem::{pedidos_devidos, Pedido};
+        let resposta = |desligar| {
+            n.guardar_dock(|c| {
+                *c = ConfigApp::default();
+                responder_aviso_da_contagem(c, desligar);
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            pedidos_devidos(&resposta(false), "2026-W51", "0.6.7", false),
+            [Pedido::Semana("2026-W51".into()), Pedido::Versao("0.6.7".into())]
+        );
+        assert_eq!(pedidos_devidos(&resposta(true), "2026-W51", "0.6.7", false), []);
     }
 
     #[test]

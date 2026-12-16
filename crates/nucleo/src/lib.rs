@@ -36,6 +36,7 @@ pub mod claude_registros;
 pub mod hooks_claude;
 pub mod banco;
 pub mod config;
+pub mod contagem;
 pub mod dados;
 pub mod diagnostico_leitura;
 pub mod dicas;
