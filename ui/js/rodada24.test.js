@@ -82,8 +82,8 @@ test('rodada 24: o dock recolhido usa um ponto só, e a linha do "Espaço em tex
   assert.match(css, /\.dk \.sit \.sesp \{ color: var\(--tx2\); font-weight: 600; \}/);
   assert.match(css, /\.dk \.sit \.sesp::before \{[^}]*background: var\(--e\);/);
   assert.doesNotMatch(css, /--texto-cor|var\(--ct\)|var\(--at\)/, 'nenhuma cor de timer, espaço ou atividade como texto');
-  // o expandido não muda: o ponto do espaço continua lá
-  assert.match(d, /<i><\/i>\$\{pontoDoEspaco\(snap, t\)\}<span class="nm"/);
+  // o expandido não muda: o ponto do espaço continua lá (spec 038: em "Todos"; numa aba de espaço, não)
+  assert.match(d, /<i><\/i>\$\{pontoDoEspaco\(snap, t, aba\)\}<span class="nm"/);
 });
 
 test('rodada 24: Ajustes → Dock: "Espaço no dock recolhido", com as três prévias e a dica, nos dois idiomas', () => {

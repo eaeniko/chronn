@@ -12,10 +12,15 @@
 // timer: o total da tarefa (a soma das atividades) desde o último zerar, com "desde …" na dica; no
 // expandido, com mais de uma atividade, a linha do timer ganha uma sublinha com o tempo de cada uma.
 // O total do dia ("hoje") é o de hoje.
+// Spec 038: com 2 ou mais espaços, o expandido tem as abas "Todos · <espaço> · …", só do dock
+// (`dock_aba`); a lista é a da aba, e o total (o do expandido e o "hoje" do recolhido) segue a aba.
+// O recolhido continua com os timers de todos os espaços, e o "Pausar tudo", pausando todos. Com 6
+// ou mais timers na aba, a lista começa pela faixa "Recentes" (os que rodam e os usados por último,
+// recentes.js), e os grupos seguem embaixo, como antes.
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
-import { curto, relogioDoRecolhido, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
+import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -45,7 +50,25 @@ import { faixa, faixaEncerrado, usarFaixa } from './editar.js';
 import { DICAS, gatilhos, criarFila } from './dicas.js';
 import { nomearPagina, marcaDeTeste } from './nome.js';
 import { vigiarTitulos, trocarTitulo } from './titulos.js';
-import { pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto } from './espacos.js';
+import {
+  pontoDoEspaco,
+  nomeDoGrupo,
+  espacoNoRecolhido,
+  pontoRecolhido,
+  espacoEmTexto,
+  abaDoDock,
+  gruposDaAba,
+  htmlAbasDoDock,
+  idDaAbaDoDock,
+  ID_PAINEL_DO_DOCK,
+  abaVizinha,
+  espacoDoBotao,
+  totalDoDock,
+  quadradinhoDaAba,
+  dicaPausarTudoDoDock,
+  textoSemTimers,
+} from './espacos.js';
+import { recentesDoDock, naFaixa } from './recentes.js';
 import { TEXTOS, definirIdioma, idiomaDoEstado, idiomaInicial, aplicarTextos, CHAVE_IDIOMA } from './textos.js';
 import { icone, iconeDaEtiqueta } from './icones.js';
 import { criarRedesenho } from './redesenho.js';
@@ -62,16 +85,16 @@ let expandido = null;
 let lado = { direita: true, embaixo: false };
 /** A alça do canto foi apertada e o redimensionamento ainda não acabou. */
 let redimensionando = false;
-/** Logo depois de um ■, os cliques esperam: a linha some e o 2º clique de um duplo clique cairia noutro botão. */
+/**
+ * Logo depois de um ■, os cliques esperam: a linha some e o 2º clique de um duplo clique cairia
+ * noutro botão. Spec 038: também depois de um botão da faixa "Recentes", que se reordena (os que
+ * rodam vêm primeiro) e põe o ▶ de outro timer sob o mouse.
+ */
 let travaAte = 0;
 const TRAVA_MS = 400;
 
 const todosTimers = () => (snap ? snap.grupos.flatMap((g) => g.timers) : []);
 const lerSnap = () => snap;
-// spec 003: o número que vale sozinho pela escolha dos Ajustes (a soma, ou o real), com os dois na dica
-const totalDoDia = (agora) => curto(totaisDoDock(todosTimers(), agora, undefined, escondidosDoDia(snap)).ms);
-/** "tempo contado 1min · ajustes +30min (Cliente C)": de onde vem o total do dia (rodada 12). */
-const dicaDoTotal = (agora) => esc(totaisDoDock(todosTimers(), agora, undefined, escondidosDoDia(snap)).dica);
 const comSituacao = () => snap?.config.dock_situacao !== false;
 
 async function agir(nome, args) {
@@ -103,9 +126,6 @@ function aplicarLado(l) {
 aplicarLado(lado);
 
 // ---- desenho ----
-
-/** O "esperando você" numa das partes da etiqueta (sozinho, "pausado · …" ou "▶ ligado · …"). */
-const esperaVoce = (e) => e?.p1.k === 'esperando' || e?.p2?.k === 'esperando';
 
 /**
  * A etiqueta por extenso, a mesma do expandido ("Claude trabalhando", "você lendo"): só as de uma
@@ -175,7 +195,10 @@ function recolhido(agora) {
   const p = snap.perguntas[0];
   // a pergunta de sessão nova tem o cartão mais largo (rodada 27, opção A: 25rem, 400 px)
   const ask = p ? `<div class="ask${perguntaGrande(p) ? ' sn' : ''}">${htmlDaPergunta(p)}</div>` : '';
-  const total = `<div class="dtot" title="${dicaDoTotal(agora)}">${TEXTOS.hojeMin} <b class="mono" data-total-dia>${totalDoDia(agora)}</b></div>`;
+  // o "hoje" é o da aba do dock (spec 038), com o quadradinho do espaço numa aba de espaço; os
+  // timers seguem os de todos os espaços
+  const tot = totalDoDock(snap, agora);
+  const total = `<div class="dtot" title="${esc(tot.dica)}">${quadradinhoDaAba(snap, abaDoDock(snap))}${TEXTOS.hojeMin} <b class="mono" data-total-dia>${tot.texto}</b></div>`;
   return `<div class="pilula">${marcaDeTeste()}${timers}${total}<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${icone('expandir')}</button>${dois}</div>${ask}${avisoDeLigacao('dav')}`;
 }
 
@@ -229,23 +252,34 @@ function situacaoExpandido(t) {
   return e ? `<span class="sit ${e.p1.k}" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e, 20)}</span>` : '';
 }
 
+/**
+ * Uma linha do expandido (a dos grupos e a da faixa "Recentes"): o nome (com a `dica`), a situação,
+ * o tempo, o ■, o 👥 e o ▶; numa aba de espaço, sem o ponto do espaço (todas são dele).
+ */
+function linhaExpandido(t, agora, aba, dica = t.nome) {
+  return (
+    `<div class="dx-r${t.rodando ? ' on' : ''}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"><i></i>${pontoDoEspaco(snap, t, aba)}<span class="nm" title="${esc(dica)}">${esc(t.nome)}</span>${situacaoExpandido(t)}<span class="t mono" data-tempo="${t.id}"${tituloDoTempo(t, agora)}>${relogio(msDoTimer(t, agora))}</span>${botaoEncerrar(t, 'p', true)}${botaoReuniao(t, 'p')}${botaoPlay(t, 'p')}</div>` +
+    // com mais de uma atividade no dia: o tempo de cada uma, numa sublinha pequena
+    linhaDivisao(t, agora, 'dx-at')
+  );
+}
+
 function expandidoHtml(agora) {
   const n = snap.rodando;
-  const grupos = snap.grupos
-    .filter((g) => g.timers.length)
-    .map(
-      (g) =>
-        `<div class="dx-g">${esc(nomeDoGrupo(snap, g))}</div>` +
-        g.timers
-          .map(
-            (t) =>
-              `<div class="dx-r${t.rodando ? ' on' : ''}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"><i></i>${pontoDoEspaco(snap, t)}<span class="nm" title="${esc(t.nome)}">${esc(t.nome)}</span>${situacaoExpandido(t)}<span class="t mono" data-tempo="${t.id}"${tituloDoTempo(t, agora)}>${relogio(msDoTimer(t, agora))}</span>${botaoEncerrar(t, 'p', true)}${botaoReuniao(t, 'p')}${botaoPlay(t, 'p')}</div>` +
-              // com mais de uma atividade no dia: o tempo de cada uma, numa sublinha pequena
-              linhaDivisao(t, agora, 'dx-at'),
-          )
-          .join(''),
-    )
+  // spec 038: a lista da aba do dock
+  const aba = abaDoDock(snap);
+  const daAba = gruposDaAba(snap, aba).filter((g) => g.timers.length);
+  const grupos = daAba
+    .map((g) => `<div class="dx-g">${esc(nomeDoGrupo(snap, g, aba))}</div>` + g.timers.map((t) => linhaExpandido(t, agora, aba)).join(''))
     .join('');
+  // spec 038 (US 038.3, a R1): a faixa "Recentes" antes dos grupos (que seguem iguais), com a dica
+  // "<timer> · <grupo>" para saber de onde ele é sem descer até o grupo; para o leitor de tela, um
+  // grupo com o nome do cabeçalho (os botões repetem os dos grupos)
+  const recentes = recentesDoDock(daAba.flatMap((g) => g.timers));
+  const grupoDe = (t) => daAba.find((g) => g.timers.includes(t));
+  const faixa = recentes.length
+    ? `<div class="dx-rec" role="group" aria-labelledby="dx-recentes"><div class="dx-g" id="dx-recentes">${TEXTOS.recentes}</div>${recentes.map((t) => naFaixa(linhaExpandido(t, agora, aba, `${t.nome} · ${nomeDoGrupo(snap, grupoDe(t), aba)}`))).join('')}</div>`
+    : '';
   // uma pergunta por vez (como no recolhido): a lista de timers fica sempre à vista
   const [p, ...resto] = snap.perguntas;
   const mais = resto.length
@@ -254,14 +288,21 @@ function expandidoHtml(agora) {
   const pergunta = p ? `<div class="dx-ask${perguntaGrande(p) ? ' sn' : ''}">${htmlDaPergunta(p)}${mais}</div>` : '';
   // o aviso de ligada sozinha vem antes da pergunta: dura só ~15 s e não pode ficar rolado para fora
   const asks = avisoDeLigacao('dx-aviso') + pergunta + lendoAgora();
-  // com algo rodando, o "Pausar tudo" toma o lugar da contagem (as linhas acesas já mostram quais)
-  const pausarTudo = n ? `<button class="dpa" data-acao="pausar-tudo" title="${esc(TEXTOS.rodando(n))}">${TEXTOS.pausarTudo}</button>` : '';
-  return `<div class="dx-top">${marcaDeTeste()}<b class="mono" data-total-dia title="${dicaDoTotal(agora)}">${totalDoDia(agora)}</b><small>${TEXTOS.hojeMin}</small><span class="sp"></span>
+  // com algo rodando, o "Pausar tudo" toma o lugar da contagem (as linhas acesas já mostram quais).
+  // Spec 038: pausa todos os espaços, e a dica diz o que roda fora da aba
+  const pausarTudo = n ? `<button class="dpa" data-acao="pausar-tudo" title="${esc(dicaPausarTudoDoDock(snap, aba))}">${TEXTOS.pausarTudo}</button>` : '';
+  const total = totalDoDock(snap, agora);
+  // as abas logo abaixo do topo (o número delas segue a situação dos Ajustes, como as linhas), e a
+  // lista é o painel da aba escolhida (o padrão da WAI-ARIA); vazio, o painel entra no Tab
+  const abas = htmlAbasDoDock(snap, aba, agora, comSituacao());
+  const painel = abas ? ` id="${ID_PAINEL_DO_DOCK}" role="tabpanel" aria-labelledby="${idDaAbaDoDock(aba)}"${grupos ? '' : ' tabindex="0"'}` : '';
+  return `<div class="dx-top">${marcaDeTeste()}<b class="mono" data-total-dia title="${esc(total.dica)}">${total.texto}</b><small>${TEXTOS.hojeMin}</small><span class="sp"></span>
   ${pausarTudo}
   <button class="dbt" data-acao="recolher" title="${TEXTOS.recolher}" aria-label="${TEXTOS.recolherODock}">${icone('recolher')}</button>
   <button class="dbt" data-acao="ajustes" title="${TEXTOS.ajustesDica}" aria-label="${TEXTOS.ajustesDica}">${icone('engrenagem')}</button></div>
+${abas}
 ${asks ? `<div class="dx-asks" data-tauri-drag-region="false">${asks}</div>` : ''}
-<div class="dx-lista" data-tauri-drag-region="false">${grupos || `<p class="dx-vazio">${TEXTOS.nenhumTimerAinda}</p>`}</div>
+<div class="dx-lista"${painel} data-tauri-drag-region="false">${faixa}${grupos || `<p class="dx-vazio">${esc(textoSemTimers(snap, aba))}</p>`}</div>
 <button class="dx-open" data-acao="abrir">${TEXTOS.abrirOApp}</button>
 <button class="grip" data-acao="redimensionar" title="${TEXTOS.redimensionar}" aria-label="${TEXTOS.redimensionarODock}" tabindex="-1"></button>`;
 }
@@ -472,13 +513,13 @@ window.__TAURI__.event.listen('piscar', (ev) => document.body.classList.toggle('
 function andar() {
   if (!snap) return;
   const agora = Date.now();
-  const total = totalDoDia(agora);
-  const dica = totaisDoDock(todosTimers(), agora, undefined, escondidosDoDia(snap)).dica;
+  // o total da aba do dock (spec 038), da mesma fonte do desenho
+  const total = totalDoDock(snap, agora);
   for (const el of raiz.querySelectorAll('[data-total-dia]')) {
-    trocarTexto(el, total);
+    trocarTexto(el, total.texto);
     // no recolhido, a dica fica no "hoje 31min" inteiro
     const alvo = el.closest('.dtot') ?? el;
-    trocarTitulo(alvo, dica);
+    trocarTitulo(alvo, total.dica);
   }
   for (const t of todosTimers()) {
     // o número do timer (desde o zerar), com "desde …" na dica
@@ -558,11 +599,25 @@ const novoTimerDaSessao = (sessaoId, d = {}) => agir('pedir_novo_timer', { sessa
  */
 const escolherTimer = (pedido) => agir('pedir_ligar_sessao', { pedido });
 
+/**
+ * Spec 038 (US 038.1): a aba do dock troca na hora (a config daqui e o desenho) e fica na config
+ * dele (`dock_aba`), sem mexer na aba da janela principal.
+ */
+async function escolherAba(id) {
+  if (!snap || id === abaDoDock(snap)) return;
+  snap.config = { ...snap.config, dock_aba: id };
+  desenhar();
+  await agir('dock_aba', { espaco_id: id });
+}
+
 async function aoClicar(ev) {
   if (ev.target.closest('.dlg-fundo, .faixa')) return;
   const alvo = ev.target.closest('[data-acao]');
   if (!alvo || !snap || Date.now() < travaAte) return;
   const d = alvo.dataset;
+  // spec 038: um botão da faixa "Recentes" (o ▶, o ⏸, o 👥) liga ou para o timer, e a faixa se
+  // reordena sob o mouse; como no ■, o 2º clique de um duplo clique cairia noutro timer
+  if (d.lugar === 'recentes') travaAte = Date.now() + TRAVA_MS;
   switch (d.acao) {
     case 'play':
       await agir('play', { timer_id: Number(d.timer) });
@@ -587,6 +642,9 @@ async function aoClicar(ev) {
     }
     case 'pausar-tudo':
       await agir('pausar_tudo');
+      break;
+    case 'aba':
+      await escolherAba(espacoDoBotao(alvo));
       break;
     case 'expandir':
       await mudarEtapa(true);
@@ -650,6 +708,18 @@ function aoMudarFoco({ payload: focado }) {
 window.addEventListener('mousedown', aoApertar, true);
 document.addEventListener('dblclick', aoClicarDuas);
 document.addEventListener('click', aoClicar);
+// as abas pelo teclado (spec 038, o padrão de abas da WAI-ARIA com ativação automática): ← e →,
+// Home e End escolhem a aba vizinha. O foco vai para ela antes do desenho, e o redesenho o devolve
+// à mesma aba (o espaço entre os donos do foco)
+document.addEventListener('keydown', (ev) => {
+  const aba = ev.target.closest?.('[data-acao="aba"]');
+  if (!aba || !snap || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const id = abaVizinha(snap, espacoDoBotao(aba), ev.key);
+  if (id === undefined) return;
+  ev.preventDefault();
+  raiz.querySelector(`[data-acao="aba"][data-espaco="${id ?? ''}"]`)?.focus();
+  escolherAba(id);
+});
 // o "Sempre que for na pasta" da pergunta de sessão nova (rodada 27): a caixa e a pasta mudam o
 // que os botões respondem; o dock se redesenha e o foco volta ao mesmo lugar
 document.addEventListener('change', (ev) => {

@@ -3,8 +3,8 @@
 // não arquivados, o Painel, os Cartões e a Linha do tempo ganham as abas "Todos · <espaço> · …";
 // com um só, a tela fica como antes. Também o "+ Novo" global (Timer, Grupo, Espaço) e o que vem
 // pré-escolhido nele. Sem DOM: testado com node --test.
-import { esc, cor, varsDaCor } from './componentes.js';
-import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia } from './formato.js';
+import { esc, cor, varsDaCor, esperaAppAtual } from './componentes.js';
+import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce } from './formato.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
@@ -21,13 +21,23 @@ export const comAbas = (snap) => espacosAtivos(snap).length >= 2;
 export const espacoPorId = (snap, id) => (snap?.espacos ?? []).find((e) => e.id === id) ?? null;
 
 /**
- * A aba escolhida: o id do espaço (`config.espaco_aba`), ou nulo para "Todos". Sem abas, ou com o
+ * A aba guardada na `chave` da config: o id do espaço, ou nulo para "Todos". Sem abas, ou com o
  * espaço guardado fora da tela (apagado, arquivado), "Todos".
  */
-export function abaAtual(snap) {
+function abaGuardada(snap, chave) {
   if (!comAbas(snap)) return null;
-  const id = snap.config?.espaco_aba ?? null;
+  const id = snap.config?.[chave] ?? null;
   return espacosAtivos(snap).some((e) => e.id === id) ? id : null;
+}
+
+/** A aba escolhida na janela principal (`config.espaco_aba`). */
+export function abaAtual(snap) {
+  return abaGuardada(snap, 'espaco_aba');
+}
+
+/** A aba do dock expandido (spec 038, `config.dock_aba`): só dele, independente da principal. */
+export function abaDoDock(snap) {
+  return abaGuardada(snap, 'dock_aba');
 }
 
 /** O espaço de um grupo do snapshot (os de antes da rodada 20 não têm: o primeiro). */
@@ -50,6 +60,134 @@ export function htmlAbas(snap, aba) {
   return `<div class="abas" role="tablist" aria-label="${esc(TEXTOS.abasRotulo)}">${botao(null, TEXTOS.todos)}${espacosAtivos(snap)
     .map((e) => botao(e.id, e.nome, e.cor))
     .join('')}</div>`;
+}
+
+// ---- as abas do dock expandido (spec 038, US 038.1) ----
+
+/** Os timers dos espaços sem aba (os arquivados), que só aparecem em "Todos". */
+function timersSemAba(snap) {
+  const comAba = new Set(espacosAtivos(snap).map((e) => e.id));
+  return snap.grupos.filter((g) => !comAba.has(espacoDoGrupo(g))).flatMap((g) => g.timers);
+}
+
+/**
+ * O número numa outra aba do dock: os timers dela rodando ou esperando você,
+ * `{ n, rodando, esperando }` (`esperando`: os que esperam você, rodando ou não, pela etiqueta do
+ * expandido; `rodando`: os outros que rodam). Em "Todos" (`id` nulo), só os dos espaços sem aba (os
+ * arquivados): os outros já têm o número na aba deles (revisão final da spec 038). Com a situação
+ * desligada no dock (`comSituacao`, o `dock_situacao` dos Ajustes, como no resto do dock), só os que
+ * rodam. Nulo na aba `id` escolhida, com "Todos" escolhida (`aba` nula) ou sem nada.
+ */
+export function numeroDaAba(snap, aba, id, agora, comSituacao = true) {
+  if (aba === null || id === aba) return null;
+  let rodando = 0;
+  let esperando = 0;
+  for (const t of id === null ? timersSemAba(snap) : timersDaAba(snap, id)) {
+    if (comSituacao && esperaVoce(etiquetaComposta(t, agora, esperaAppAtual(), 'longa'))) esperando += 1;
+    else if (t.rodando) rodando += 1;
+  }
+  return rodando + esperando ? { n: rodando + esperando, rodando, esperando } : null;
+}
+
+/** O id da aba do dock (nulo: "Todos"), para a lista dizer de qual aba ela é (`aria-labelledby`). */
+export const idDaAbaDoDock = (id) => `dx-aba-${id ?? 'todos'}`;
+
+/** O id da lista do dock (o tabpanel), para a aba escolhida dizer qual é o painel dela (`aria-controls`). */
+export const ID_PAINEL_DO_DOCK = 'dx-painel';
+
+/**
+ * As abas do dock expandido: "Todos" e uma por espaço, no padrão de abas da WAI-ARIA (só a
+ * escolhida entra no Tab, com o `aria-controls` do painel; as setas andam entre elas), com o número
+ * do que roda ou espera você nas outras abas (no coral se algo espera você; `comSituacao`, como no
+ * `numeroDaAba`; em "Todos", o dos espaços arquivados). Com número, a aba se chama "Pessoal: 1
+ * rodando" (o nome uma vez só no leitor de tela), e o número fica só para os olhos, com a mesma
+ * dica. Vazio sem abas.
+ */
+export function htmlAbasDoDock(snap, aba, agora, comSituacao = true) {
+  if (!comAbas(snap)) return '';
+  const botao = (id, nome, c = null) => {
+    const on = id === aba;
+    const ponto = c ? `<i style="--e:${cor(c)}" aria-hidden="true"></i>` : '';
+    const num = numeroDaAba(snap, aba, id, agora, comSituacao);
+    // em "Todos", o número é o dos arquivados, e a dica diz isso (o total que roda é maior)
+    const texto = num ? TEXTOS.numeroDaAba(nome, num.rodando, num.esperando) : '';
+    const dica = num ? esc(id === null ? TEXTOS.nosArquivados(texto) : texto) : '';
+    const numero = num ? `<span class="ab-n${num.esperando ? ' vez' : ''}" title="${dica}" aria-hidden="true">${num.n}</span>` : '';
+    const painel = on ? ` aria-controls="${ID_PAINEL_DO_DOCK}"` : '';
+    const rotulo = num ? ` aria-label="${dica}"` : '';
+    return `<button type="button" role="tab" class="aba${on ? ' on' : ''}" id="${idDaAbaDoDock(id)}" data-acao="aba" data-espaco="${id ?? ''}" aria-selected="${on}"${painel} tabindex="${on ? 0 : -1}"${rotulo}>${ponto}${esc(nome)}${numero}</button>`;
+  };
+  return `<div class="dx-abas" role="tablist" aria-label="${esc(TEXTOS.abasRotulo)}">${botao(null, TEXTOS.todos)}${espacosAtivos(snap)
+    .map((e) => botao(e.id, e.nome, e.cor))
+    .join('')}</div>`;
+}
+
+/**
+ * A aba que a tecla escolhe no dock, a partir da `aba` (o padrão de abas da WAI-ARIA, com
+ * ativação automática): ← e → andam e dão a volta; Home e End vão às pontas. O id do espaço, nulo
+ * para "Todos", ou `undefined` (outra tecla, ou sem abas).
+ */
+export function abaVizinha(snap, aba, tecla) {
+  if (!comAbas(snap)) return undefined;
+  const ids = [null, ...espacosAtivos(snap).map((e) => e.id)];
+  const n = ids.length;
+  const i = Math.max(0, ids.indexOf(aba));
+  switch (tecla) {
+    case 'ArrowRight':
+      return ids[(i + 1) % n];
+    case 'ArrowLeft':
+      return ids[(i - 1 + n) % n];
+    case 'Home':
+      return ids[0];
+    case 'End':
+      return ids[n - 1];
+    default:
+      return undefined;
+  }
+}
+
+/** O texto da lista do dock sem timer: "Nenhum timer em Pessoal." numa aba de espaço. */
+export function textoSemTimers(snap, aba) {
+  const nome = nomeDaAba(snap, aba);
+  return nome ? TEXTOS.nenhumTimerEm(nome) : TEXTOS.nenhumTimerAinda;
+}
+
+/**
+ * O total do dia do dock (US 038.2), de uma fonte só para o desenho, a dica e o relógio de 1 s: o
+ * da aba do dock, no número que vale sozinho pela escolha dos Ajustes (spec 003; em "Todos", com os
+ * arquivados de hoje, spec 004), e a dica do `dicaDoTotalDaAba`, que numa aba de espaço começa por
+ * "Só Trabalho". `{ texto, dica }`.
+ */
+export function totalDoDock(snap, agora) {
+  const aba = abaDoDock(snap);
+  const dica = dicaDoTotalDaAba(snap, aba, agora);
+  const nome = nomeDaAba(snap, aba);
+  return { texto: curto(partesDoTotalDaAba(snap, aba, agora).ms), dica: nome ? `${TEXTOS.soOEspaco(nome)}\n${dica}` : dica };
+}
+
+/**
+ * O quadradinho na cor do espaço antes do "hoje" do dock recolhido, numa aba de espaço. Para o
+ * leitor de tela, uma imagem com o escopo ("Só Trabalho"), como o ponto do espaço; sem a dica
+ * própria, para a do "hoje" valer no quadradinho também (revisão final da spec 038).
+ */
+export function quadradinhoDaAba(snap, aba) {
+  const e = aba === null ? null : espacoPorId(snap, aba);
+  return e ? `<i class="qd" style="--e:${cor(e.cor)}" role="img" aria-label="${esc(TEXTOS.soOEspaco(e.nome))}"></i>` : '';
+}
+
+/**
+ * A dica do "Pausar tudo" do dock, que pausa todos os espaços: "2 rodando" e, numa aba de espaço
+ * com algo rodando fora dela, onde, na ordem dos espaços ("2 rodando (1 em Pessoal, 1 em
+ * Estudos)").
+ */
+export function dicaPausarTudoDoDock(snap, aba) {
+  if (aba === null) return TEXTOS.rodando(snap.rodando);
+  const ativos = espacosAtivos(snap);
+  const fora = [...ativos, ...(snap.espacos ?? []).filter((e) => !ativos.includes(e))]
+    .filter((e) => e.id !== aba)
+    .map((e) => [timersDaAba(snap, e.id).filter((t) => t.rodando).length, e.nome])
+    .filter(([k]) => k > 0);
+  return fora.length ? TEXTOS.rodandoFora(snap.rodando, fora.map(([k, nome]) => TEXTOS.rodandoEm(k, nome)).join(', ')) : TEXTOS.rodando(snap.rodando);
 }
 
 /**
@@ -132,11 +270,12 @@ export const espacoDoBotao = (el) => {
 /**
  * O nome de um grupo nas listas sem cabeçalho de espaço (o Foco, o dock expandido): com dois ou
  * mais "Sem grupo" à vista (de espaços diferentes, mesmo sem abas: o de um espaço arquivado com um
- * timer rodando), "Sem grupo · Pessoal" (revisões da rodada 20).
+ * timer rodando), "Sem grupo · Pessoal" (revisões da rodada 20). Na aba `aba` de um espaço (o dock,
+ * spec 038), o "Sem grupo" à vista é um só: o nome dele.
  */
-export function nomeDoGrupo(snap, g) {
+export function nomeDoGrupo(snap, g, aba = null) {
   if (g.id !== null && g.id !== undefined) return g.nome;
-  if (snap.grupos.filter((x) => x.id === null || x.id === undefined).length < 2) return g.nome;
+  if (aba !== null || snap.grupos.filter((x) => x.id === null || x.id === undefined).length < 2) return g.nome;
   const e = espacoPorId(snap, espacoDoGrupo(g));
   return e ? `${g.nome} · ${e.nome}` : g.nome;
 }
@@ -323,10 +462,10 @@ export function teclaDoNovo(ev, focado, comDialogo = false) {
 
 /**
  * O ponto pequeno na cor do espaço do timer, com o nome do espaço na dica (o dock, com 2 ou mais
- * espaços; vazio com um só).
+ * espaços; vazio com um só). Na aba `aba` de um espaço (spec 038), vazio: todas as linhas são dele.
  */
-export function pontoDoEspaco(snap, timer) {
-  if (!comAbas(snap)) return '';
+export function pontoDoEspaco(snap, timer, aba = null) {
+  if (!comAbas(snap) || aba !== null) return '';
   const e = espacoPorId(snap, timer.espaco_id ?? ESPACO_PRIMEIRO);
   if (!e) return '';
   // spec 018 (US 018.3, D44): o espaço não fica só na cor, o nome vai na dica e no leitor de tela

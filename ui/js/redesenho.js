@@ -10,7 +10,8 @@
 //   botão do dock contam do mesmo jeito até soltar a tecla (o clique do Espaço sai no soltar;
 //   revisão final da spec 008);
 // - com o HTML trocado de fato, o botão que tinha o foco do teclado volta a ter (pela ação e pelo
-//   timer, pergunta, valor ou sessão dele).
+//   timer, pergunta, valor, sessão, espaço ou lugar dele), e a lista também; a lista fica rolada
+//   onde estava, se for o painel da mesma aba (spec 038).
 
 /** O máximo que um desenho novo espera o mouse (ou a tecla) apertado (o arrastar pode nunca soltar). */
 export const TETO_APERTADO_MS = 1500;
@@ -50,8 +51,11 @@ const PARES = {
 /** As teclas que clicam num botão: o Espaço (no soltar) e o Enter. */
 const TECLAS_DO_CLIQUE = new Set([' ', 'Enter']);
 
-/** O que diz de quem o botão é, além da ação. */
-const DONOS = ['timer', 'pergunta', 'valor', 'sessao'];
+/**
+ * O que diz de quem o botão é, além da ação. Spec 038: o espaço (as abas do dock) e o lugar (o
+ * botão da faixa "Recentes", que repete o do mesmo timer no grupo).
+ */
+const DONOS = ['timer', 'pergunta', 'valor', 'sessao', 'espaco', 'lugar'];
 
 /**
  * O redesenho de `raiz`. `montar()` devolve o desenho de agora (`{ classe, html }`, ou nulo: nada
@@ -91,20 +95,32 @@ export function criarRedesenho({
     pendente = false;
   }
 
-  /** O botão com o foco do teclado no dock (a ação e de quem ele é), se a página tem o foco. */
+  /**
+   * O botão com o foco do teclado no dock (a ação e de quem ele é), ou `{ painel: true }` com o
+   * foco na lista (o painel vazio das abas entra no Tab; spec 038), se a página tem o foco.
+   */
   function marcaDoFoco() {
     const f = doc?.activeElement;
-    if (!f || !raiz.contains(f) || f.dataset?.acao === undefined) return null;
+    if (!f || !raiz.contains(f)) return null;
+    const painel = rolavel !== null && f === raiz.querySelector(rolavel);
+    if (!painel && f.dataset?.acao === undefined) return null;
     // com a janela do dock sem o foco, devolver o foco a um botão poderia tirá-lo de outro app
     if (doc.hasFocus && !doc.hasFocus()) return null;
-    return Object.fromEntries(['acao', ...DONOS].map((k) => [k, f.dataset[k]]));
+    return painel ? { painel: true } : Object.fromEntries(['acao', ...DONOS].map((k) => [k, f.dataset[k]]));
   }
 
-  function devolverFoco(m) {
+  /** O foco de volta ao mesmo botão (ou à lista `nova`, se era nela). */
+  function devolverFoco(m, nova) {
     if (!m) return;
+    if (m.painel) {
+      nova?.focus({ preventScroll: true });
+      return;
+    }
     const botoes = [...raiz.querySelectorAll('[data-acao]')];
-    const achar = (acao) => botoes.find((b) => b.dataset.acao === acao && DONOS.every((k) => b.dataset[k] === m[k]));
-    const b = achar(m.acao) ?? (PARES[m.acao] ? achar(PARES[m.acao]) : undefined);
+    const achar = (acao, donos) => botoes.find((b) => b.dataset.acao === acao && donos.every((k) => b.dataset[k] === m[k]));
+    const ouOPar = (donos) => achar(m.acao, donos) ?? (PARES[m.acao] ? achar(PARES[m.acao], donos) : undefined);
+    // o mesmo botão (ou o par dele); se o timer saiu da faixa "Recentes", o mesmo no grupo
+    const b = ouOPar(DONOS) ?? ouOPar(DONOS.filter((k) => k !== 'lugar'));
     b?.focus({ preventScroll: true });
   }
 
@@ -112,11 +128,14 @@ export function criarRedesenho({
     const foco = marcaDoFoco();
     const lista = rolavel ? raiz.querySelector(rolavel) : null;
     const rolagem = lista ? lista.scrollTop : 0;
+    // spec 038: a rolagem é a do painel; o de outra aba (outro `aria-labelledby`) abre no topo.
+    // Sem abas, os dois são nulos: a rolagem fica
+    const painel = lista ? lista.getAttribute('aria-labelledby') : null;
     raiz.className = d.classe;
     raiz.innerHTML = d.html;
     const nova = rolavel ? raiz.querySelector(rolavel) : null;
-    if (nova) nova.scrollTop = rolagem;
-    devolverFoco(foco);
+    if (nova && nova.getAttribute('aria-labelledby') === painel) nova.scrollTop = rolagem;
+    devolverFoco(foco, nova);
   }
 
   function aplicar() {

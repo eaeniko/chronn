@@ -262,6 +262,9 @@ pub struct Banco {
     /// O acumulado dos dias fechados (`acumulado_antes`), guardado: o snapshot roda a cada ciclo
     /// e não varre o histórico de novo enquanto nada do passado muda (`mexeu_no_passado`).
     cache: RefCell<Option<CacheAcumulado>>,
+    /// O último uso de cada timer nos dias fechados (`ultimo_uso_antes`, spec 038), com o início
+    /// de hoje das contas: guardado pelo mesmo motivo, até mexer no passado.
+    cache_uso: RefCell<Option<(Ms, BTreeMap<i64, Ms>)>>,
 }
 
 /// O que identifica um acumulado guardado: o início de hoje, o corte, o fuso e, de cada timer, o
@@ -343,7 +346,7 @@ impl Banco {
             tx.commit()?;
         }
         marcar_application_id(&conn)?;
-        let b = Banco { conn, cache: RefCell::new(None) };
+        let b = Banco { conn, cache: RefCell::new(None), cache_uso: RefCell::new(None) };
         b.normalizar_regras_pasta()?;
         // sempre (barato): numa versão 4 só sobra sessão com timer e sem origem se o app caiu entre
         // a migração e a marcação, ou se um app da versão 3 gravou sessões neste banco
@@ -819,11 +822,16 @@ impl Banco {
     }
 
     /// Algo mudou nos trechos ou nos ajustes a partir de `instante` (`None`: não se sabe quando):
-    /// antes do início de hoje do acumulado guardado, ele é jogado fora.
+    /// antes do início de hoje do acumulado guardado (ou do último uso guardado), ele é jogado fora.
     pub(crate) fn mexeu_no_passado(&self, instante: Option<Ms>) {
+        let no_passado = |inicio_hoje: Ms| instante.is_none_or(|i| i < inicio_hoje);
         let mut c = self.cache.borrow_mut();
-        if c.as_ref().is_some_and(|c| instante.is_none_or(|i| i < c.chave.inicio_hoje)) {
+        if c.as_ref().is_some_and(|c| no_passado(c.chave.inicio_hoje)) {
             *c = None;
+        }
+        let mut u = self.cache_uso.borrow_mut();
+        if u.as_ref().is_some_and(|(inicio_hoje, _)| no_passado(*inicio_hoje)) {
+            *u = None;
         }
     }
 
@@ -831,6 +839,12 @@ impl Banco {
     #[cfg(test)]
     pub(crate) fn tem_acumulado_guardado(&self) -> bool {
         self.cache.borrow().is_some()
+    }
+
+    /// Há um último uso guardado? (testes)
+    #[cfg(test)]
+    pub(crate) fn tem_uso_guardado(&self) -> bool {
+        self.cache_uso.borrow().is_some()
     }
 
     /// `editar_timer` e as atividades ocultas do timer (`ocultas`) numa transação só (revisão da
@@ -1068,6 +1082,28 @@ impl Banco {
         v.collect()
     }
 
+    /// O último uso de cada timer nos dias fechados (spec 038, os recentes do dock): o fim do
+    /// trecho mais recente que começou antes de `inicio_hoje`, de qualquer origem e sem os
+    /// descartados, cortado em `inicio_hoje` (um aberto, ou o que passa dele, está também nos
+    /// trechos de hoje, que o snapshot já lê). Timer sem trecho fica de fora. Guardado até mudar o
+    /// dia ou algo do passado (`mexeu_no_passado`): o snapshot roda a cada ciclo e não varre o
+    /// histórico de novo.
+    pub fn ultimo_uso_antes(&self, inicio_hoje: Ms) -> Result<BTreeMap<i64, Ms>> {
+        if let Some((_, v)) = self.cache_uso.borrow().as_ref().filter(|(i, _)| *i == inicio_hoje) {
+            return Ok(v.clone());
+        }
+        let v: BTreeMap<i64, Ms> = {
+            let mut st = self.conn.prepare(
+                "SELECT timer_id, MAX(MIN(COALESCE(fim, ?1), ?1)) FROM trechos
+                 WHERE inicio < ?1 AND descartado = 0 AND timer_id IS NOT NULL GROUP BY timer_id",
+            )?;
+            let v = st.query_map(params![inicio_hoje], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            v.collect::<Result<_>>()?
+        };
+        *self.cache_uso.borrow_mut() = Some((inicio_hoje, v.clone()));
+        Ok(v)
+    }
+
     pub fn abertos(&self) -> Result<Vec<TrechoAberto>> {
         let mut st = self.conn.prepare(
             "SELECT timer_id, sessao_id, origem, inicio, atividade_id FROM trechos WHERE fim IS NULL AND descartado = 0
@@ -1088,16 +1124,18 @@ impl Banco {
 
     /// Descarta os trechos do timer que tocam [de, ate) e ainda nao estavam descartados; devolve os ids.
     pub fn descartar(&self, timer_id: i64, de: Ms, ate: Ms) -> Result<Vec<i64>> {
-        self.mexeu_no_passado(Some(de));
         let tx = self.conn.unchecked_transaction()?;
-        let ids: Vec<i64> = {
+        let (ids, inicios): (Vec<i64>, Vec<Ms>) = {
             let mut st = tx.prepare(
-                "SELECT id FROM trechos WHERE timer_id = ?1 AND descartado = 0
+                "SELECT id, inicio FROM trechos WHERE timer_id = ?1 AND descartado = 0
                  AND inicio < ?3 AND (fim IS NULL OR fim > ?2) ORDER BY id",
             )?;
-            let v = st.query_map(params![timer_id, de, ate], |r| r.get(0))?;
-            v.collect::<Result<_>>()?
+            let v = st.query_map(params![timer_id, de, ate], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Ms>(1)?)))?;
+            v.collect::<Result<Vec<_>>>()?.into_iter().unzip()
         };
+        // um trecho que começou antes de `de` e passa dele (o aberto desde ontem) também sai: o
+        // passado muda desde o início dele (revisão M1 da spec 038)
+        self.mexeu_no_passado(Some(inicios.into_iter().fold(de, Ms::min)));
         for id in &ids {
             tx.execute("UPDATE trechos SET descartado = 1 WHERE id = ?1", params![id])?;
         }
@@ -2229,6 +2267,64 @@ mod testes {
         antes(&b);
         b.zerar(Some(&[outro]), ontem(10, 0)).unwrap();
         assert_eq!(antes(&b)[&outro], 60 * MIN, "só das 10:00 às 11:00 de ontem");
+    }
+
+    /// Spec 038: o último uso de cada timer nos dias fechados, cortado no início de hoje (o que
+    /// passa dele está nos trechos de hoje), sem os descartados; guardado até mexer no passado ou
+    /// mudar o dia.
+    #[test] fn ultimo_uso_antes_de_hoje_fica_guardado_ate_mexer_no_passado() {
+        let b = Banco::abrir_memoria().unwrap();
+        let a = timer_zerado(&b, "A", 0);
+        let outro = timer_zerado(&b, "B", 0);
+        let ontem = |hh, mm| ms_local(2026, 11, 16, hh, mm, F);
+        let abriu = |t: i64, s: &str, i: Ms| Mudanca::Abriu { timer_id: Some(t), sessao_id: Some(s.into()), origem: Origem::Claude, inicio: i, atividade_id: 1 };
+        let fechou = |s: &str, f: Ms| Mudanca::Fechou { timer_id: None, sessao_id: Some(s.into()), origem: Origem::Claude, fim: f, motivo: MotivoFim::Terminou };
+        b.aplicar(&[abriu(a, "s1", ontem(9, 0)), fechou("s1", ontem(11, 0))]).unwrap();
+        // aberto desde ontem: conta até o início de hoje (o resto está nos trechos de hoje)
+        b.aplicar(&[abriu(outro, "s2", ontem(23, 0))]).unwrap();
+        assert_eq!(b.ultimo_uso_antes(h(0, 0)).unwrap(), [(a, ontem(11, 0)), (outro, h(0, 0))].into());
+        assert!(b.tem_uso_guardado());
+        // o que é só de hoje não joga fora o guardado
+        b.aplicar(&[fechou("s2", h(9, 0))]).unwrap();
+        b.aplicar(&[abriu(a, "s3", h(9, 30)), fechou("s3", h(10, 0))]).unwrap();
+        assert!(b.tem_uso_guardado());
+        assert_eq!(b.ultimo_uso_antes(h(0, 0)).unwrap(), [(a, ontem(11, 0)), (outro, h(0, 0))].into());
+        // o passado mudou: a sessão de ontem foi para o outro timer
+        b.aplicar(&[Mudanca::Reatribuir { sessao_id: "s1".into(), timer_id: Some(outro) }]).unwrap();
+        assert!(!b.tem_uso_guardado());
+        assert_eq!(b.ultimo_uso_antes(h(0, 0)).unwrap(), [(outro, h(0, 0))].into());
+        // os descartados não contam
+        b.descartar(outro, ontem(0, 0), h(23, 0)).unwrap();
+        assert!(!b.tem_uso_guardado());
+        assert!(b.ultimo_uso_antes(h(0, 0)).unwrap().is_empty());
+        // um dia novo: as contas de novo, com o trecho de hoje já entre os dias fechados
+        assert_eq!(b.ultimo_uso_antes(h(0, 0) + 24 * 60 * MIN).unwrap(), [(a, h(10, 0))].into());
+    }
+
+    /// Revisão M1 da spec 038: o "Zerar hoje" (`descartar` desde o início de hoje) descarta também
+    /// o trecho aberto desde ontem, que passa da meia-noite; o acumulado e o último uso guardados
+    /// caem com ele (pelo início do trecho, não pelo `de`).
+    #[test] fn descartar_desde_hoje_o_trecho_aberto_de_ontem_derruba_os_guardados() {
+        let b = Banco::abrir_memoria().unwrap();
+        let a = timer_zerado(&b, "A", 0);
+        let ontem = |hh, mm| ms_local(2026, 11, 16, hh, mm, F);
+        b.aplicar(&[Mudanca::Abriu { timer_id: Some(a), sessao_id: Some("s".into()), origem: Origem::Leitura, inicio: ontem(23, 50), atividade_id: 1 }]).unwrap();
+        let timers: BTreeMap<i64, Option<i64>> = [(a, None)].into();
+        let antes = |b: &Banco| b.acumulado_antes(&timers, &BTreeMap::new(), h(0, 0), 0, F).unwrap().por_timer();
+        assert_eq!(antes(&b), [(a, 10 * MIN)].into());
+        assert_eq!(b.ultimo_uso_antes(h(0, 0)).unwrap(), [(a, h(0, 0))].into());
+        assert_eq!(b.descartar(a, h(0, 0), h(23, 0)).unwrap().len(), 1, "o aberto de ontem também");
+        assert!(!b.tem_acumulado_guardado());
+        assert!(!b.tem_uso_guardado());
+        assert_eq!(antes(&b).get(&a).copied().unwrap_or(0), 0);
+        assert!(b.ultimo_uso_antes(h(0, 0)).unwrap().is_empty());
+        // descartar só o que é de hoje não derruba nada
+        b.aplicar(&[Mudanca::Abriu { timer_id: Some(a), sessao_id: Some("s2".into()), origem: Origem::Claude, inicio: h(9, 0), atividade_id: 1 }]).unwrap();
+        antes(&b);
+        b.ultimo_uso_antes(h(0, 0)).unwrap();
+        assert_eq!(b.descartar(a, h(0, 0), h(23, 0)).unwrap().len(), 1);
+        assert!(b.tem_acumulado_guardado());
+        assert!(b.tem_uso_guardado());
     }
 
     /// Um banco da versão 8 montado de verdade (rodada 20): o banco real da versão 4

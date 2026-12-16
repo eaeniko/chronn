@@ -578,6 +578,12 @@ const SEGUNDA = new Proxy(
 );
 
 /**
+ * O "esperando você" numa das partes da etiqueta do `etiquetaComposta` (sozinho, "pausado · …" ou
+ * "▶ ligado · …"): o predicado só, do recolhido do dock e do número das abas do dock (spec 038).
+ */
+export const esperaVoce = (e) => e?.p1.k === 'esperando' || e?.p2?.k === 'esperando';
+
+/**
  * A etiqueta do timer (rodada 14). Com o ▶ manual (ou a reunião manual) rodando, as duas partes:
  * o manual e o que o Claude faz no timer ("manual + Claude", "manual + esperando você", "reunião +
  * segundo plano"...), porque o fim do Claude não pausa o manual e o aviso não pode se perder. Sem
@@ -903,14 +909,22 @@ export function dicaDoLembrete(t) {
 /** O tempo do lembrete no dock recolhido (Ajustes → "Esperando você"; 30 min sem config). */
 const esperaDoDock = (snap) => snap.config?.espera_dock_min ?? 30;
 
-export function timersParaDock(snap, agora = snap.agora, comSituacao = false) {
+/**
+ * Os timers que rodam, na ordem do dock recolhido: o que começou antes vem antes (empate pelo id).
+ * Também a ordem dos que rodam na faixa "Recentes" do expandido (spec 038), que não pula a cada ▶.
+ */
+export function rodandoNaOrdem(timers) {
   const inicio = (t) => Math.min(...t.trechos.filter((x) => x.fim === null).map((x) => x.inicio), Infinity);
-  const todos = snap.grupos.flatMap((g) => g.timers);
-  const rodando = todos
+  return timers
     .filter((t) => t.rodando)
     .map((t) => ({ t, ini: inicio(t) }))
     .sort((a, b) => a.ini - b.ini || a.t.id - b.t.id)
     .map(({ t }) => t);
+}
+
+export function timersParaDock(snap, agora = snap.agora, comSituacao = false) {
+  const todos = snap.grupos.flatMap((g) => g.timers);
+  const rodando = rodandoNaOrdem(todos);
   return [...rodando, ...parados(snap, todos, agora, comSituacao)].slice(0, DOCK_MAX).map((t) => ({
     id: t.id,
     nome: t.nome,

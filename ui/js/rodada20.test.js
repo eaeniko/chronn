@@ -177,7 +177,7 @@ test('rodada 20 §1: o ponto do espaço no dock, com o nome do espaço na dica',
   const d = fonte('dock.js');
   // rodada 24: o recolhido segue os Ajustes (espacoNoRecolhido); o expandido fica com o ponto
   assert.equal((d.match(/pontoDoEspaco\(snap, /g) ?? []).length, 1, 'só no expandido');
-  // o dock mostra o que roda em todos os espaços: o total do dock não usa a aba
+  // o dock não usa a aba da janela principal (spec 038: ele tem a dele, a `dock_aba`)
   assert.doesNotMatch(d, /abaAtual|espaco_aba/);
 });
 
@@ -384,7 +384,8 @@ test('revisão da rodada 20 (M1, M3, M5): o rodando de espaço arquivado em "Tod
   assert.equal(nomeDoGrupo(s, s.grupos[0]), 'Empresa');
   assert.equal(nomeDoGrupo(so, so.grupos[1]), 'Sem grupo');
   assert.match(fonte('foco.js'), /cabecalhoGrupo\(\{ \.\.\.g, nome: nomeDoGrupo\(snap, g\) \}/);
-  assert.match(fonte('dock.js'), /<div class="dx-g">\$\{esc\(nomeDoGrupo\(snap, g\)\)\}<\/div>/);
+  // spec 038: no dock, na aba de um espaço, o "Sem grupo" dela é um só (sem o "· <espaço>")
+  assert.match(fonte('dock.js'), /<div class="dx-g">\$\{esc\(nomeDoGrupo\(snap, g, aba\)\)\}<\/div>/);
   // M4: sem o espaço 1 fixo como padrão nos diálogos
   assert.doesNotMatch(fonte('editar.js'), /espacoId = ESPACO_PRIMEIRO|padrao = ESPACO_PRIMEIRO/);
 });

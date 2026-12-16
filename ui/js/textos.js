@@ -26,6 +26,24 @@ const PT = {
   rodando: (n) => `${n} rodando`,
   /** O texto ao lado do número (compacto, só o número fica; rodada 21). */
   rodandoRotulo: 'rodando',
+  // ---- as abas de espaço no dock expandido (spec 038) ----
+  /** O número numa outra aba, na dica e no leitor de tela, só com as partes que existem. */
+  numeroDaAba: (espaco, rodando, esperando) =>
+    `${espaco}: ${[rodando ? `${rodando} rodando` : '', esperando ? `${esperando} esperando você` : ''].filter(Boolean).join(' · ')}`,
+  /** O número na aba "Todos" (numa aba de espaço) conta só os espaços arquivados, que não têm aba. */
+  nosArquivados: (texto) => `${texto} (em espaços arquivados)`,
+  /**
+   * A dica do "Pausar tudo" do dock com algo rodando fora da aba: "2 rodando (1 em Pessoal, 1 em
+   * Estudos)"; `onde`, as partes do `rodandoEm` juntas.
+   */
+  rodandoFora: (n, onde) => `${n} rodando (${onde})`,
+  rodandoEm: (k, espaco) => `${k} em ${espaco}`,
+  /** A lista de uma aba de espaço sem timer. */
+  nenhumTimerEm: (espaco) => `Nenhum timer em ${espaco}.`,
+  /** A primeira linha da dica do total do dock numa aba de espaço: o escopo. */
+  soOEspaco: (espaco) => `Só ${espaco}`,
+  /** O cabeçalho da faixa com os timers usados por último, no topo da lista do dock expandido. */
+  recentes: 'Recentes',
   // ---- Ajustes → Aparência (rodada 21: o tema saiu do cabeçalho) ----
   temaClaro: 'Claro',
   temaEscuro: 'Escuro',
@@ -1013,6 +1031,15 @@ const EN = {
   daAba: (texto, espaco) => (espaco ? `${texto} (${espaco})` : texto),
   rodando: (n) => `${n} running`,
   rodandoRotulo: 'running',
+  // ---- the space tabs in the expanded dock (spec 038) ----
+  numeroDaAba: (espaco, rodando, esperando) =>
+    `${espaco}: ${[rodando ? `${rodando} running` : '', esperando ? `${esperando} waiting for you` : ''].filter(Boolean).join(' · ')}`,
+  nosArquivados: (texto) => `${texto} (in archived spaces)`,
+  rodandoFora: (n, onde) => `${n} running (${onde})`,
+  rodandoEm: (k, espaco) => `${k} in ${espaco}`,
+  nenhumTimerEm: (espaco) => `No timers in ${espaco}.`,
+  soOEspaco: (espaco) => `Only ${espaco}`,
+  recentes: 'Recent',
   // ---- Settings → Appearance ----
   temaClaro: 'Light',
   temaEscuro: 'Dark',

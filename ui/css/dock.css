@@ -89,6 +89,8 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-top .dteste { margin-right: var(--e-1); }
 /* o número do total no tamanho dos tempos dos timers (14), como antes era igual a eles */
 .dtot b { color: var(--tx); font-weight: 600; font-size: var(--f-14); }
+/* spec 038: numa aba de espaço do dock, o quadradinho do espaço antes do "hoje" (o total é só dele) */
+.dtot .qd { display: inline-block; width: 6px; height: 6px; margin-right: var(--e-1); border-radius: var(--r-xs); background: var(--e); vertical-align: 1px; }
 /* depois do ■: "<timer> encerrado. Desfazer" no lugar do total, por 10 s */
 .dbt { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--tx2); background: var(--btn); font-size: var(--f-14); flex-shrink: 0; }
 .dbt:hover { background: var(--btn-h); color: var(--tx); }
@@ -192,9 +194,29 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-top .sp { flex: 1; }
 .dpa { padding: var(--e-1) var(--e-2); border-radius: var(--r-md); background: var(--btn); color: var(--tx2); font-size: var(--f-12); white-space: nowrap; flex-shrink: 0; }
 .dpa:hover { background: var(--btn-h); color: var(--tx); }
+/* spec 038: as abas de espaço no expandido (X1), no desenho das abas da janela principal, menores;
+   com muitos espaços, quebram de linha como as de lá */
+.dx-abas { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-1); margin: var(--e-1) 0 var(--e-1); flex-shrink: 0; min-width: 0; }
+.dx-abas .aba {
+  display: inline-flex; align-items: center; gap: var(--e-1); min-height: 1.75rem; padding: 0 var(--e-2); flex-shrink: 0;
+  font-size: var(--f-14); color: var(--mu); border-radius: var(--r-pill); border: 1px solid transparent; white-space: nowrap;
+}
+.dx-abas .aba i { width: 7px; height: 7px; border-radius: 50%; background: var(--e); }
+.dx-abas .aba:hover { color: var(--tx2); background: var(--btn); }
+.dx-abas .aba.on { color: var(--tx); background: var(--btn); border-color: color-mix(in srgb, var(--mu2) 70%, transparent); font-weight: 600; }
+/* o que roda (ou espera você) noutra aba: um número pequeno nela; no coral se algo espera você */
+.ab-n {
+  min-width: 1.125rem; padding: 0 var(--e-1); border-radius: var(--r-pill); text-align: center;
+  font: var(--f-12)/1.5 var(--mono); font-weight: 600; color: var(--ok); background: color-mix(in srgb, var(--ok) var(--chip), var(--pn));
+}
+.ab-n.vez { color: var(--sinal); background: color-mix(in srgb, var(--sinal) var(--chip), var(--pn)); }
 /* a lista segura pelo menos 4 linhas à vista; as perguntas, em cima, rolam se não couberem (a
    barra fina vem do tema.css) */
 .dx-lista { flex: 1 1 0; min-height: min(11rem, 55%); overflow-y: auto; margin: 0 calc(-1 * var(--e-1)); padding: 0 var(--e-1); }
+/* spec 038: o painel da aba vazia entra no Tab; o anel de foco dos botões, por dentro (a lista rola) */
+.dx-lista:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: var(--r-md); }
+/* spec 038 (US 038.3, a R1): a faixa "Recentes" no topo da lista, separada dos grupos por uma linha fina */
+.dx-rec { padding-bottom: var(--e-1); margin-bottom: var(--e-1); border-bottom: 1px solid var(--ln); }
 .dx-g { font-size: var(--f-12); color: var(--mu); margin: var(--e-2) 2px var(--e-1); text-transform: uppercase; letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-r { display: flex; align-items: center; gap: var(--e-2); padding: var(--e-1) var(--e-1) var(--e-1) var(--e-2); border-radius: var(--r-md); font-size: var(--f-14); color: var(--tx2); }
 .dx-r i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }

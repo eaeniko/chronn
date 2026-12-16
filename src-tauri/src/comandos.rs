@@ -846,6 +846,17 @@ pub fn dock_etapa(app: AppHandle, estado: State<'_, Estado>, expandido: bool) ->
     Ok(janelas::mudar_etapa(&app, &cfg))
 }
 
+/// A aba de espaço do dock expandido (spec 038, US 038.1): o id do espaço, ou nulo para "Todos".
+/// É só do dock: a da janela principal (`espaco_aba`) fica. Pelo `agir`, o estado novo vai às duas
+/// janelas, e a principal não fica com uma aba do dock velha.
+#[tauri::command(rename_all = "snake_case")]
+pub fn dock_aba(app: AppHandle, estado: State<'_, Estado>, espaco_id: Option<i64>) -> Result<Snapshot, String> {
+    agir(&app, &estado, |n, _| {
+        n.guardar_dock(|c| c.dock_aba = espaco_id)?;
+        Ok(vec![])
+    })
+}
+
 /// A página chama meio segundo depois de o dock se mover ou mudar de tamanho; só o arrastar da
 /// pessoa vira a escolha gravada (spec 005, US 005.3): o que o app ou o Windows moveram, não. Os
 /// números da página ficam só por compatibilidade (o Rust usa o retângulo que ele viu no arrastar).

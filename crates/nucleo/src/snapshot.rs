@@ -216,6 +216,10 @@ pub struct TimerDto {
     /// O acumulado dos dias fechados (antes de `dia_inicio`) desde o zerar, por atividade
     /// (`relatorio::acumulado`); vazio com o timer zerado hoje.
     pub acumulado_antes: Vec<AtividadeMsDto>,
+    /// A última vez que o timer foi usado (spec 038, os recentes do dock): o fim do trecho mais
+    /// recente dele, em qualquer dia e de qualquer origem (▶, Claude, leitura), sem os descartados;
+    /// rodando, o `agora`. Os ajustes à mão não são uso. Nulo: nunca usado.
+    pub ultimo_uso: Option<Ms>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -875,6 +879,8 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
         timers.iter().map(|t| (t.id, chave_do_grupo(t.grupo_id, espaco_de(t)))).collect();
     let espaco_na_tela: std::collections::BTreeMap<i64, i64> = timers.iter().map(|t| (t.id, espaco_de(t))).collect();
     let antes = banco.acumulado_antes(&na_tela, &espaco_na_tela, dia_inicio, corte, fuso)?;
+    // o último uso de cada timer nos dias fechados (spec 038; guardado no banco, como o acumulado)
+    let usos_antes = banco.ultimo_uso_antes(dia_inicio)?;
 
     // a regra que a sessão mostra é uma das que valem (spec 004: a de um escondido fica inerte)
     let regras_vivas = motor.regras_vivas();
@@ -966,6 +972,18 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
                 .range((t.id, i64::MIN)..=(t.id, i64::MAX))
                 .map(|((_, a), ms)| AtividadeMsDto { atividade_id: *a, ms: *ms })
                 .collect(),
+            // rodando, agora; senão, o fim mais recente entre os trechos de hoje (um aberto: agora) e
+            // os dias fechados
+            ultimo_uso: if origens.is_empty() {
+                trechos
+                    .iter()
+                    .filter(|x| x.timer_id == Some(t.id) && !x.descartado)
+                    .map(|x| x.fim.unwrap_or(agora))
+                    .chain(usos_antes.get(&t.id).copied())
+                    .max()
+            } else {
+                Some(agora)
+            },
         }
     };
 
@@ -1913,6 +1931,57 @@ mod testes {
         assert_eq!(s.grupos[0].real_antes_ms, 60 * MIN, "só o Flow");
     }
 
+    /// Spec 038 (US 038.3): o `ultimo_uso` de cada timer é o fim do trecho mais recente dele, em
+    /// qualquer dia e de qualquer origem; um trecho aberto conta como o agora do snapshot. Os
+    /// ajustes à mão e os trechos descartados (o "Zerar hoje") não são uso; nunca usado, nulo.
+    #[test]
+    fn ultimo_uso_e_o_fim_do_trecho_mais_recente_de_qualquer_dia_e_origem() {
+        let b = Banco::abrir_memoria().unwrap();
+        let nunca = b.criar_timer(None, "Nunca", "#a00").unwrap();
+        let antigo = b.criar_timer(None, "Antigo", "#b00").unwrap();
+        let varios = b.criar_timer(None, "Varios", "#c00").unwrap();
+        let aberto = b.criar_timer(None, "Aberto", "#d00").unwrap();
+        let zerado = b.criar_timer(None, "Zerado", "#e00").unwrap();
+        let ontem = |hh, mm| ms_local(2026, 11, 16, hh, mm, F);
+        let trecho = |t: i64, sessao: Option<&str>, origem: Origem, inicio: Ms, fim: Ms| {
+            let sessao_id = sessao.map(str::to_string);
+            b.aplicar(&[
+                Mudanca::Abriu { timer_id: Some(t), sessao_id: sessao_id.clone(), origem, inicio, atividade_id: 1 },
+                Mudanca::Fechou { timer_id: Some(t), sessao_id, origem, fim, motivo: MotivoFim::Pausa },
+            ])
+            .unwrap()
+        };
+        // um dia de antes conta: o Antigo, há duas semanas
+        trecho(antigo, None, Origem::Manual, ms_local(2026, 11, 3, 9, 0, F), ms_local(2026, 11, 3, 10, 0, F));
+        // entre as origens, vale o fim mais tarde (o do Claude), não o início mais tarde (a leitura)
+        trecho(varios, None, Origem::Manual, ontem(9, 0), ontem(11, 0));
+        trecho(varios, Some("s1"), Origem::Claude, h(7, 10), h(8, 40));
+        trecho(varios, Some("s2"), Origem::Leitura, h(8, 0), h(8, 20));
+        trecho(varios, None, Origem::Manual, h(7, 0), h(7, 30));
+        // o ajuste à mão depois não é uso
+        b.criar_ajuste(varios, 1, "2026-11-17", 10 * MIN, None, h(9, 5)).unwrap();
+        // o Aberto: um trecho de ontem e o ▶ desde as 9:00
+        trecho(aberto, None, Origem::Manual, ontem(9, 0), ontem(10, 0));
+        let mut m = motor(h(9, 0));
+        b.aplicar(&m.play(aberto, h(9, 0))).unwrap();
+        // o "Zerar hoje" descarta os trechos de hoje: fica o de ontem
+        trecho(zerado, None, Origem::Manual, ontem(14, 0), ontem(15, 0));
+        trecho(zerado, None, Origem::Manual, h(8, 0), h(8, 30));
+        b.descartar(zerado, h(0, 0), h(23, 0)).unwrap();
+        let s = montar(&b, &m, h(9, 30)).unwrap();
+        let uso = |id: i64| s.grupos.iter().flat_map(|g| &g.timers).find(|t| t.id == id).unwrap().ultimo_uso;
+        assert_eq!(uso(nunca), None);
+        assert_eq!(uso(antigo), Some(ms_local(2026, 11, 3, 10, 0, F)));
+        assert_eq!(uso(varios), Some(h(8, 40)));
+        assert_eq!(uso(aberto), Some(h(9, 30)), "o trecho aberto conta como o agora do snapshot");
+        assert_eq!(uso(zerado), Some(ontem(15, 0)));
+        // o passado muda depois (um trecho de ontem lançado agora): o snapshot seguinte já o vê
+        trecho(nunca, None, Origem::Manual, ontem(16, 0), ontem(17, 0));
+        let s = montar(&b, &m, h(9, 31)).unwrap();
+        let uso = |id: i64| s.grupos.iter().flat_map(|g| &g.timers).find(|t| t.id == id).unwrap().ultimo_uso;
+        assert_eq!((uso(nunca), uso(varios), uso(aberto)), (Some(ontem(17, 0)), Some(h(8, 40)), Some(h(9, 31))));
+    }
+
     /// Medida do snapshot com 30 dias de exemplo (12 timers em 3 grupos, ~60 trechos por dia,
     /// ajustes): sem o acumulado guardado (o primeiro, ou depois de mexer no passado) e com ele.
     /// `cargo test --release -p nucleo medir_snapshot -- --ignored --nocapture`
@@ -1960,6 +2029,22 @@ mod testes {
         println!("30 dias, {n} trechos, 30 ajustes, 12 timers em 3 grupos, zerados há mais de 30 dias");
         medir("sem o acumulado guardado", 50, true);
         medir("com o acumulado guardado", 500, false);
+        // spec 038: o último uso dos dias fechados, sem o guardado (a consulta no banco, uma vez por
+        // dia ou depois de mexer no passado) e com ele (a cada snapshot)
+        let usos = |rotulo: &str, vezes: u32, limpar: bool| {
+            let mut total = std::time::Duration::ZERO;
+            for _ in 0..vezes {
+                if limpar {
+                    b.restaurar(&[]).unwrap();
+                }
+                let t0 = std::time::Instant::now();
+                assert_eq!(b.ultimo_uso_antes(h(0, 0)).unwrap().len(), 12);
+                total += t0.elapsed();
+            }
+            println!("o ultimo_uso_antes {rotulo}: {:.3} ms ({vezes} vezes)", total.as_secs_f64() * 1000.0 / vezes as f64);
+        };
+        usos("sem o guardado", 500, true);
+        usos("com o guardado", 500, false);
     }
 
     #[test]

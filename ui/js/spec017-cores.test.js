@@ -238,8 +238,9 @@ test('spec 017: a paleta dos timers é a nova, sem o coral e longe dele (ΔE CIE
 
 test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
   const coral = /var\(--(sinal|sinal-cheio|agora)\)/;
-  // a lista exata: o "esperando você" (e o "+N esperando" do dock), a linha do agora (no Painel e
-  // na linha do tempo) e o "agora" da legenda
+  // a lista exata: o "esperando você" (e o "+N esperando" do dock, e o número da aba do dock com
+  // algo esperando você, spec 038), a linha do agora (no Painel e na linha do tempo) e o "agora" da
+  // legenda
   const usos = TODAS.filter((r) => r.arquivo !== 'tema.css' && coral.test(r.corpo)).flatMap((r) => seletores(r.sel).map((s) => `${r.arquivo} ${s}`));
   assert.deepEqual(usos.sort(), [
     'app.css .ksit.esperando',
@@ -248,6 +249,7 @@ test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
     'app.css .s-esperando',
     'app.css .tl .nw',
     'app.css .why:has(> .lembrete.esperando)',
+    'dock.css .ab-n.vez',
     'dock.css .dk .sit.esperando',
     'dock.css .dmais',
     'dock.css .dx-r .sit.esperando',
@@ -282,9 +284,10 @@ test('spec 017: as etiquetas de estado são neutras, no fundo tingido; só o "es
     assert.match(corpo(arquivo, '.s-reuniao'), /color: var\(--tx2\);/);
     assert.match(corpo(arquivo, '.s-esperando'), /color: var\(--sinal\);/);
   }
-  // o verde só no "N rodando", no "Conectado" e no ok do primeiro uso; o vermelho só no perigo e no erro
+  // o verde só no "N rodando" (e no número da aba do dock, spec 038), no "Conectado" e no ok do
+  // primeiro uso; o vermelho só no perigo e no erro
   const verde = TODAS.filter((r) => /var\(--ok\)/.test(r.corpo) && r.arquivo !== 'tema.css').map((r) => r.sel);
-  assert.deepEqual(verde.sort(), ['.aj-estado.on', '.pu-ok', '.rodando-n .pt-on']);
+  assert.deepEqual(verde.sort(), ['.ab-n', '.aj-estado.on', '.pu-ok', '.rodando-n .pt-on']);
   for (const r of TODAS.filter((x) => /var\(--perigo\)/.test(x.corpo) && x.arquivo !== 'tema.css')) {
     for (const s of seletores(r.sel)) assert.match(s, /perigo|erro|am-desc/, `${r.arquivo}: "${s}" usa o vermelho`);
   }

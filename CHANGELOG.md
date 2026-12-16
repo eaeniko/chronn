@@ -3,6 +3,20 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.6] - 2026-12-15
+
+### Changed
+- The expanded dock has a tab for each space, plus "All", when you have two or more spaces. The
+  dock remembers its tab on its own, apart from the main window. A tab for another space shows a
+  number when something there is running (green) or waiting for you (coral).
+- The dock total follows the tab: on a space's tab, the expanded total and "today" on the
+  collapsed dock count only that space, with a small square in the space's color.
+- A "Recent" strip at the top of the expanded dock shows up to 3 timers: the ones running and the
+  ones you used last, from any day. It appears when a tab has 6 timers or more; the groups stay
+  below as before.
+- "Pause all" on the dock still pauses every space, and its tip says how many run outside the
+  tab.
+
 ## [0.6.5] - 2026-12-15
 
 ### Changed

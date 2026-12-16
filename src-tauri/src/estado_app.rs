@@ -1250,10 +1250,18 @@ impl Nucleo {
         Ok(foram)
     }
 
-    /// A aba escolhida era do espaço `id` (que saiu da tela): volta a "Todos".
+    /// As abas escolhidas (a da janela principal e a do dock, spec 038) que eram do espaço `id`
+    /// (que saiu da tela) voltam a "Todos"; a outra fica.
     fn largar_aba(&self, id: i64) -> Result<(), String> {
-        if self.banco.config_app().map_err(texto)?.espaco_aba == Some(id) {
-            self.guardar_dock(|c| c.espaco_aba = None)?;
+        let c = self.banco.config_app().map_err(texto)?;
+        if c.espaco_aba == Some(id) || c.dock_aba == Some(id) {
+            self.guardar_dock(|c| {
+                for aba in [&mut c.espaco_aba, &mut c.dock_aba] {
+                    if *aba == Some(id) {
+                        *aba = None;
+                    }
+                }
+            })?;
         }
         Ok(())
     }
@@ -1892,6 +1900,8 @@ impl Nucleo {
             hooks_windows_ligados: atual.hooks_windows_ligados,
             hooks_religados_em: atual.hooks_religados_em,
             hooks_religados_onde: atual.hooks_religados_onde.clone(),
+            // a aba do dock é só dele (spec 038): só o comando `dock_aba` muda
+            dock_aba: atual.dock_aba,
             ..cfg.clone()
         }
         .normalizada();
@@ -2687,6 +2697,42 @@ pub(crate) mod testes {
         // o Movido vai e volta pelo JSON (o Desfazer da tela)
         let ida = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Movido>(&ida).unwrap(), m);
+    }
+
+    /// Spec 038 (US 038.1): a aba do dock (`dock_aba`) e a da janela principal (`espaco_aba`) são
+    /// independentes: nenhuma apaga a outra ao salvar, e o espaço que sai da tela (arquivado ou
+    /// apagado) larga só a que era dele.
+    #[test]
+    fn a_aba_do_dock_e_independente_e_volta_a_todos_quando_o_espaco_sai() {
+        let mut n = nucleo(h(8, 0));
+        let (pessoal, ..) = dois_espacos(&mut n);
+        let estudos = n.criar_espaco("Estudos", "#3fb68b").unwrap();
+        let abas = |n: &Nucleo| {
+            let c = n.banco.config_app().unwrap();
+            (c.dock_aba, c.espaco_aba)
+        };
+        // o dock grava a dele sem mexer na da principal
+        n.guardar_dock(|c| c.espaco_aba = Some(estudos)).unwrap();
+        n.guardar_dock(|c| c.dock_aba = Some(pessoal)).unwrap();
+        assert_eq!(abas(&n), (Some(pessoal), Some(estudos)));
+        // a principal salva a config dela (com a aba do dock velha): a do dock fica
+        let d = tempfile::tempdir().unwrap();
+        let da_principal = ConfigApp { dock_aba: None, espaco_aba: Some(ESPACO_PRIMEIRO), ..n.banco.config_app().unwrap() };
+        n.salvar_config(&da_principal, &d.path().join("hook.json"), h(9, 0)).unwrap();
+        assert_eq!(abas(&n), (Some(pessoal), Some(ESPACO_PRIMEIRO)));
+        // o Pessoal arquivado: a do dock volta a "Todos", a da principal fica
+        let mut e = n.banco.espacos().unwrap().into_iter().find(|e| e.id == pessoal).unwrap();
+        e.arquivado = true;
+        n.editar_espaco(&e, h(9, 0)).unwrap();
+        assert_eq!(abas(&n), (None, Some(ESPACO_PRIMEIRO)));
+        // o Estudos apagado com as duas nele: as duas voltam a "Todos"
+        n.guardar_dock(|c| {
+            c.dock_aba = Some(estudos);
+            c.espaco_aba = Some(estudos);
+        })
+        .unwrap();
+        n.apagar_espaco(estudos).unwrap();
+        assert_eq!(abas(&n), (None, None));
     }
 
     #[test]

@@ -9,13 +9,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { criarRedesenho, chaveDoDesenho, TETO_APERTADO_MS } from './redesenho.js';
 import {
-  curto,
   relogioDoRecolhido,
   relogio,
-  totalDoDia as totaisDoDock,
-  escondidosDoDia,
   timersParaDock,
   textoDosDeFora,
+  esperaVoce,
   dicaDoLembrete,
   etiquetaComposta,
   REUNIAO,
@@ -39,10 +37,26 @@ import {
   perguntaGrande,
   usarEsperaApp,
 } from './componentes.js';
-import { pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto } from './espacos.js';
+import {
+  pontoDoEspaco,
+  nomeDoGrupo,
+  espacoNoRecolhido,
+  pontoRecolhido,
+  espacoEmTexto,
+  abaDoDock,
+  gruposDaAba,
+  htmlAbasDoDock,
+  idDaAbaDoDock,
+  ID_PAINEL_DO_DOCK,
+  totalDoDock,
+  quadradinhoDaAba,
+  dicaPausarTudoDoDock,
+  textoSemTimers,
+} from './espacos.js';
 import { marcaDeTeste } from './nome.js';
 import { TEXTOS } from './textos.js';
 import { icone, iconeDaEtiqueta } from './icones.js';
+import { recentesDoDock, naFaixa } from './recentes.js';
 
 const fonte = (nome) => readFileSync(new URL(nome, import.meta.url), 'utf8');
 
@@ -79,7 +93,9 @@ function pagina() {
         const b = { dataset: dataset(m[1]), focus: () => (doc.activeElement = b) };
         return b;
       });
-      lista = v.includes('class="dx-lista"') ? { scrollTop: 0 } : null;
+      // a lista e os atributos dela (spec 038: o painel da aba decide se a rolagem fica)
+      const attrs = v.match(/<div class="dx-lista"([^>]*)>/)?.[1];
+      lista = attrs === undefined ? null : { scrollTop: 0, getAttribute: (k) => attrs.match(new RegExp(`\\b${k}="([^"]*)"`))?.[1] ?? null };
     },
     querySelectorAll: (sel) => {
       assert.equal(sel, '[data-acao]');
@@ -366,13 +382,17 @@ const trecho = (de, ate) => {
 
 /** O recolhido e o expandido do dock.js, com as dependências dele, num instante `agora` (o `Date.now()` também). */
 function desenhosDoDock(snap, agora) {
-  const codigo = trecho('const todosTimers =', 'async function agir(') + trecho('/** O "esperando você" numa das partes', 'const redesenho = criarRedesenho(');
+  const codigo = trecho('const todosTimers =', 'async function agir(') + trecho('const porExtenso =', 'const redesenho = criarRedesenho(');
   const dep = {
     snap,
     Date: { now: () => agora },
-    curto, relogioDoRecolhido, relogio, totaisDoDock, escondidosDoDia, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, REUNIAO,
+    relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, esperaVoce, REUNIAO,
     esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
     pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto, marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
+    // spec 038: as abas do dock e o total da aba
+    abaDoDock, gruposDaAba, htmlAbasDoDock, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
+    // spec 038: a faixa "Recentes"
+    recentesDoDock, naFaixa,
     desenhar: () => {},
   };
   // eslint-disable-next-line no-new-func

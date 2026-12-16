@@ -83,6 +83,10 @@ pub struct ConfigApp {
     /// A aba de espaço escolhida no Painel, nos Cartões e na Linha do tempo (rodada 20): o id do
     /// espaço, ou nulo para "Todos". Um espaço que sumiu (apagado, arquivado) vale como "Todos".
     pub espaco_aba: Option<i64>,
+    /// A aba de espaço do dock expandido (spec 038): o id do espaço, ou nulo para "Todos" (também
+    /// na config de antes). É só do dock, independente da `espaco_aba`: só o comando `dock_aba`
+    /// muda (e o espaço que sai da tela a volta a "Todos").
+    pub dock_aba: Option<i64>,
     /// "Mostrar a linha do tempo no Painel" (Ajustes → Painel, rodada 21): ligado por padrão.
     pub painel_linha: bool,
     /// O idioma da interface (Ajustes → Idioma, rodada 23): `"sistema"` (o padrão: o do Windows),
@@ -190,6 +194,7 @@ impl Default for ConfigApp {
             dicas_ligadas: true,
             dicas_vistas: vec![],
             espaco_aba: None,
+            dock_aba: None,
             painel_linha: true,
             idioma: crate::idioma::IDIOMA_SISTEMA.into(),
             dock_espaco: DOCK_ESPACO_TIMER.into(),
@@ -453,6 +458,22 @@ mod testes {
         }
         // valor estragado: o padrão
         assert_eq!(ConfigApp::de_json(r#"{"dock_espaco": "xx"}"#).unwrap().dock_espaco, "timer");
+    }
+
+    /// Spec 038 (US 038.1): a aba do dock é só dele (`dock_aba`), em "Todos" (nula) por padrão e na
+    /// config de antes; a da janela principal (`espaco_aba`) fica como estava.
+    #[test]
+    fn aba_do_dock_comeca_em_todos_e_a_config_de_antes_fica_igual() {
+        assert_eq!(ConfigApp::default().dock_aba, None);
+        let velha = r#"{"tema": "claro", "espaco_aba": 2, "dock_espaco": "cor", "corte_min": 120}"#;
+        let c = ConfigApp::de_json(velha).unwrap();
+        assert_eq!(c.dock_aba, None);
+        assert_eq!((c.tema.as_str(), c.espaco_aba, c.dock_espaco.as_str(), c.corte_min), ("claro", Some(2), "cor", 120));
+        // vai e volta no JSON, sem mexer na aba da janela principal
+        let c2 = ConfigApp { dock_aba: Some(3), ..c };
+        let volta = ConfigApp::de_json(&serde_json::to_string(&c2).unwrap()).unwrap();
+        assert_eq!(volta, c2);
+        assert_eq!((volta.dock_aba, volta.espaco_aba), (Some(3), Some(2)));
     }
 
     #[test]

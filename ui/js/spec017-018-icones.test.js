@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { ICONES, icone, preencherIcones, ICONE_DO_ESTADO, ICONE_NEUTRO, iconeDoEstado, iconeDaEtiqueta } from './icones.js';
-import { etiquetaComposta, timersParaDock, dicaDoLembrete, relogioDoRecolhido, REUNIAO, TRABALHO } from './formato.js';
+import { etiquetaComposta, esperaVoce, timersParaDock, dicaDoLembrete, relogioDoRecolhido, REUNIAO, TRABALHO } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -202,8 +202,8 @@ const trecho = (de, ate) => {
 };
 /** As funções do recolhido, da fonte do dock.js, com as dependências dele. */
 function funcoesDoRecolhido(snap) {
-  const codigo = trecho('const esperaVoce =', '/** A cor da Reunião') + trecho('function timerRecolhido(', 'function recolhido(');
-  const dep = { esc, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, relogioDoRecolhido, snap };
+  const codigo = trecho('const porExtenso =', '/** A cor da Reunião') + trecho('function timerRecolhido(', 'function recolhido(');
+  const dep = { esc, esperaVoce, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, relogioDoRecolhido, snap };
   // eslint-disable-next-line no-new-func
   const montar = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep;\nconst corDaReuniao = () => '';\n${codigo}\nreturn { timerRecolhido, estadoDoSelo };`);
   return montar(dep);
