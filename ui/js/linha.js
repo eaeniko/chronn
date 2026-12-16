@@ -60,7 +60,11 @@ function marcas(ini, fim, passo) {
   return v.join('');
 }
 
-/** Faixa compacta do Painel: só os timers que tiveram tempo hoje. */
+/**
+ * Faixa compacta do Painel: só os timers que tiveram tempo hoje. Spec 025 (o `.ltp` do mockup): a
+ * área mostra até 5 deles e rola por dentro quando há mais (a rolagem guardada, `data-rolagem`),
+ * com a régua das horas presa em cima (`.tl-h`) e a linha do "agora" junto das linhas (`.tl-g`).
+ */
 export function linhaCompacta(grupos, diaInicio, agora) {
   const timers = grupos.flatMap((g) => g.timers).filter((t) => msDeHoje(t, agora) >= 1000);
   if (!timers.length) return '';
@@ -68,24 +72,32 @@ export function linhaCompacta(grupos, diaInicio, agora) {
   const linhas = timers
     .map((t) => `<div class="lb"><span>${esc(t.nome)}</span>${marca(t, true)}</div><div class="ln" style="--c:${cor(t.cor)}">${r.blocos(t)}</div>`)
     .join('');
-  // a legenda das atividades fica embaixo da régua, fora dela (a linha do "agora" não a cruza)
+  // a legenda das atividades fica embaixo da régua, fora dela (a linha do "agora" não a cruza) e
+  // fora da rolagem (à vista)
   const leg = r.ativs.length ? `<div class="tl-leg">${legendaDasAtividades(r.ativs)}</div>` : '';
-  return `<div class="tl">
-  <div></div><div class="hrs mono">${marcas(r.ini, r.fim, r.vao > 14 ? 3 : 2)}</div>
-  ${linhas}
-  ${r.pAgora === null ? '' : `<div class="nw" style="--p:${r.pAgora / 100}"></div>`}
-</div>${leg}`;
+  const nw = r.pAgora === null ? '' : `<div class="nw" style="--p:${r.pAgora / 100}"></div>`;
+  return `<div class="tl" data-rolagem="painel-linha"><div class="tl-h"><div></div><div class="hrs mono">${marcas(r.ini, r.fim, r.vao > 14 ? 3 : 2)}</div></div><div class="tl-g">${linhas}${nw}</div></div>${leg}`;
 }
 
 /**
- * A linha do tempo no fim do Painel (rodada 21): uma seção que abre e fecha como um grupo, com a
- * mesma seta (o estado fica lembrado, `CHAVE_LINHA`). Desligada em Ajustes → Painel
- * (`mostrar` falso), não aparece. Aberta e sem tempo hoje, diz "Nada contado hoje".
+ * A linha do tempo sem nada contado hoje (spec 025, D37; o `.vz-lt` do #vazios do mockup): a régua
+ * das horas do dia, com a faixa vazia embaixo, para a pessoa ver o que vem ali, e a frase.
+ */
+function reguaVazia(diaInicio, agora) {
+  const { ini, fim } = reguaDoDia([], diaInicio, agora);
+  return `<div class="vz-lt"><div class="vz-r"><div class="hrs mono">${marcas(ini, fim, fim - ini > 14 ? 3 : 2)}</div><div class="tr"></div></div><p>${esc(TEXTOS.linhaVazia)}</p></div>`;
+}
+
+/**
+ * A linha do tempo do Painel (rodada 21): uma seção que abre e fecha como um grupo, com a mesma
+ * seta (o estado fica lembrado, `CHAVE_LINHA`). Desligada em Ajustes → Painel (`mostrar` falso),
+ * não aparece. Aberta e sem tempo hoje, a régua vazia com "Nada contado hoje…" (D37). Spec 025:
+ * presa embaixo da lista, fora da rolagem dela (o `#linha` do index.html).
  */
 export function secaoLinhaDoPainel(grupos, diaInicio, agora, { mostrar = true, aberta = true } = {}) {
   if (!mostrar) return '';
-  // o cabeçalho sempre (aberta ou fechada); aberta e sem tempo hoje, "Nada contado hoje"
-  const corpo = aberta ? linhaCompacta(grupos, diaInicio, agora) || `<p class="vazio">${esc(TEXTOS.nadaContadoHoje)}</p>` : '';
+  // o cabeçalho sempre (aberta ou fechada); aberta e sem tempo hoje, a régua vazia e a frase
+  const corpo = aberta ? linhaCompacta(grupos, diaInicio, agora) || reguaVazia(diaInicio, agora) : '';
   return `<section class="grp lt-painel${aberta ? '' : ' fechado'}">
   <div class="gh"><button class="gd" data-acao="dobrar" data-grupo="${CHAVE_LINHA}" aria-expanded="${aberta}">${setaDeDobrar(aberta)}<b>${esc(TEXTOS.linhaDoTempo)}</b></button></div>
   ${corpo}
@@ -95,7 +107,7 @@ export function secaoLinhaDoPainel(grupos, diaInicio, agora, { mostrar = true, a
 /** Visão "Linha do tempo": uma linha por timer, por grupo, com o total e o play. */
 export function visaoLinha(snap, diaInicio, agora, aba = null) {
   const grupos = gruposDaAba(snap, aba).filter((g) => g.timers.length);
-  if (!grupos.length) return `<div class="lt-vazio"><p class="vazio">${esc(TEXTOS.nenhumTimerAinda)}</p></div>`;
+  if (!grupos.length) return `<div class="lt-vazio"><p class="vazio">${esc(TEXTOS.nenhumTimerAinda)}.</p></div>`;
   // em "Todos" com abas, o nome do espaço antes do primeiro grupo dele (rodada 20)
   const comEspacos = aba === null && comAbas(snap);
   const r = regua(grupos.flatMap((g) => g.timers), diaInicio, agora);

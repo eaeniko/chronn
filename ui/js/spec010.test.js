@@ -7,16 +7,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TEXTOS, definirIdioma } from './textos.js';
 import { espacoDoContexto, gruposPorContexto, gruposPorEspaco } from './espacos.js';
-import {
-  corpoLigarATimer,
-  campoDeBusca,
-  itensDeLigarSessao,
-  normalizarBusca,
-  timerBate,
-  sessaoBate,
-  proximoAtivo,
-  ligarBusca,
-} from './editar.js';
+import { corpoLigarATimer, itensDeLigarSessao } from './editar.js';
+import { campoDeBusca, normalizarBusca, timerBate, sessaoBate, proximoAtivo, ligarBusca } from './busca.js';
 import { textoHa } from './formato.js';
 
 const fonte = (nome) => readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8');
@@ -88,7 +80,7 @@ test('010.1: "Ligar a um timer" começa pelo espaço do contexto, com a marca ao
   const aba = corpoLigarATimer(snapDe({ aba: 2 }), sessao({ conta_espaco: null }));
   assert.equal(timersDe(aba)[0], 20, 'o primeiro timer é do Pessoal');
   assert.deepEqual(timersDe(aba), [20, 21, 10, 11, 12], 'os outros espaços logo abaixo, tudo aberto');
-  assert.match(aba, /<div class="lista-e" style="--e:#e86bd0"><i><\/i>Pessoal<small class="lista-marca">você está aqui<\/small><\/div>/);
+  assert.match(aba, /<div class="lista-e" role="presentation" style="--e:#e86bd0"><i><\/i>Pessoal<small class="lista-marca">você está aqui<\/small><\/div>/);
   assert.match(aba, /<i><\/i>Trabalho<\/div>/, 'só o espaço do contexto tem a marca');
   assert.doesNotMatch(aba, /conta desta sessão/);
   const conta = corpoLigarATimer(snapDe({ aba: 2 }), sessao({ conta_espaco: 1 }));
@@ -134,22 +126,23 @@ test('010.2: o campo de busca no topo da lista, com o foco nele ao abrir', () =>
   assert.match(campo, / autofocus/);
   const lista = /aria-controls="([^"]+)"/.exec(campo)?.[1];
   assert.ok(lista);
-  assert.ok(h.indexOf(campo) < h.indexOf(`<div class="lista" id="${lista}">`), 'o campo vem antes da lista que ele controla');
+  assert.ok(h.indexOf(campo) < h.indexOf(`<div class="lista" id="${lista}" role="listbox"`), 'o campo vem antes da lista que ele controla');
   assert.match(em('en', () => corpoLigarATimer(snapDe(), sessao(), true)), /placeholder="Search timer, group or space"/);
   // sem nenhum timer, nada a buscar: o campo não aparece
   assert.doesNotMatch(corpoLigarATimer({ grupos: [] }, sessao(), true), /data-busca/);
   // o campo guarda o texto (o "Voltar" do passo seguinte reabre a lista filtrada)
-  assert.equal(campoDeBusca('Buscar', 'ab'), '<input type="search" class="busca" data-busca placeholder="Buscar" aria-label="Buscar" aria-controls="lista-ligar" autocomplete="off" spellcheck="false" autofocus value="ab">');
+  // spec 025: o combobox da WAI-ARIA
+  assert.equal(campoDeBusca('Buscar', 'ab'), '<input type="search" class="busca" data-busca role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="lista-ligar" placeholder="Buscar" aria-label="Buscar" autocomplete="off" spellcheck="false" autofocus value="ab">');
 });
 
 test('010.2: com busca, só os timers que batem, e os cabeçalhos só com resultado', () => {
   const h = corpoLigarATimer(snapDe(), sessao(), true, null, 'ing');
   assert.deepEqual(timersDe(h), [20], 'só o Inglês');
-  assert.match(h, /<i><\/i>Pessoal<\/div><div class="lista-g">Estudos<\/div><button type="button" class="it it-t1" data-timer="20"/);
+  assert.match(h, /<i><\/i>Pessoal<\/div><div class="lista-g" role="presentation">Estudos<\/div><button type="button" class="it it-t1" data-timer="20"/);
   assert.doesNotMatch(h, /Trabalho|Clientes|Sem grupo/, 'nem o espaço nem os grupos sem resultado');
   assert.match(h, /value="ing"/);
   // com resultado, o "+ Novo timer…" do fim também leva o nome
-  assert.match(h, /<button type="button" class="it it-novo" data-novo="1" data-nome="ing"><span class="it-n">\+ Novo timer “ing”<\/span><\/button><\/div>$/);
+  assert.match(h, /<button type="button" class="it it-novo" data-novo="1" data-nome="ing" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer “ing”<\/span><\/button><\/div>$/);
   // pelo grupo e pelo espaço
   assert.deepEqual(timersDe(corpoLigarATimer(snapDe(), sessao(), false, null, 'ESTUD')), [20]);
   assert.deepEqual(timersDe(corpoLigarATimer(snapDe(), sessao(), false, null, 'pess')), [20, 21]);
@@ -157,7 +150,7 @@ test('010.2: com busca, só os timers que batem, e os cabeçalhos só com result
   assert.deepEqual(timersDe(corpoLigarATimer(snapDe(), sessao(), false, null, '  Inglês ')), [20]);
   const branco = corpoLigarATimer(snapDe(), sessao(), true, null, '   ');
   assert.deepEqual(timersDe(branco), [10, 11, 12, 20, 21]);
-  assert.match(branco, /<button type="button" class="it it-novo" data-novo="1"><span class="it-n">\+ Novo timer…<\/span>/);
+  assert.match(branco, /<button type="button" class="it it-novo" data-novo="1" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer…<\/span>/);
   // a marca do contexto fica no espaço dele, e só quando ele tem resultado
   assert.match(corpoLigarATimer(snapDe({ aba: 2 }), sessao(), false, null, 'ing'), /Pessoal<small class="lista-marca">você está aqui/);
   assert.doesNotMatch(corpoLigarATimer(snapDe({ aba: 2 }), sessao(), false, null, 'site'), /lista-marca/);
@@ -166,13 +159,13 @@ test('010.2: com busca, só os timers que batem, e os cabeçalhos só com result
 test('010.2: sem resultado, "Nenhum timer com “…”" e o "+ Novo timer “…”" já com o nome', () => {
   const h = corpoLigarATimer(snapDe(), sessao(), true, null, 'academia');
   assert.doesNotMatch(h, /data-timer=/);
-  assert.match(h, /<div class="lista" id="lista-ligar"><p class="dlg-p">Nenhum timer com “academia”<\/p><button type="button" class="it it-novo" data-novo="1" data-nome="academia"><span class="it-n">\+ Novo timer “academia”<\/span><\/button><\/div>$/);
+  assert.match(h, /<div class="lista" id="lista-ligar" role="listbox" aria-label="Timers"><p class="dlg-p" role="presentation">Nenhum timer com “academia”<\/p><button type="button" class="it it-novo" data-novo="1" data-nome="academia" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer “academia”<\/span><\/button><\/div>$/);
   assert.match(h, /data-busca/, 'o campo fica, para corrigir o texto');
   const sem = corpoLigarATimer(snapDe(), sessao(), false, null, 'academia');
   assert.match(sem, /Nenhum timer com “academia”/);
   assert.doesNotMatch(sem, /it-novo/, 'sem quem abra o "Novo timer", sem o botão');
   // o nome vai como foi digitado (sem os espaços das pontas)
-  assert.match(corpoLigarATimer(snapDe(), sessao(), true, null, ' Academia '), /data-nome="Academia"><span class="it-n">\+ Novo timer “Academia”/);
+  assert.match(corpoLigarATimer(snapDe(), sessao(), true, null, ' Academia '), /data-nome="Academia" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer “Academia”/);
   const en = em('en', () => corpoLigarATimer(snapDe(), sessao(), true, null, 'gym'));
   assert.match(en, /No timer matching “gym”<\/p>/);
   assert.match(en, /\+ New timer “gym”/);
@@ -183,40 +176,52 @@ test('Review Focus 1: a busca com caractere de HTML aparece escapada no texto, n
   const h = corpoLigarATimer(snapDe(), sessao(), true, null, q);
   assert.ok(!h.includes(q), 'nada cru');
   assert.match(h, /Nenhum timer com “&lt;b&gt;&quot;x&amp;”<\/p>/);
-  assert.match(h, /data-nome="&lt;b&gt;&quot;x&amp;"><span class="it-n">\+ Novo timer “&lt;b&gt;&quot;x&amp;”<\/span>/);
+  assert.match(h, /data-nome="&lt;b&gt;&quot;x&amp;" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer “&lt;b&gt;&quot;x&amp;”<\/span>/);
   assert.match(h, /value="&lt;b&gt;&quot;x&amp;"/);
   const s = itensDeLigarSessao(snapDe(), timer(20, 'Inglês', 2, 200), [], { busca: q, agora: AGORA });
   assert.ok(!s.includes(q));
-  assert.equal(s, '<p class="dlg-p">Nenhuma sessão com “&lt;b&gt;&quot;x&amp;”</p>');
+  assert.equal(s, '<p class="dlg-p" role="presentation">Nenhuma sessão com “&lt;b&gt;&quot;x&amp;”</p>');
 });
 
 // ---- o teclado das duas listas ----
 
-test('Review Focus 2 e 3: ↑/↓ andam nos itens habilitados à vista; o Enter escolhe o ativo ou o primeiro', () => {
-  assert.equal(proximoAtivo(3, -1, 'ArrowDown'), 0);
-  assert.equal(proximoAtivo(3, 0, 'ArrowDown'), 1);
-  assert.equal(proximoAtivo(3, 2, 'ArrowDown'), 2, 'do último, fica');
-  assert.equal(proximoAtivo(3, 0, 'ArrowUp'), 0, 'do primeiro, fica');
-  assert.equal(proximoAtivo(3, 1, 'ArrowUp'), 0);
-  assert.equal(proximoAtivo(0, -1, 'ArrowDown'), -1, 'sem itens, nenhum');
-  assert.equal(proximoAtivo(2, 5, 'ArrowUp'), 0, 'a lista encolheu: do último que sobrou');
-  // o Enter: o ativo; sem ativo, o primeiro (o "+ Novo timer “…”" quando é o único); sem itens, nada
-  assert.equal(proximoAtivo(3, 2, 'Enter'), 2);
-  assert.equal(proximoAtivo(3, -1, 'Enter'), 0);
-  assert.equal(proximoAtivo(1, -1, 'Enter'), 0);
-  assert.equal(proximoAtivo(0, -1, 'Enter'), -1);
-  assert.equal(proximoAtivo(3, 1, 'a'), 1, 'outra tecla não muda nada');
+// os itens como o teclado os lê (spec 025: `itemDaLista`): um resultado, o já ligado e o "+ Novo"
+const R = { tipo: 'resultado', desabilitado: false };
+const RX = { tipo: 'resultado', desabilitado: true };
+const NOVO = { tipo: 'novo', desabilitado: false };
+
+test('Review Focus 2 e 3: ↑/↓ andam nos itens habilitados à vista; o Enter escolhe o ativo ou o primeiro resultado', () => {
+  const tres = [R, R, R];
+  assert.equal(proximoAtivo(tres, -1, 'ArrowDown'), 0);
+  assert.equal(proximoAtivo(tres, 0, 'ArrowDown'), 1);
+  assert.equal(proximoAtivo(tres, 2, 'ArrowDown'), 2, 'do último, fica');
+  assert.equal(proximoAtivo(tres, 0, 'ArrowUp'), 0, 'do primeiro, fica');
+  assert.equal(proximoAtivo(tres, 1, 'ArrowUp'), 0);
+  assert.equal(proximoAtivo([], -1, 'ArrowDown'), -1, 'sem itens, nenhum');
+  assert.equal(proximoAtivo([R, R], 5, 'ArrowUp'), 0, 'um marcado fora da lista: do primeiro');
+  assert.equal(proximoAtivo([RX, R], -1, 'ArrowDown'), 1, 'o já ligado não conta');
+  // o Enter: o ativo; sem ativo, o primeiro resultado; o "+ Novo timer “…”" só sem resultado nenhum
+  // (spec 025: com só o já ligado, nada); sem itens, nada
+  assert.equal(proximoAtivo(tres, 2, 'Enter'), 2);
+  assert.equal(proximoAtivo(tres, -1, 'Enter'), 0);
+  assert.equal(proximoAtivo([NOVO], -1, 'Enter'), 0);
+  assert.equal(proximoAtivo([RX, NOVO], -1, 'Enter'), -1);
+  assert.equal(proximoAtivo([], -1, 'Enter'), -1);
+  assert.equal(proximoAtivo(tres, 1, 'a'), 1, 'outra tecla não muda nada');
+  // o teclado mora no busca.js (spec 025); quem o liga, no editar.js
+  const bu = fonte('busca.js');
   const ed = fonte('editar.js');
-  // os itens desabilitados (o timer já ligado) não contam para ↑/↓ nem para o Enter
-  assert.match(ed, /const itens = \(\) => \[\.\.\.el\.querySelectorAll\('\.it:not\(\[disabled\]\)'\)\];/);
-  // o ativo é o item com a classe: a lista redesenhada volta a não ter nenhum (o Enter pega o primeiro)
-  assert.match(ed, /const ativo = \(\) => itens\(\)\.findIndex\(\(b\) => b\.classList\.contains\('ativo'\)\);/);
+  // os itens à vista, com o que cada um é (o desabilitado, o timer já ligado, é pulado pelo proximoAtivo)
+  assert.match(bu, /const botoes = \(\) => \[\.\.\.el\.querySelectorAll\('\.it'\)\];\n\s+const itens = \(\) => botoes\(\)\.map\(itemDaLista\);/);
+  // o ativo é o item com a classe: a lista redesenhada vem sem nenhum (quem marca é o marcadoAoDigitar)
+  assert.match(bu, /const ativo = \(\) => botoes\(\)\.findIndex\(\(b\) => b\.classList\.contains\('ativo'\)\);/);
   // o Enter no campo nunca envia o form nem fecha o diálogo sem escolher
-  assert.match(ed, /\} else if \(ev\.key === 'Enter'\) \{\n\s+ev\.preventDefault\(\);\n(?:\s+\/\/[^\n]*\n)*\s+if \(ev\.repeat\) return;\n\s+const i = proximoAtivo\(itens\(\)\.length, ativo\(\), 'Enter'\);\n\s+if \(i >= 0\) itens\(\)\[i\]\.click\(\);/);
-  // a cada letra, só o conteúdo da lista redesenha (o campo fica com o foco e o cursor)
-  assert.match(ed, /campo\.addEventListener\('input', \(\) => \{\n\s+el\.innerHTML = redesenhar\(campo\.value\);/);
-  // o item ativo: a classe, o aria-activedescendant e a rolagem até ele
-  assert.match(ed, /campo\.setAttribute\('aria-activedescendant', v\[i\]\.id\);\n\s+v\[i\]\.scrollIntoView\(\{ block: 'nearest' \}\);/);
+  assert.match(bu, /\} else if \(ev\.key === 'Enter'\) \{\n\s+ev\.preventDefault\(\);\n(?:\s+\/\/[^\n]*\n)*\s+if \(ev\.repeat\) return;\n\s+const i = proximoAtivo\(itens\(\), ativo\(\), 'Enter'\);\n\s+if \(i >= 0\) botoes\(\)\[i\]\.click\(\);/);
+  // a cada letra, só o conteúdo da lista redesenha (o campo fica com o foco e o cursor), e o primeiro resultado vem marcado
+  assert.match(bu, /campo\.addEventListener\('input', \(\) => \{\n\s+el\.innerHTML = redesenhar\(campo\.value\);\n\s+marcar\(marcadoAoDigitar\(itens\(\), campo\.value\)\);/);
+  // o item ativo: a classe, o aria-selected, o aria-activedescendant e a rolagem até ele
+  assert.match(bu, /b\.classList\.toggle\('ativo', k === i\);\n\s+b\.setAttribute\('aria-selected', String\(k === i\)\);/);
+  assert.match(bu, /campo\.setAttribute\('aria-activedescendant', v\[i\]\.id\);\n\s+v\[i\]\.scrollIntoView\(\{ block: 'nearest' \}\);/);
   // as duas listas usam o mesmo teclado
   assert.equal((ed.match(/ligarBusca\(form, \(texto\) => \{/g) ?? []).length, 2);
   assert.match(ed, /campoDeBusca\(TEXTOS\.buscarSessao, busca\)/);
@@ -224,15 +229,19 @@ test('Review Focus 2 e 3: ↑/↓ andam nos itens habilitados à vista; o Enter 
 
 /**
  * Um diálogo de mentira para o teclado das listas (`ligarBusca`): o campo, a lista e os itens
- * (`desabilitados[i]`: o item i já ligado). Trocar o `innerHTML` da lista cria itens novos, um por
- * nome separado por vírgula. Sem DOM, como os testes do redesenho (spec 008).
+ * (`desabilitados[i]`: o item i já ligado; todos são resultados, sem o "+ Novo"). Trocar o
+ * `innerHTML` da lista cria itens novos, um por nome separado por vírgula. Sem DOM, como os testes
+ * do redesenho (spec 008).
  */
 function dialogoDeMentira(desabilitados) {
   const classes = () => {
     const v = new Set();
     return { toggle: (c, sim) => (sim ? v.add(c) : v.delete(c)), contains: (c) => v.has(c) };
   };
-  const item = (disabled) => ({ disabled, id: '', classList: classes(), cliques: 0, rolou: 0, click() { this.cliques++; }, scrollIntoView() { this.rolou++; } });
+  const item = (disabled) => {
+    const attrs = {};
+    return { disabled, id: '', dataset: {}, classList: classes(), cliques: 0, rolou: 0, setAttribute: (k, v) => (attrs[k] = v), getAttribute: (k) => attrs[k] ?? null, click() { this.cliques++; }, scrollIntoView() { this.rolou++; } };
+  };
   const ouvintes = {};
   const atributos = {};
   const campo = {
@@ -247,7 +256,7 @@ function dialogoDeMentira(desabilitados) {
   };
   const lista = {
     itens: desabilitados.map(item),
-    querySelectorAll: () => lista.itens.filter((b) => !b.disabled),
+    querySelectorAll: () => lista.itens,
     set innerHTML(h) { lista.itens = h.split(',').map(() => item(false)); },
   };
   const form = { querySelector: (sel) => ({ '[data-busca]': campo, '.lista': lista })[sel] ?? null };
@@ -263,7 +272,7 @@ function dialogoDeMentira(desabilitados) {
   return { form, campo, lista, tecla, digitar };
 }
 
-test('o teclado no campo, num diálogo de mentira: ↑/↓ pulam o já ligado, o Enter clica, cada letra zera o ativo', () => {
+test('o teclado no campo, num diálogo de mentira: ↑/↓ pulam o já ligado, o Enter clica, cada letra marca o primeiro resultado', () => {
   const d = dialogoDeMentira([true, false, false]);
   ligarBusca(d.form, () => 'a,b');
   const [ligado, um, dois] = d.lista.itens;
@@ -276,10 +285,12 @@ test('o teclado no campo, num diálogo de mentira: ↑/↓ pulam o já ligado, o
   assert.ok(dois.classList.contains('ativo') && !um.classList.contains('ativo'));
   assert.ok(d.tecla('Enter'), 'o Enter nunca envia o formulário');
   assert.deepEqual([ligado.cliques, um.cliques, dois.cliques], [0, 0, 1]);
+  // spec 025: a lista redesenhada já vem com o primeiro resultado marcado (antes, sem nenhum)
   d.digitar('a');
-  assert.equal(d.campo.getAttribute('aria-activedescendant'), null, 'a lista redesenhada volta a não ter ativo');
+  assert.equal(d.campo.getAttribute('aria-activedescendant'), d.lista.itens[0].id, 'a lista redesenhada marca o primeiro');
+  assert.ok(d.lista.itens[0].classList.contains('ativo'));
   d.tecla('Enter');
-  assert.equal(d.lista.itens[0].cliques, 1, 'sem ativo, o Enter escolhe o primeiro');
+  assert.equal(d.lista.itens[0].cliques, 1, 'o Enter escolhe o marcado');
 });
 
 test('revisão (1): a faixa das "Outras contas" aberta pelo teclado devolve o foco ao campo, com o item dela ativo', () => {
@@ -355,24 +366,25 @@ const indices = (h) => [...h.matchAll(/data-i="(\d+)"/g)].map((m) => Number(m[1]
 test('010.3: a busca filtra dentro de cada faixa; com texto, as outras contas aparecem abertas embaixo do título', () => {
   const sem = itensDeLigarSessao(snapDe(), timerIngles, LISTA, { agora: AGORA });
   assert.deepEqual(indices(sem), [0, 1], 'sem texto: a faixa das outras contas recolhida, como hoje');
-  assert.match(sem, /<button type="button" class="it it-outras" data-outras="1" aria-expanded="false"><span class="it-n">Outras contas \(1\) ›<\/span><\/button>$/);
-  assert.match(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { outrasAbertas: true, agora: AGORA }), /<div class="lista-g it-outras-t">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2">/, 'aberta pelo clique');
+  // uma opção da lista (spec 025), sem o aria-expanded (a opção não o tem)
+  assert.match(sem, /<button type="button" class="it it-outras" data-outras="1" role="option" aria-selected="false" tabindex="-1"><span class="it-n">Outras contas \(1\) ›<\/span><\/button>$/);
+  assert.match(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { outrasAbertas: true, agora: AGORA }), /<div class="lista-g it-outras-t" role="presentation">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2" role="option" aria-selected="false" tabindex="-1">/, 'aberta pelo clique');
   const relat = itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'RELAT', agora: AGORA });
   assert.doesNotMatch(relat, /data-outras/, 'com texto, sem o botão recolhido');
-  assert.match(relat, /^<div class="lista-g it-outras-t">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2">/);
+  assert.match(relat, /^<div class="lista-g it-outras-t" role="presentation">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2" role="option" aria-selected="false" tabindex="-1">/);
   assert.deepEqual(indices(relat), [2]);
   // as faixas continuam: a da conta deste espaço primeiro, a sem conta e, no fim, as outras abertas
   const proj = itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'proj', agora: AGORA });
   assert.deepEqual(indices(proj), [0, 1, 2]);
-  assert.match(proj, /data-i="1"[^]*<div class="lista-g it-outras-t">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2">/);
+  assert.match(proj, /data-i="1"[^]*<div class="lista-g it-outras-t" role="presentation">Outras contas \(1\)<\/div><button type="button" class="it" data-i="2" role="option" aria-selected="false" tabindex="-1">/);
   // pela pasta e pela origem
   assert.deepEqual(indices(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'proj\\site', agora: AGORA })), [1]);
   assert.deepEqual(indices(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'terminal', agora: AGORA })), [1]);
   // com uma faixa só (um espaço), a lista inteira filtrada
   assert.deepEqual(indices(itensDeLigarSessao(umEspaco(), timer(10, 'Site', 1, 100), LISTA, { busca: 'relat', agora: AGORA })), [2]);
   // sem resultado
-  assert.equal(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'zzz', agora: AGORA }), '<p class="dlg-p">Nenhuma sessão com “zzz”</p>');
-  assert.equal(em('en', () => itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'zzz', agora: AGORA })), '<p class="dlg-p">No session matching “zzz”</p>');
+  assert.equal(itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'zzz', agora: AGORA }), '<p class="dlg-p" role="presentation">Nenhuma sessão com “zzz”</p>');
+  assert.equal(em('en', () => itensDeLigarSessao(snapDe(), timerIngles, LISTA, { busca: 'zzz', agora: AGORA })), '<p class="dlg-p" role="presentation">No session matching “zzz”</p>');
   // sem sessão nenhuma e sem texto: vazio (o diálogo mostra a frase dos últimos 7 dias, sem o campo)
   assert.equal(itensDeLigarSessao(snapDe(), timerIngles, [], { agora: AGORA }), '');
 });
@@ -388,8 +400,8 @@ test('010.3: a sessão parada diz há quanto tempo parou; as outras ficam como h
   assert.match(em('en', () => itensDeLigarSessao(snapDe(), timerIngles, LISTA, { agora: AGORA })), /<span class="it-e">stopped · 2 h ago<\/span>/);
   // a já ligada a este timer continua desabilitada, e a de outro timer diz onde está
   const ligadas = itensDeLigarSessao(snapDe(), timerIngles, [ses('a', { timer_id: 20 }), ses('b', { timer_id: 10 })], { agora: AGORA });
-  assert.match(ligadas, /data-i="0" disabled>[^]*já ligada/);
-  assert.match(ligadas, /data-i="1">[^]*em Site/);
+  assert.match(ligadas, /data-i="0" role="option" aria-selected="false" tabindex="-1" aria-disabled="true" disabled>[^]*já ligada/);
+  assert.match(ligadas, /data-i="1" role="option" aria-selected="false" tabindex="-1">[^]*em Site/);
 });
 
 test('o "há 2 h": agora, minutos, horas e dias, nos dois idiomas', () => {

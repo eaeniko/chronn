@@ -16,7 +16,7 @@ import {
   esquecerEscolhas,
   ajusteDoTimer,
   marcaAjuste,
-  marcaAjusteCartao,
+  marcaAjusteDaLinha,
   relogioFoco,
   usarAtividades,
 } from './componentes.js';
@@ -259,9 +259,10 @@ test('D20: o topo sem o "Lançar o dia · em breve", sem o CSS e o JS que só se
   // o ícone fica no conjunto (a spec 024 vai usar)
   assert.ok(ICONES.lancar);
   // a dica do "Zerar na virada" não fala mais do botão que saiu (até a spec 024)
-  assert.equal(DICIONARIOS['pt-BR'].zerarNaViradaDica.endsWith('O total do dia e o relatório seguem por dia de qualquer jeito.'), true);
-  assert.equal(DICIONARIOS.en.zerarNaViradaDica.endsWith('The day total and the report go by day either way.'), true);
-  for (const d of Object.values(DICIONARIOS)) assert.doesNotMatch(d.zerarNaViradaDica, /Lançar o dia|Log the day/);
+  // (spec 025, D26: o fim da ajuda foi para o "Saiba mais", a chave …Mais)
+  assert.equal(DICIONARIOS['pt-BR'].zerarNaViradaDicaMais.endsWith('O total do dia e o relatório seguem por dia de qualquer jeito.'), true);
+  assert.equal(DICIONARIOS.en.zerarNaViradaDicaMais.endsWith('The day total and the report go by day either way.'), true);
+  for (const d of Object.values(DICIONARIOS)) assert.doesNotMatch(`${d.zerarNaViradaDica} ${d.zerarNaViradaDicaMais}`, /Lançar o dia|Log the day/);
 });
 
 // ---- D32: o anel de foco por dentro nas listas roláveis ----
@@ -295,8 +296,8 @@ test('textos: o ajuste é "ajuste +15 min" e "ajustado", nunca "à mão"', () =>
   const t = timer({ ajuste_ms: 15 * M, ajustes: [{ id: 1, delta_ms: 15 * M, motivo: 'reunião fora', atividade_id: 1, criado_em: AGORA - H }] });
   assert.deepEqual(ajusteDoTimer(t), { texto: '+15 min', dica: 'ajustado: +15 min · reunião fora' });
   assert.match(marcaAjuste(t), /<div class="mao" title="ajustado: \+15 min · reunião fora">ajustado: \+15 min<\/div>/);
-  assert.match(marcaAjusteCartao(t), /<em class="mao" title="ajustado: \+15 min · reunião fora">ajuste \+15 min<\/em>/);
-  assert.match(marcaAjusteCartao(t, true), />\+15 min<\/em>/, 'o curto, ao lado da reunião, fica só o número');
+  assert.match(marcaAjusteDaLinha(t), /<em class="mao" title="ajustado: \+15 min · reunião fora">ajuste \+15 min<\/em>/);
+  assert.match(marcaAjusteDaLinha(t, true), />\+15 min<\/em>/, 'o curto, ao lado da reunião, fica só o número');
   assert.match(campoAjuste(t), /Hoje já tem um ajuste de \+15 min\. Para desfazer, ajuste ao contrário\./);
   assert.equal(TEXTOS.ajustadoHoje('+15 min', 'reunião'), 'Ajustado: +15 min de reunião hoje.');
   assert.equal(TEXTOS.legAjustado, 'ajustado');
@@ -304,7 +305,7 @@ test('textos: o ajuste é "ajuste +15 min" e "ajustado", nunca "à mão"', () =>
   assert.match(TEXTOS.descartarTexto, /inclusive os ajustes\. /);
   em('en', () => {
     assert.deepEqual(ajusteDoTimer(t), { texto: '+15 min', dica: 'adjusted: +15 min · reunião fora' });
-    assert.match(marcaAjusteCartao(t), />adjust \+15 min<\/em>/);
+    assert.match(marcaAjusteDaLinha(t), />adjust \+15 min<\/em>/);
     assert.match(campoAjuste(t), /Today already has an adjustment of \+15 min\. To undo, adjust the other way\./);
     assert.equal(TEXTOS.ajustadoHoje('+15 min', 'meeting'), 'Adjusted: +15 min of meeting today.');
     assert.equal(TEXTOS.legAjustado, 'adjusted');

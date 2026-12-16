@@ -62,7 +62,8 @@ test('rodada 25: o diálogo de atualizar: as notas (sem HTML), os botões e o pr
   assert.match(c, /<div class="atu-prog" role="status" hidden>/);
   assert.doesNotMatch(corpoAtualizar({ versao: '0.4.1', notas: '  ' }), /atu-notas/, 'sem notas, sem o bloco');
   const a = fonte('atualizacao.js');
-  assert.match(a, /enviar: TEXTOS\.atualizarEReiniciar,\s*cancelar: TEXTOS\.depois,/);
+  // spec 025 (D36): enquanto baixa, o botão ocupado diz "Baixando…"
+  assert.match(a, /enviar: TEXTOS\.atualizarEReiniciar,\s*aguardando: TEXTOS\.baixando\(\),\s*cancelar: TEXTOS\.depois,/);
   assert.match(a, /await chamar\('atualizacao_instalar'\);/);
   // erro (rede, assinatura): a mensagem no diálogo, e o app segue como está
   assert.match(a, /throw TEXTOS\.naoDeuAtualizar\(textoDoErro\(e\)\);/);

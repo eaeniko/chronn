@@ -6,24 +6,24 @@ import { chamar, aoMudar, ouvir } from './api.js';
 import { estadoDoIcone, abrirAtualizar } from './atualizacao.js';
 import { curto, relogio, relogioGrande, horaMin, totalDeTimers, totalDoGrupo, dataDoDia, trocarTexto, msDeHoje, desdeTexto, desdeDeAntes, usarTotal, dicaDoTotalDoDia, itensDoMenuZerar, temaResolvido, segueOSistema, REUNIAO } from './formato.js';
 import {
-  secaoGrupo,
   relogioFoco,
   iconeSobre,
   destino,
   msDoTimer,
   chaveGrupo,
   cor,
-  semTimerNenhum,
   usarAtividades,
   usarCorte,
   usarEsperaApp,
   andarAtividades,
   dicaDoTempo,
-  textoDaPergunta,
-  opcoesDaPergunta,
+  htmlDaFaixaDaPergunta,
+  saidaDaPergunta,
+  destinoDoFocoDaPergunta,
   sempreDoBotao,
   htmlDoMenuZerar,
   esc,
+  painelSemSelecao,
 } from './componentes.js';
 import { ligarRenomear, depoisDoClique } from './renomear.js';
 import { arquivarTimer, arquivarGrupo, apagarTimer, apagarGrupo, usarAbrirArquivados, usarEsquecerGrupo } from './arquivados.js';
@@ -34,11 +34,15 @@ import {
   gruposDaAba,
   timersDaAba,
   htmlAbas,
-  secoesDaAba,
+  idDaAbaDaJanela,
+  abaVizinha,
+  listaDoPainel,
   partesDoTotalDaAba,
   dicaDoTotalDaAba,
+  totalDoEspaco,
   textoZeradosDaAba,
   topoDaTela,
+  htmlDoMenuMais,
   espacoDoBotao,
   abaDoTopo,
   grupoPreEscolhido,
@@ -82,7 +86,7 @@ import {
   TEXTO_PEDIDO_DESCARTADO,
   GRUPO_NOME_MAX,
 } from './editar.js';
-import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro } from './ajustes.js';
+import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro, irParaSecao } from './ajustes.js';
 import { inicioSemTimers, semTimers, primeiroUso } from './primeiro-uso.js';
 import { NOME_APP, nomearPagina, linhaDoConsole } from './nome.js';
 import { vigiarTitulos, trocarTitulo } from './titulos.js';
@@ -152,8 +156,19 @@ escuroDoWindows.addEventListener('change', () => snap && aplicarTema());
 
 // ---- visões ----
 
-function mostrarVisao() {
+/** Com movimento permitido (o "menos movimento" do Windows desligado). */
+const comMovimento = () => window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches ?? false;
+
+/**
+ * `trocou`: a pessoa trocou de visão (o menu, o ⚙ ou o Voltar dos Ajustes): a visão nova entra com
+ * fade (spec 025, US 025.7). A primeira pintura, o redesenho de 1 s e o por evento não passam `true`.
+ */
+function mostrarVisao(trocou = false) {
+  // spec 025 (D36): o esqueleto da primeira pintura some no primeiro desenho, em qualquer visão
+  $('#esqueleto')?.remove();
   $('#bt-ajustes').classList.toggle('on', visao === 'ajustes');
+  // spec 025: nos Ajustes, o topo é uma linha só (o Voltar, o título e o "Salvo"; o ? e o ⚙)
+  $('.top').classList.toggle('nos-ajustes', visao === 'ajustes');
   // o cabeçalho segue a tela (as abas só nas telas com abas; o escopo do topo)
   desenharTopoDaAba();
   // rodada 22: as telas num menu; o botão diz a tela de agora
@@ -161,6 +176,8 @@ function mostrarVisao() {
   for (const el of document.querySelectorAll('.vis')) {
     const on = el.dataset.v === visao;
     el.hidden = !on;
+    el.classList.remove('entra');
+    if (on && trocou) el.classList.add('entra');
     // a visão escondida fica vazia: os números que andam são procurados só na que aparece
     if (!on && el.dataset.v !== 'painel') el.innerHTML = '';
   }
@@ -168,17 +185,20 @@ function mostrarVisao() {
 }
 
 /** Ajustes ocupam o corpo como uma visão, mas não ficam salvos como a última escolhida. */
-/** `secao`: a seção dos Ajustes a mostrar (o "Sobre o …" da bandeja pede "sobre"; rodada 18). */
+/**
+ * `secao`: a seção dos Ajustes a mostrar (o "Sobre o …" da bandeja pede "sobre"; rodada 18), já
+ * marcada na navegação, como no clique (spec 025, D24).
+ */
 function abrirAjustes(secao = null) {
-  const irPara = () => secao && $(`#v-ajustes #aj-${secao}`)?.scrollIntoView({ block: 'start' });
+  const irPara = () => secao && irParaSecao(secao);
   if (!snap) return;
   if (visao === 'ajustes') return irPara();
   // a dica à vista fecha ao ir para os Ajustes (sem contar como vista: volta depois)
   fecharDicaAVista();
   visaoAntes = visao ?? 'painel';
   visao = 'ajustes';
-  mostrarVisao();
-  montarAjustes($('#v-ajustes'), { lerSnap, voltar: () => trocarVisao(visaoAntes) }).then(irPara);
+  mostrarVisao(true);
+  montarAjustes($('#v-ajustes'), { lerSnap }).then(irPara);
 }
 
 async function trocarVisao(v) {
@@ -186,7 +206,7 @@ async function trocarVisao(v) {
   // a dica à vista fecha ao trocar de tela (sem contar como vista: volta depois)
   fecharDicaAVista();
   visao = v;
-  mostrarVisao();
+  mostrarVisao(true);
   desenhar();
   if (snap && snap.config.visao !== v) {
     snap.config = { ...snap.config, visao: v };
@@ -310,8 +330,9 @@ function campoDeRenomear() {
   if (!gd || gh.querySelector('input.g-ren')) return;
   const caixa = document.createElement('span');
   caixa.className = 'gd gd-ren';
-  // a seta do grupo fica (o ícone dela, spec 017), no lugar de sempre
-  caixa.innerHTML = `${gd.querySelector('.fd')?.outerHTML ?? ''}<input class="g-ren" type="text" maxlength="${GRUPO_NOME_MAX}" spellcheck="false" autocomplete="off" aria-label="${esc(TEXTOS.renomearGrupoRotulo(r.original))}">`;
+  // a seta do grupo fica (o ícone dela, spec 017), no lugar de sempre, e o quadradinho do espaço
+  // (o Painel em "Todos", spec 025)
+  caixa.innerHTML = `${gd.querySelector('.fd')?.outerHTML ?? ''}${gd.querySelector('.qd')?.outerHTML ?? ''}<input class="g-ren" type="text" maxlength="${GRUPO_NOME_MAX}" spellcheck="false" autocomplete="off" aria-label="${esc(TEXTOS.renomearGrupoRotulo(r.original))}">`;
   const campo = caixa.querySelector('input');
   campo.value = r.valor;
   gd.replaceWith(caixa);
@@ -357,18 +378,45 @@ async function terminarRenomear(r, nome, comTeclado) {
  * principal, numa faixa sob o topo: com o dock escondido ("Só quando houver uma pergunta") nada se
  * perde, e responder aqui ou no dock resolve as duas (rodada 12). Uma por vez, como no dock.
  */
+let perguntaSaindo = null;
 function desenharPerguntas() {
   const el = $('#perguntas');
   if (!el) return;
   const [p, ...resto] = snap.perguntas ?? [];
-  const html = p
-    ? `${textoDaPergunta(p)}${opcoesDaPergunta(p)}${resto.length ? `<small class="pg-mais">${TEXTOS.perguntasDepois(resto.length)}</small>` : ''}`
-    : '';
+  // spec 025: numa linha, com o sino no começo
+  const html = p ? htmlDaFaixaDaPergunta(p, resto.length) : '';
   if (el.dataset.html !== html) {
+    // spec 025 (US 025.7): a única pergunta que sai some com fade de 150 ms (só visual: a resposta já
+    // valeu); a seguinte entra na hora. O foco que estava na pergunta não cai no body.
+    const acao = saidaDaPergunta(el.dataset.html, html, comMovimento());
+    const sai = acao === 'sai';
+    const tinhaFoco = el.contains(document.activeElement);
+    clearTimeout(perguntaSaindo);
+    el.classList.remove('saindo');
+    el.inert = false;
+    el.removeAttribute('aria-hidden');
     el.dataset.html = html;
-    el.innerHTML = html;
+    if (sai) {
+      // a que sai não recebe tecla nem o leitor de tela durante o fade
+      el.inert = true;
+      el.setAttribute('aria-hidden', 'true');
+      el.classList.add('saindo');
+      perguntaSaindo = setTimeout(() => {
+        el.classList.remove('saindo');
+        el.inert = false;
+        el.removeAttribute('aria-hidden');
+        el.innerHTML = '';
+        el.hidden = true;
+      }, 150);
+    } else {
+      el.innerHTML = html;
+    }
+    if (tinhaFoco) {
+      const destino = destinoDoFocoDaPergunta(acao, html, visao === 'ajustes');
+      (destino === 'pergunta' ? el.querySelector('.o button') : $(destino === 'voltar' ? '#bt-voltar' : '#bt-telas'))?.focus({ preventScroll: true });
+    }
   }
-  el.hidden = !p;
+  el.hidden = !p && !el.classList.contains('saindo');
 }
 
 function desenhar() {
@@ -401,17 +449,13 @@ function desenhar() {
 }
 
 /**
- * O "Zerar todos" do topo diz a aba ("↺ Zerar todos (Pessoal)", rodada 20). O escopo vai no botão
- * (`data-espaco`), da mesma fonte do texto (`topoDaTela`): o clique lê dali.
+ * A linha de baixo do topo segue a aba (rodada 20): "N rodando", o "Pausar tudo (Pessoal)" e as
+ * abas dos espaços. O "Zerar todos" mora no menu ⋯ (spec 025), montado ao abrir do mesmo
+ * `topoDaTela`.
  */
 function desenharTopoDaAba() {
-  const zt = $('#bt-zerar-todos');
-  if (!zt || !snap) return;
+  if (!snap || !$('#abas')) return;
   const topo = topoDaTela(snap, visao);
-  zt.dataset.espaco = topo.espaco ?? '';
-  trocarTexto(zt.querySelector('.rot'), topo.texto);
-  // em "Todos", a dica de sempre (no idioma de agora)
-  trocarTitulo(zt, topo.dica ?? TEXTOS.zerarTodosDica);
   // rodada 21: "N rodando" e "Pausar tudo" moram na linha de baixo do cabeçalho, com o escopo da
   // mesma aba
   const rodando = timersDaAba(snap, topo.espaco).filter((t) => t.rodando).length;
@@ -425,20 +469,45 @@ function desenharTopoDaAba() {
   pa.dataset.espaco = topo.espaco ?? '';
   trocarTexto(pa.querySelector('.rot'), topo.pausar);
   trocarTitulo(pa, topo.pausar);
-  // as abas dos espaços, depois da navegação (só nas telas com abas e com 2 ou mais espaços)
-  const abas = TELAS_COM_ABAS.includes(visao) ? htmlAbas(snap, abaDaTela()) : '';
+  // as abas dos espaços, depois da navegação (só nas telas com abas e com 2 ou mais espaços), no
+  // padrão de abas da WAI-ARIA, com o total de cada espaço (spec 025). O HTML só é trocado quando
+  // muda o que não é número (a `chave`, sem os totais, que andam pelo andar()); trocado, o foco
+  // volta à mesma aba
+  const opcoes = { idDaAba: idDaAbaDaJanela, painel: `v-${visao}` };
+  const chave = TELAS_COM_ABAS.includes(visao) ? htmlAbas(snap, abaDaTela(), opcoes) : '';
   const box = $('#abas');
-  if (box.dataset.html !== abas) {
-    box.dataset.html = abas;
-    box.innerHTML = abas;
+  if (box.dataset.html !== chave) {
+    const foco = box.contains(document.activeElement) ? document.activeElement.dataset.espaco : undefined;
+    box.dataset.html = chave;
+    box.innerHTML = chave && htmlAbas(snap, abaDaTela(), { ...opcoes, total: { agora: Date.now() } });
+    if (foco !== undefined) box.querySelector(`[data-acao="aba"][data-espaco="${foco}"]`)?.focus();
   }
-  $('#abas-sep').hidden = !abas;
+  $('#abas-sep').hidden = !chave;
+  // a visão à vista é o painel das abas (o aria-controls da escolhida)
+  for (const el of document.querySelectorAll('.vis')) {
+    if (chave && el.dataset.v === visao) {
+      el.setAttribute('role', 'tabpanel');
+      el.setAttribute('aria-labelledby', idDaAbaDaJanela(abaDaTela()));
+    } else {
+      el.removeAttribute('role');
+      el.removeAttribute('aria-labelledby');
+    }
+  }
   ajustarCabecalho();
 }
 
+/** A aba escolhida (pelo clique ou pelas setas) fica na config; o desenho segue na hora. */
+async function escolherAba(id) {
+  if (!snap || id === abaDaTela()) return;
+  snap.config = { ...snap.config, espaco_aba: id };
+  desenhar();
+  await agir('salvar_config', { config: snap.config });
+}
+
 /**
- * Sem lugar no cabeçalho (rodada 22). Linha 2: antes de quebrar, as ações viram ícones (com o
- * texto na dica); só depois, se ainda não couber, a linha quebra. A linha 1 não muda: o "+ Novo"
+ * Sem lugar no cabeçalho (rodada 22; spec 025). Linha 2, em etapas, antes de quebrar: primeiro as
+ * ações viram ícones (com o texto na dica); se ainda não couber, os totais dos espaços saem das
+ * abas (o total fica na dica de cada uma); só então a linha quebra. A linha 1 não muda: o "+ Novo"
  * mantém o texto sempre (o "Lançar o dia", que encolhia antes, saiu na spec 011).
  */
 function ajustarCabecalho() {
@@ -446,19 +515,22 @@ function ajustarCabecalho() {
   const telas = $('.top-l2 .telas');
   const acoes = $('.top-l2 .acoes');
   if (!top || !telas || !acoes) return;
-  top.classList.remove('compacta');
-  if (acoes.offsetTop > telas.offsetTop + 4) top.classList.add('compacta');
+  top.classList.remove('compacta', 'sem-totais');
+  const quebrou = () => acoes.offsetTop > telas.offsetTop + 4;
+  if (quebrou()) top.classList.add('compacta');
+  if (quebrou()) top.classList.add('sem-totais');
 }
 window.addEventListener('resize', ajustarCabecalho);
 
+/**
+ * O Painel (spec 025, US 025.2): a coluna da esquerda em duas partes, a lista, que rola sozinha, e
+ * embaixo, fora da rolagem dela, a linha do tempo; à direita, o painel do timer (sem timer escolhido,
+ * o "Escolha um timer"; sem timer na aba, nada: D37).
+ */
 function desenharPainel(atual, agora) {
   const a = abaDaTela();
   const grupos = gruposDaAba(snap, a);
-  const rodando = grupos.flatMap((g) => g.timers).filter((t) => t.rodando).length;
-  $('#grupos').innerHTML =
-    (grupos.length
-      ? secoesDaAba(snap, a, (g) => secaoGrupo(g, agora, !fechados.has(chaveGrupo(g)), selecionado), agora)
-      : semTimerNenhum());
+  $('#grupos').innerHTML = listaDoPainel(snap, a, agora, fechados, selecionado);
   const foco = $('#foco');
   if (atual) {
     const g = grupoDe(atual);
@@ -466,12 +538,15 @@ function desenharPainel(atual, agora) {
     foco.style.setProperty('--c', cor(atual.cor));
     foco.style.setProperty('--c-sobre', iconeSobre(atual.cor));
   } else {
-    foco.innerHTML = '';
+    foco.innerHTML = painelSemSelecao(grupos);
   }
   $('#linha').innerHTML = linhaDoPainel(grupos, agora);
 }
 
-/** A linha do tempo no fim do Painel (rodada 21): recolhível, e desligável em Ajustes → Painel. */
+/**
+ * A linha do tempo embaixo da lista do Painel (rodada 21; presa embaixo desde a spec 025):
+ * recolhível, e desligável em Ajustes → Painel.
+ */
 const linhaDoPainel = (grupos, agora) =>
   secaoLinhaDoPainel(grupos, meiaNoite(), agora, { mostrar: snap.config.painel_linha !== false, aberta: !fechados.has(CHAVE_LINHA) });
 
@@ -508,12 +583,24 @@ function andar() {
   // o topo: o número grande e, pequeno ao lado, o real ou o que ele é (spec 003); o Foco, inteiro
   trocarTexto($('#total-dia'), partes.grande);
   trocarTexto($('#total-sub'), partes.pequeno);
+  // revisão da parte A1: o real fica ao lado da data, depois do "· " dele; os rótulos ganham o mesmo
+  // separador pelo CSS
+  $('#total-sub').classList.toggle('rotulo', [TEXTOS.rotuloReal, TEXTOS.rotuloALancar].includes(partes.pequeno));
   for (const el of [$('#total-dia'), $('#total-sub')]) trocarTitulo(el, dicaTotal);
   for (const el of document.querySelectorAll('[data-total-dia]')) {
     trocarTexto(el, partes.texto);
     trocarTitulo(el, dicaTotal);
   }
-  if (antes.length !== (partes.grande + partes.pequeno).length) ajustarCabecalho();
+  // spec 025: o total de cada espaço nas abas do topo (o mesmo número grande com ele escolhido),
+  // com a dica na aba; só os textos, sem redesenhar as abas
+  const espacosAntes = $('#abas').textContent.length;
+  for (const el of document.querySelectorAll('[data-total-aba]')) {
+    const { texto, dica } = totalDoEspaco(snap, Number(el.dataset.totalAba), agora);
+    trocarTexto(el, texto);
+    trocarTitulo(el.closest('[data-acao="aba"]'), dica);
+  }
+  const larguraDosEspacos = $('#abas').textContent.length;
+  if (antes.length !== (partes.grande + partes.pequeno).length || larguraDosEspacos !== espacosAntes) ajustarCabecalho();
   for (const t of ts) {
     // o número do timer (o acumulado desde o zerar), com "desde …" na dica
     const ms = msDoTimer(t, agora);
@@ -623,14 +710,13 @@ async function aoClicar(ev) {
       await agir('pausar_tudo', { espaco_id: espacoDoBotao(alvo) });
       break;
     // as abas de espaço: a escolhida fica na config
-    case 'aba': {
-      const id = alvo.dataset.espaco === '' ? null : Number(alvo.dataset.espaco);
-      if (id === abaDaTela()) break;
-      snap.config = { ...snap.config, espaco_aba: id };
-      desenhar();
-      await agir('salvar_config', { config: snap.config });
+    case 'aba':
+      escolherAba(espacoDoBotao(alvo));
       break;
-    }
+    // spec 025: o ⋯ do fim da linha de baixo do topo, com o "Zerar todos"
+    case 'mais-topo':
+      alternarMenuMais(alvo);
+      break;
     // os ⋯ do grupo e do timer (rodada 21)
     case 'menu-grupo':
       alternarMenuGrupo(alvo, grupoId);
@@ -672,17 +758,6 @@ async function aoClicar(ev) {
     case 'zerar-atividade':
       await zerarAtividade(id, Number(alvo.dataset.atividade));
       break;
-    // "Zerar todos" da barra do topo: todos os timers no mesmo instante, sem diálogo
-    case 'zerar-todos': {
-      // o escopo é o do botão, gravado junto com o texto dele (revisão da rodada 20)
-      const a = espacoDoBotao(alvo);
-      const z = await agir('zerar_todos', { espaco_id: a });
-      if (z) {
-        faixaZerado(z, textoZeradosDaAba(snap, a) ?? TEXTO_ZERADOS_TODOS);
-        dicas.oferecer('zerar');
-      }
-      break;
-    }
     case 'editar':
       editarTimer(snap, id);
       break;
@@ -705,8 +780,9 @@ async function aoClicar(ev) {
         await agir('pedir_novo_timer', { sessao_id: alvo.dataset.sessao, ...sempreDoBotao(alvo.dataset) });
         break;
       }
-      // a linha "Grupo vazio · + Timer": o timer novo já nesse grupo
-      const novo = await novoTimer(snap, grupoId, null, { espacoId: Number(alvo.dataset.espaco || 1) });
+      // o "+ Novo timer em <grupo>" do grupo vazio: o timer novo já nesse grupo; o "+ Novo timer" do
+      // "Nenhum timer ainda" (D37): no espaço da aba, ou, sem ela, no pré-escolhido do "+ Novo"
+      const novo = await novoTimer(snap, grupoId, null, { espacoId: alvo.dataset.espaco ? Number(alvo.dataset.espaco) : null });
       if (novo !== null) selecionar(novo);
       break;
     }
@@ -720,12 +796,24 @@ async function aoClicar(ev) {
       if (visao === 'ajustes') await trocarVisao(visaoAntes);
       else abrirAjustes();
       break;
+    // spec 025: o "← Voltar" do topo dos Ajustes volta à tela de antes
+    case 'voltar':
+      if (visao === 'ajustes') {
+        await trocarVisao(visaoAntes);
+        // o Voltar some com o topo dos Ajustes: o foco vai para o ⚙, que fica à vista (revisão M3)
+        $('#bt-ajustes')?.focus();
+      }
+      break;
     case 'atualizar':
       abrirAtualizar(novidade);
       break;
     case 'tour':
       // o ? abre o menu: "Como começar", "Esta tela: …" e "Tour completo" (rodada 17)
       alternarMenuAjuda(alvo);
+      break;
+    // o "Ver o tour" do "Nenhum timer ainda" (spec 025, D37): o tour essencial
+    case 'ver-tour':
+      verTour('essencial');
       break;
     default:
       if (!acao && id) selecionar(id);
@@ -896,6 +984,28 @@ async function verTour(tipo = 'essencial') {
     if (acao === 'ligar-claude') ligarAoClaude().then(verHooks).then(redesenharTour);
   };
   quandoLivre(() => setTimeout(() => iniciarTour({ passos, dockEscondido, claudeLigado, marcarVisto: !daTela, aoAcao }), 50));
+}
+
+/**
+ * "Zerar todos" (o item do ⋯ do topo; spec 025): todos os timers da aba `a` (nula: "Todos") no
+ * mesmo instante, sem diálogo; a faixa tem o "Desfazer".
+ */
+async function zerarTodos(a) {
+  const z = await agir('zerar_todos', { espaco_id: a });
+  if (z) {
+    faixaZerado(z, textoZeradosDaAba(snap, a) ?? TEXTO_ZERADOS_TODOS);
+    dicas.oferecer('zerar');
+  }
+}
+
+/**
+ * O menu ⋯ do topo (spec 025): o "Zerar todos" com o texto, a dica e o escopo do `topoDaTela` de
+ * agora, alinhado pela direita do botão (ele fica no canto). O escopo vem do item clicado.
+ */
+function alternarMenuMais(botao) {
+  abrirMenu(botao, htmlDoMenuMais(topoDaTela(snap, visao)), 'direita', (b) => {
+    if (b.dataset.mais === 'zerar-todos') zerarTodos(espacoDoBotao(b));
+  });
 }
 
 /** ↺ do timer todo: o zerar de hoje, com a faixa do "Desfazer". */
@@ -1341,6 +1451,23 @@ async function verLigarSessao() {
 }
 
 function aoTeclar(ev) {
+  // um Enter (ou Espaço) segurado não responde a pergunta que entra na hora, sem querer
+  if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ') && ev.target.closest?.('#perguntas button')) {
+    ev.preventDefault();
+    return;
+  }
+  // spec 025: as abas do topo no padrão da WAI-ARIA (o do dock): ← e →, Home e End escolhem a aba
+  // vizinha. O foco vai para ela antes do desenho, e o redesenho o devolve à mesma aba
+  const aba = ev.target.closest?.('#abas [data-acao="aba"]');
+  if (aba && snap && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+    const id = abaVizinha(snap, espacoDoBotao(aba), ev.key);
+    if (id !== undefined) {
+      ev.preventDefault();
+      $('#abas').querySelector(`[data-acao="aba"][data-espaco="${id ?? ''}"]`)?.focus();
+      escolherAba(id);
+      return;
+    }
+  }
   // ↓ ou ↑ no botão das telas fechado abre o menu na primeira ou na última opção (revisão da rodada 22)
   if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target.matches?.('#bt-telas') && ev.target.getAttribute('aria-expanded') !== 'true') {
     ev.preventDefault();
@@ -1444,7 +1571,7 @@ async function remontarAjustesNoIdioma() {
   const rolagem = el.querySelector('.aj-corpo')?.scrollTop ?? 0;
   const ativo = document.activeElement;
   const noIdioma = ativo?.name === 'idioma' && el.contains(ativo);
-  await montarAjustes(el, { lerSnap, voltar: () => trocarVisao(visaoAntes) });
+  await montarAjustes(el, { lerSnap });
   if (visao !== 'ajustes') return;
   const corpo = el.querySelector('.aj-corpo');
   if (corpo) corpo.scrollTop = rolagem;

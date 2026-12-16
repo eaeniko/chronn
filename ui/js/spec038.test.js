@@ -9,7 +9,7 @@ import {
   abaAtual,
   abaDoDock,
   numeroDaAba,
-  htmlAbasDoDock,
+  htmlAbas,
   idDaAbaDoDock,
   abaVizinha,
   totalDoDock,
@@ -63,6 +63,13 @@ import { TEXTOS, definirIdioma } from './textos.js';
 import { icone, iconeDaEtiqueta } from './icones.js';
 import { criarRedesenho, chaveDoDesenho } from './redesenho.js';
 import { recentesDoDock, naFaixa, NA_FAIXA, TIMERS_PARA_A_FAIXA } from './recentes.js';
+
+/**
+ * As abas do dock como o dock.js as desenha (spec 025: a função das abas é uma só, a htmlAbas, com
+ * as opções do dock), na assinatura de antes, para as conferências abaixo não mudarem.
+ */
+const htmlAbasDoDock = (snap, aba, agora, comSituacao = true) =>
+  htmlAbas(snap, aba, { classe: 'dx-abas', idDaAba: idDaAbaDoDock, painel: ID_PAINEL_DO_DOCK, numero: { agora, comSituacao } });
 
 const fonte = (nome) => readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8');
 
@@ -215,7 +222,8 @@ test('spec 038 (revisão M6): sem a situação no dock (Ajustes), o número da a
   assert.equal(numeroDaAba(parado, 1, 2, AGORA, false), null);
   assert.doesNotMatch(htmlAbasDoDock(parado, 1, AGORA, false), /ab-n/);
   // o dock passa o ajuste dele (o mesmo do recolhido e das etiquetas do expandido)
-  assert.match(fonte('dock.js'), /htmlAbasDoDock\(snap, aba, agora, comSituacao\(\)\)/);
+  // (spec 025: a função das abas é uma só, com as opções do dock)
+  assert.match(fonte('dock.js'), /htmlAbas\(snap, aba, \{ classe: 'dx-abas', idDaAba: idDaAbaDoDock, painel: ID_PAINEL_DO_DOCK, numero: \{ agora, comSituacao: comSituacao\(\) \} \}\)/);
   const { expandido } = desenhosDoDock(naAba(2, { config: { dock_situacao: false } }));
   assert.match(expandido, /Trabalho<span class="ab-n" title="Trabalho: 1 rodando" aria-hidden="true">1<\/span>/);
   assert.match(desenhosDoDock(naAba(2)).expandido, /Trabalho<span class="ab-n vez" /);
@@ -302,7 +310,8 @@ test('spec 038 (US 038.1): numa aba de espaço, a lista só tem os grupos dela, 
   assert.equal(nomeDoGrupo(s, s.grupos[0], 1), 'Cliente A');
   // a aba sem timer
   assert.equal(textoSemTimers(s, 3), 'Nenhum timer em Estudos.');
-  assert.equal(textoSemTimers(s, null), TEXTOS.nenhumTimerAinda);
+  // spec 025 (revisão da B2): a chave é o título, sem o ponto; o dock põe o ponto
+  assert.equal(textoSemTimers(s, null), `${TEXTOS.nenhumTimerAinda}.`);
   definirIdioma('en');
   try {
     assert.equal(textoSemTimers(s, 3), 'No timers in Estudos.');
@@ -390,7 +399,7 @@ function desenhosDoDock(snap, agora = AGORA) {
     relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, esperaVoce, REUNIAO,
     esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
     pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto,
-    abaDoDock, gruposDaAba, htmlAbasDoDock, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
+    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
     recentesDoDock, naFaixa,
     marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
     desenhar: () => {},

@@ -1,6 +1,6 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 import { test } from 'node:test'; import assert from 'node:assert/strict';
-import { botaoEncerrar, textoEncerrado, marcaEncerrado, cartaoTimer, controles, opcoesDaPergunta, textoDaPergunta } from './componentes.js';
+import { botaoEncerrar, textoEncerrado, marcaEncerrado, linhaTimer, controles, opcoesDaPergunta, textoDaPergunta } from './componentes.js';
 test('pergunta de sessão nova: "+ Novo timer…" fica na página, como o "Outro timer…"', () => {
   const p = {
     id: 4,
@@ -41,9 +41,9 @@ test('botaoEncerrar: só com o que encerrar; fixo fica apagado no lugar', () => 
   assert.match(apagado, / disabled>/);
   assert.match(apagado, /title="Encerrado: volta/);
 });
-test('cartão e controles levam o ■; o texto de encerrado só com o timer parado', () => {
-  assert.match(cartaoTimer(timer({ rodando: true }), 0, false), /data-acao="encerrar"/);
-  assert.doesNotMatch(cartaoTimer(timer(), 0, false), /data-acao="encerrar"/);
+test('a linha do Painel e os controles levam o ■; o texto de encerrado só com o timer parado', () => {
+  assert.match(linhaTimer(timer({ rodando: true }), 0, false), /data-acao="encerrar"/);
+  assert.doesNotMatch(linhaTimer(timer(), 0, false), /data-acao="encerrar"/);
   assert.match(controles(timer()), /data-acao="encerrar"[^>]* disabled>/);
   assert.equal(textoEncerrado(timer({ encerrado: true })), 'encerrado · volta com uma mensagem sua ou com o play');
   assert.equal(textoEncerrado(timer({ encerrado: true, rodando: true })), '');

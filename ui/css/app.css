@@ -11,7 +11,7 @@ body {
   user-select: none;
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button:focus-visible, .k:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 h5 { margin: 0; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 svg { display: block; fill: currentColor; }
@@ -28,20 +28,32 @@ svg { display: block; fill: currentColor; }
    Duas linhas, com pouca borda e bastante respiro.
    Linha 1: à esquerda o nome, um respiro, o "+ Novo" (o principal, preenchido; o "Lançar o dia ·
    em breve" saiu na spec 011, D20), outro respiro e o ? e o ⚙ (só ícone, discretos). À direita,
-   sozinha, a data pequena em cima do total da aba (o maior texto da tela).
+   sozinho, o total da aba (o maior texto da tela), com a data e o real numa linha pequena embaixo.
    Linha 2, depois de uma linha fina: as telas num menu ("Painel ▾") e as abas dos espaços; à
-   direita, em texto fantasma, o ponto verde com "N rodando", Pausar tudo e Zerar todos.
+   direita, em texto fantasma, o ponto verde com "N rodando" e o Pausar tudo, e no fim o ⋯ com o
+   Zerar todos.
    Sem lugar: na linha 2 as ações viram ícones (com a dica) antes de quebrar. O "+ Novo" mantém
-   sempre o texto. */
-.top { flex-shrink: 0; padding: 0 var(--e-5); border-bottom: 1px solid var(--ln); }
-/* o nome, os botões e o número do total na mesma linha do meio (a data fica por cima do total,
-   fora da conta) */
-.top-l1 { display: flex; align-items: center; min-height: 4rem; padding: var(--e-borda) 0 var(--e-3); }
+   sempre o texto.
+   Spec 025 (US 025.1): a direção A ("Lista"), com o topo V1 do mockup: as duas linhas mais baixas
+   (os respiros do .tA-1 e do .tA-2), o total do dia grande e sozinho à direita, os espaços como
+   filtro com o total de cada um e, no fim da linha 2, o ⋯ com o "Zerar todos". Sem lugar, a linha 2
+   encolhe em etapas: as ações viram ícones, depois os totais dos espaços saem, e só então quebra. */
+.top { flex-shrink: 0; padding: 0 var(--e-borda); border-bottom: 1px solid var(--ln); }
+/* o nome, os botões e o total na mesma linha; a altura é a do conteúdo (o total, com a data e o
+   real numa linha embaixo) */
+.top-l1 { display: flex; align-items: center; padding: var(--e-2) 0 .4375rem; }
 .top-l1 > * { flex-shrink: 0; }
 .top-l2 {
-  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); min-height: 2.75rem; padding: var(--e-1) 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding: var(--e-1) 0;
   border-top: 1px solid var(--ln);
 }
+/* spec 025: nos Ajustes, o topo é uma linha só (a seção "Ajustes" do mockup): o "← Voltar", o
+   título e o "Salvo" à esquerda (ajustes.css); o ? e o ⚙ (marcado) à direita. Somem o logo, o
+   "+ Novo", o total e a linha 2 */
+.l1-ajustes { display: none; }
+.top.nos-ajustes .logo, .top.nos-ajustes .l1-criar, .top.nos-ajustes .sp, .top.nos-ajustes .day, .top.nos-ajustes .top-l2 { display: none; }
+.top.nos-ajustes .l1-ajustes { display: flex; align-items: center; gap: var(--e-3); }
+.top.nos-ajustes .l1-ajuda { margin-left: auto; }
 .logo { font-weight: 650; font-size: var(--f-16); display: flex; align-items: center; gap: var(--e-2); letter-spacing: -.01em; margin-right: var(--e-6); }
 /* o sinal do Chronn (spec 017, US 017.3): o ícone G "Ilha", o mesmo da barra de tarefas, no desenho
    de 20 px (`scripts/icones.py`; as bordas retas em pixel inteiro a 100%, e nítido como vetor nas outras escalas). Vale também na tela Sobre. */
@@ -75,13 +87,21 @@ svg { display: block; fill: currentColor; }
 .ic.atu:hover { color: var(--acento); background: color-mix(in srgb, var(--acento) 14%, transparent); }
 .ic.atu::after { content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--acento); box-shadow: 0 0 0 2px var(--bg); }
 .sp { flex: 1; }
-/* o total da aba, sozinho à direita: o maior texto da tela; a data pequena em cima */
-.day { position: relative; text-align: right; padding-left: var(--e-5); line-height: 1.05; }
-.day small { position: absolute; right: 0; bottom: 100%; margin-bottom: 2px; font-size: var(--f-12); color: var(--mu); letter-spacing: .01em; white-space: nowrap; }
-.day b { font-size: var(--f-28); font-weight: 650; letter-spacing: -.03em; color: var(--tx); }
-/* spec 003: o real (ou o que o número é) pequeno ao lado do total grande */
-.day em { font-style: normal; font-size: var(--f-14); color: var(--mu); margin-left: var(--e-1); white-space: nowrap; }
+/* o total da aba, sozinho à direita: o maior texto da tela (spec 025: o .hero do mockup, 40 px).
+   Embaixo, numa linha só alinhada à direita, a data e o real ou o que o número é (spec 003):
+   "Quarta, 16 dez · 4h 23min real"; sem o real, só a data. A linha de baixo nunca fica vazia, e a
+   altura não pula ao trocar de aba (revisão da parte A1). O HTML é o de hoje (a data, o total, o
+   real); a grade põe o total na linha 1 e os outros dois na 2, a data na coluna que cresce e o real
+   na do tamanho dele (o real escondido, a data encosta na direita). A linha de baixo tem altura
+   fixa: a data e o real, em fontes diferentes, não mudam a altura com o real e sem ele */
+.day { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1rem; align-items: baseline; row-gap: .125rem; text-align: right; padding-left: var(--e-5); line-height: 1.05; }
+.day b { grid-row: 1; grid-column: 1 / -1; justify-self: end; font-size: var(--f-total); font-weight: 700; letter-spacing: -.035em; color: var(--tx); }
+.day small { grid-row: 2; grid-column: 1; justify-self: end; font-size: var(--f-12); color: var(--mu); letter-spacing: .01em; line-height: 1.3; white-space: nowrap; }
+.day em { grid-row: 2; grid-column: 2; margin-left: .3125rem; font-style: normal; font-size: var(--f-12); color: var(--mu); line-height: 1.3; white-space: nowrap; }
 .day em:empty { display: none; }
+/* o real já traz o "· " que o separa da data; os rótulos da spec 003 ("real", "a lançar") não, e
+   ganham o mesmo separador aqui (o painel.js marca a classe) */
+.day em.rotulo::before { content: '· '; }
 /* a linha 2: o menu das telas (o texto alinhado com o nome, em cima) */
 .telas { display: flex; align-items: center; }
 .telas-bt {
@@ -107,6 +127,7 @@ svg { display: block; fill: currentColor; }
 .rodando-n .pt-on { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
 .rodando-n .rn { font-weight: 600; font-size: var(--f-14); color: var(--tx); }
 .rodando-n .rt { margin-left: -2px; }
+.rodando-n[hidden], .acao[hidden] { display: none; }
 .acao {
   display: inline-flex; align-items: center; gap: var(--e-1); height: 1.875rem; padding: 0 var(--e-2); border-radius: var(--r-md);
   font-size: var(--f-14); color: var(--tx3); white-space: nowrap; transition: background .15s, color .15s;
@@ -122,6 +143,9 @@ svg { display: block; fill: currentColor; }
 .top.compacta .acao .rot { display: none; }
 .top.compacta .acao .ai { color: var(--tx2); }
 .top.compacta .rodando-n .rt { display: none; }
+/* o ⋯ do fim da linha 2 (spec 025): o "Zerar todos" num menu; 28 px, como o ? e o ⚙ */
+.mais-topo { color: var(--tx3); }
+.mais-topo .ico { width: var(--ic-14); height: var(--ic-14); }
 @media (max-width: 900px) {
   .top { padding: 0 var(--e-4); }
   .logo { margin-right: var(--e-5); }
@@ -132,11 +156,18 @@ svg { display: block; fill: currentColor; }
 .corpo { flex: 1; min-height: 0; display: flex; }
 .vis { flex: 1; min-width: 0; min-height: 0; }
 .vis[hidden] { display: none; }
-.v-painel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16.25rem, 36%); }
+.v-painel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16.25rem, 36%); grid-template-rows: minmax(0, 1fr); }
 /* a barra de rolagem fina vem do tema.css (spec 018, US 018.6) */
-.esq, .kv, .fs, .fm, .lt { overflow-y: auto; }
-.esq { padding: var(--e-3) var(--e-4) var(--e-4) var(--e-borda); }
+.kv, .fs, .fm, .lt { overflow-y: auto; }
+/* spec 025 (US 025.2): a coluna da esquerda do Painel em duas partes: em cima, a lista, que rola
+   sozinha; embaixo, fora da rolagem dela, a linha do tempo (o .ltp do mockup; sem ela, a lista ocupa
+   a coluna inteira). A lista é .lst, como no mockup (o .lista é das listas dos diálogos) */
+.esq { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* a lista é o contêiner das linhas (o @container da etiqueta da reunião, mais abaixo) */
+.lst { flex: 1; min-height: 0; overflow-y: auto; padding: 2px var(--e-4) var(--e-4) var(--e-borda); container-type: inline-size; }
 .vazio { color: var(--mu); font-size: var(--f-14); margin: var(--e-1) 0; }
+/* um texto só para o leitor de tela (o "Carregando…" do esqueleto) */
+.so-leitor { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* "2 rodando · Pausar tudo" */
 .rd { display: flex; align-items: center; font-size: var(--f-12); color: var(--mu); margin-bottom: var(--e-2); }
@@ -163,16 +194,19 @@ svg { display: block; fill: currentColor; }
   width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; flex-shrink: 0;
   color: var(--mu); font-size: var(--f-14); opacity: 0; transition: opacity .15s, background .15s;
 }
-.gh:hover .ge, .gh .ge:focus-visible, .gh .ge[aria-expanded="true"] { opacity: 1; }
-/* rodada 21: o ⋯ do cartão do timer, à vista no hover (Editar, Mover para…) */
-.k .km, .kc .km {
+/* spec 025 (US 025.8): o ⋯ do grupo também com o foco do teclado dentro do cabeçalho (o Tab chega
+   nele; o foco do mouse, depois de dobrar, não acende) e, no toque, sempre à vista (o @media
+   (hover: none) depois dos Cartões) */
+.gh:hover .ge, .gh:has(:focus-visible) .ge, .gh .ge[aria-expanded="true"] { opacity: 1; }
+/* rodada 21: o ⋯ do cartão do timer (visão Cartões), à vista no hover (Editar, Mover para…) */
+.kc .km {
   width: 0; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; flex-shrink: 0; margin-left: auto;
   overflow: hidden; color: var(--mu); font-size: var(--f-14); opacity: 0; transition: opacity .15s, background .15s;
 }
 /* escondido, não ocupa lugar (o nome do timer usa a largura toda); no hover ou com o foco, aparece */
-.k:hover .km, .k:focus-within .km, .kc:hover .km, .kc:focus-within .km, .km[aria-expanded="true"] { width: 1.75rem; opacity: 1; }
-.k .km:hover, .kc .km:hover { background: var(--btn); color: var(--tx2); }
-.k .km + .pe, .kc .km + .pe { margin-left: 0; }
+.kc:hover .km, .kc:focus-within .km, .km[aria-expanded="true"] { width: 1.75rem; opacity: 1; }
+.kc .km:hover { background: var(--btn); color: var(--tx2); }
+.kc .km + .pe { margin-left: 0; }
 /* os menus do mover: o nome do espaço como título de cada parte */
 .menu-ajuda .menu-sec {
   display: flex; align-items: center; gap: var(--e-1); font-size: var(--f-12); font-weight: 650; color: var(--mu);
@@ -184,22 +218,31 @@ svg { display: block; fill: currentColor; }
 /* o ícone dos botões discretos de 28 px (⋯, ✎, ↺, ✕ e ×): o de 14, como nos mockups */
 .gh .ge .ico, .km .ico, .mi .ico, .dest .l .x .ico, .tour-x .ico, .faixa-topo .esconder .ico { width: var(--ic-14); height: var(--ic-14); }
 .gh .tt { margin-left: auto; color: var(--mu); padding-left: var(--e-2); flex-shrink: 0; }
+/* spec 025 (US 025.2): no Painel em lista, o cabeçalho do grupo no desenho mais leve do .gh do
+   mockup (menos respiro; o total no tom do nome) e, em "Todos", o quadradinho do espaço antes do
+   nome (o cabeçalho de espaço saiu da lista) */
+.gl { margin-bottom: 0; }
+.gl > .gh { gap: var(--e-2); margin: var(--e-2) 0 2px; padding: 0 var(--e-3) 0 var(--e-2); }
+.gl > .gh .tt { color: var(--tx2); }
+/* o ⋯ de 28 px não estica o cabeçalho (o alvo fica do mesmo tamanho; a lista começa mais alto) */
+.gl > .gh .ge { margin-block: -2px; }
+.gh .qd { width: .625rem; height: .625rem; border-radius: var(--r-xs); background: var(--e); flex-shrink: 0; }
 
-/* rodada 20: o grupo vazio, uma linha discreta no lugar do cartão tracejado "+ Novo timer" */
-.g-vazio { font-size: var(--f-14); color: var(--mu); padding: 2px 0 var(--e-1) var(--e-4); }
-.g-vazio button { font-size: var(--f-14); color: var(--tx2); padding: var(--e-1); border-radius: var(--r-sm); }
-.g-vazio button:hover { background: var(--btn); color: var(--tx); }
-
-/* rodada 20: as abas de espaço (Painel, Cartões e Linha do tempo) */
+/* rodada 20: as abas de espaço (Painel, Cartões e Linha do tempo). Spec 025: os espaços como
+   filtro (o .esps.forte do mockup da direção A): o quadradinho do espaço e, depois do nome, o total
+   do dia dele (que sai sem lugar, a classe sem-totais); a escolhida no fundo --pn2 */
 .abas { display: flex; flex-wrap: wrap; gap: var(--e-1); }
 .abas-topo:empty { display: none; }
 .aba {
-  display: inline-flex; align-items: center; gap: var(--e-1); font-size: var(--f-14); color: var(--mu); padding: var(--e-1) var(--e-3);
-  border-radius: var(--r-pill); border: 1px solid transparent; transition: background .15s, color .15s;
+  display: inline-flex; align-items: center; gap: .4375rem; min-height: 1.75rem; padding: 0 var(--e-3); border-radius: var(--r-pill);
+  font-size: var(--f-14); font-weight: 500; color: var(--tx3); white-space: nowrap; transition: background .15s, color .15s;
 }
-.aba i { width: 7px; height: 7px; border-radius: 50%; background: var(--e); }
+.aba i { width: .625rem; height: .625rem; border-radius: var(--r-xs); background: var(--e); flex-shrink: 0; }
 .aba:hover { color: var(--tx2); background: var(--btn); }
-.aba.on { color: var(--tx); background: var(--btn); border-color: color-mix(in srgb, var(--mu2) 70%, transparent); font-weight: 600; }
+.aba.on { background: var(--pn2); color: var(--tx); font-weight: 650; }
+.aba .ab-t { font-size: var(--f-14); color: var(--tx2); font-weight: 500; }
+.aba.on .ab-t { color: var(--tx); }
+.top.sem-totais .aba .ab-t { display: none; }
 /* "Todos": o nome de cada espaço acima dos grupos dele */
 .esp + .esp { margin-top: var(--e-1); }
 .esp-h {
@@ -213,54 +256,98 @@ svg { display: block; fill: currentColor; }
 .lt-esp i { width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--e); }
 .lt-vazio, .lt { margin-top: 0; }
 
-/* cartões */
+/* cartões (a visão Cartões) */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--e-2); }
-.k {
-  background: var(--pn); border: 1px solid var(--bd); border-radius: var(--r-lg); padding: var(--e-3) var(--e-3) var(--e-2);
-  display: flex; flex-direction: column; gap: var(--e-2); cursor: pointer;
-  transition: border-color .2s, background .2s, box-shadow .2s;
+/* spec 025 (US 025.2): o Painel em lista (o .ln do mockup da direção A; o .ln já é da linha do
+   tempo, por isso .kl), no lugar do cartão. Uma linha de 44 px por timer: o ponto na cor do timer, o
+   nome, uma etiqueta, o vão, o "desde ontem" (some abaixo de 900 px), as ações discretas, o tempo
+   numa coluna de largura fixa (os tempos ficam em coluna) e o ▶ redondo. Rodando, o fundo levemente
+   tingido com a cor do timer, o ponto com o anel e o número no tom forte (D04: a cor não se repete);
+   selecionada, o anel por dentro; zerada, o número fraco. O fundo troca com uma transição curta (D38:
+   a linha acendendo) */
+.kl {
+  display: flex; align-items: center; gap: var(--e-2); min-height: 2.75rem; padding: var(--e-1) var(--e-2) var(--e-1) var(--e-3);
+  border-radius: var(--r-md); cursor: pointer; transition: background-color .15s;
 }
-.k:hover { border-color: color-mix(in srgb, var(--mu2) 70%, var(--bd)); }
-.k .h { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); font-weight: 550; color: var(--tx2); white-space: nowrap; overflow: hidden; }
-.k .h .nm { overflow: hidden; text-overflow: ellipsis; }
-.k .h i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.k .r { display: flex; align-items: center; justify-content: space-between; }
-.k .tm { font-size: var(--f-16); color: var(--tx3); }
-.k .pl {
-  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center;
-  background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
+.kl:hover { background: var(--pn); }
+/* o anel de foco por dentro: a lista rola, e o de fora seria cortado na primeira e na última linha */
+.kl:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.kl .pt { width: .625rem; height: .625rem; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+.kl .nm { flex: 0 1 auto; min-width: 3.5em; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a etiqueta, no desenho das de hoje: a reunião, a situação e o ajuste (curto ao lado delas), numa
+   linha só (a linha tem 44 px), com o vão entre as peças; faltando lugar, corta com reticências. A
+   reunião encolhe primeiro e, com outra peça ao lado, a situação (o coral "esperando você", spec
+   017) nunca é a cortada; a reunião fica centrada como as outras (fora daqui ela vai no flex-start).
+   O respiro da reunião fica nas peças dela: espremida até o fim, ela some sem deixar um toco de
+   fundo, e o 👥 aceso nas ações segue dizendo que é reunião */
+.kl .kx { display: flex; align-items: center; gap: var(--e-1); flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.kl .kx > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+.kl .kx > .kreu { align-self: center; flex-shrink: 99; padding-inline: 0; }
+.kl .kx > .kreu > b { padding-left: var(--e-2); }
+.kl .kx > .kreu > span { padding-right: var(--e-2); }
+.kl .kx > .ksit:not(:only-child) { flex-shrink: 0; }
+/* com a lista estreita (a janela abaixo de uns 1000 px), a reunião ao lado da situação sai inteira, em
+   vez de ficar um toco cortado (o 👥 aceso nas ações diz que é reunião), e o "· " do começo da
+   situação sai com ela */
+@container (max-width: 38rem) {
+  .kl .kx > .kreu:has(+ .ksit) { display: none; }
+  .kl .kx > .kreu + .ksit > .mais:first-child { display: none; }
 }
-.k .pl .ico { width: var(--ic-14); height: var(--ic-14); }
-.k .pl:hover { background: var(--btn-h); }
-.k .pl:active, .fx .ctl button:active { transform: scale(.94); }
-.k.zero .tm { color: var(--mu); }
-.k.on { border-color: color-mix(in srgb, var(--c) 65%, transparent); box-shadow: 0 6px 18px color-mix(in srgb, var(--c) 12%, transparent); }
-.k.on .h { color: var(--tx); }
-.k.on .h i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
-.k.on .tm { color: var(--tx); }
-.k.on .pl, .k.on .pl:hover { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
-.k.sel { background: var(--pn2); }
-/* ■ encerrar ao lado do play: neutro, nunca na cor do timer (o play é o botão principal) */
-.k .bts { display: flex; align-items: center; gap: var(--e-1); }
-.k .pe, .kc .pe {
+.kl .kd { margin: 0; white-space: nowrap; flex-shrink: 0; }
+/* US 025.8: o ⋯, o 👥 e o ■ escondidos só pela opacidade, com o lugar dos três reservado (a coluna
+   do tempo não pula); à vista no hover, com o foco do teclado na linha ou num botão dela (o Tab
+   chega neles; o foco do mouse não acende: a linha clicada já fica selecionada), na linha que roda
+   ou está selecionada, com o menu dela aberto e sempre na tela de toque (o @media (hover: none)
+   depois dos Cartões). O ▶ fica sempre à vista */
+.kl .acs { display: flex; align-items: center; gap: 2px; flex-shrink: 0; min-width: calc(3 * 1.75rem + 4px); opacity: 0; transition: opacity .15s; }
+.kl:hover .acs, .kl:focus-visible .acs, .kl:has(:focus-visible) .acs, .kl.on .acs, .kl.sel .acs, .kl .acs:has([aria-expanded="true"]) { opacity: 1; }
+.kl .km, .kl .ka {
+  width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; flex-shrink: 0;
+  color: var(--tx2); transition: background .15s, color .15s;
+}
+.kl .ka .ico { width: var(--ic-14); height: var(--ic-14); }
+.kl .km:hover, .kl .ka:hover { background: var(--btn); color: var(--tx); }
+.kl .tm { min-width: 4.5rem; text-align: right; flex-shrink: 0; color: var(--tx2); }
+.kl .pl {
+  width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+  background: var(--btn); color: var(--tx2); transition: background .15s;
+}
+.kl .pl .ico { width: var(--ic-14); height: var(--ic-14); }
+.kl .pl:hover { background: var(--btn-h); }
+.kl.zero .tm { color: var(--mu); }
+.kl.on { background: color-mix(in srgb, var(--c) 9%, var(--bg)); }
+.kl.on .pt { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
+.kl.on .tm { color: var(--tx); }
+.kl.on .pl, .kl.on .pl:hover { background: var(--c); color: var(--c-sobre, var(--sobre-cor)); }
+.kl.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 24%, transparent); }
+@media (max-width: 900px) {
+  .kl .kd { display: none; }
+}
+/* ■ encerrar e 👥 no cartão (visão Cartões): neutros, nunca na cor do timer (o play é o principal) */
+.kc .pe {
   width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
   background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
 }
-.k .pe .ico, .kc .pe .ico { width: var(--ic-14); height: var(--ic-14); }
-.k .pe:hover, .kc .pe:hover { background: var(--btn-h); color: var(--tx); }
-.k .pe:active, .kc .pe:active { transform: scale(.94); }
+.kc .pe .ico { width: var(--ic-14); height: var(--ic-14); }
+.kc .pe:hover { background: var(--btn-h); color: var(--tx); }
+.kc .pe:active { transform: scale(.94); }
 /* nos controles do relógio a fileira é fixa: sem nada para encerrar, o ■ fica apagado */
 .ctl .enc:disabled, .ctl .enc:disabled:hover { opacity: .35; background: var(--btn); cursor: default; }
 .ctl .enc:disabled:active { transform: none; }
 
-/* linha do tempo de hoje */
-.tl {
-  position: relative; margin-top: var(--e-4); padding-top: var(--e-3); border-top: 1px solid var(--ln);
-  display: grid; grid-template-columns: var(--rotulo) minmax(0, 1fr); row-gap: var(--e-1); align-items: center;
-}
-/* a coluna dos nomes (em rem: segura texto) e a linha das horas, que o "agora" pula: na seção,
-   para a legenda (.tl-leg, fora da .tl) recuar o mesmo tanto */
-.lt-painel { --rotulo: 5.75rem; --hrs: 1.0625rem; }
+/* linha do tempo de hoje no Painel. Spec 025 (US 025.2, o .ltp do mockup): presa embaixo da lista,
+   fora da rolagem dela, com a borda em cima separando as duas. Aberta, a régua das horas presa no
+   alto da área (.tl-h) e até 5 timers com tempo hoje; com mais, a área rola por dentro (a rolagem
+   guardada) e a legenda fica embaixo, à vista; recolhida, só o cabeçalho. Desligada em Ajustes, a
+   seção não vem, e a lista ocupa a coluna inteira */
+/* a coluna dos nomes (em rem: segura texto) e a linha das horas: na seção, para a legenda (.tl-leg,
+   fora da .tl) recuar o mesmo tanto */
+.lt-painel { --rotulo: 5.75rem; --hrs: 1.0625rem; margin: 0; padding: var(--e-3) var(--e-4) var(--e-3) var(--e-borda); border-top: 1px solid var(--ln); }
+/* a área mostra até 5 linhas (a 760 px de altura, as 5); na janela baixa, menos (perto dos 560 px da
+   altura mínima, umas 2 e meia), e rola, para a lista acima, a tela principal, ficar com mais timers */
+.tl { max-height: min(calc(var(--hrs) + 5 * (1rem + var(--e-1))), calc(25vh - 4.375rem)); overflow-y: auto; overflow-x: hidden; }
+.tl-h { position: sticky; top: 0; z-index: 1; background: var(--bg); display: grid; grid-template-columns: var(--rotulo) minmax(0, 1fr); padding-bottom: var(--e-1); }
+.tl-g { position: relative; display: grid; grid-template-columns: var(--rotulo) minmax(0, 1fr); grid-auto-rows: 1rem; row-gap: var(--e-1); align-items: center; }
 .hrs { grid-column: 2; position: relative; height: var(--hrs); font-size: var(--f-12); color: var(--mu); }
 .hrs span { position: absolute; top: 0; }
 .hrs span + span { transform: translateX(-50%); }
@@ -269,15 +356,19 @@ svg { display: block; fill: currentColor; }
 .ln { position: relative; height: 10px; border-radius: var(--r-xs); background: var(--pn); }
 .ln b { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: var(--r-xs); background: var(--c); }
 .ln b.m { background: repeating-linear-gradient(135deg, var(--c) 0 3px, color-mix(in srgb, var(--c) 40%, var(--bg)) 3px 6px); }
+/* a linha do agora corre junto das linhas dos timers (dentro da .tl-g, que rola com elas) */
 .tl .nw {
-  position: absolute; top: calc(var(--e-3) + var(--hrs) + 2px); bottom: -3px; width: 1.5px; background: var(--agora); border-radius: var(--r-xs);
+  position: absolute; top: calc(-1 * var(--e-1)); bottom: 0; width: 1.5px; background: var(--agora); border-radius: var(--r-xs);
   left: calc(var(--rotulo) + (100% - var(--rotulo)) * var(--p));
 }
 
 /* ---- lado direito: timer selecionado ---- */
+/* o painel do timer é o contêiner do relógio (spec 025, o .det do mockup: o --f-relogio conta o cqw
+   da largura dele). A largura vem da coluna da grade (36%, no mínimo 16.25rem), não do conteúdo:
+   o inline-size não muda nada nela */
 .fx {
   border-left: 1px solid var(--ln); padding: var(--e-5) var(--e-borda); display: flex; flex-direction: column; min-width: 0;
-  overflow-y: auto;
+  overflow-y: auto; container-type: inline-size;
 }
 .fx .n { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-16); font-weight: 600; }
 .fx .n span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -301,6 +392,7 @@ svg { display: block; fill: currentColor; }
 .fx .ctl .ico { width: var(--ic-16); height: var(--ic-16); }
 .fx .ctl .big .ico { width: var(--ic-20); height: var(--ic-20); }
 .fx .ctl .big:hover { filter: brightness(1.08); }
+.fx .ctl button:active { transform: scale(.94); }
 
 .dest { margin-top: var(--e-5); display: flex; flex-direction: column; gap: var(--e-1); }
 .dest h5 { font-size: var(--f-12); font-weight: 500; color: var(--mu); margin-bottom: 2px; }
@@ -355,11 +447,18 @@ svg { display: block; fill: currentColor; }
 
 .kc .h .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kc .h i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-.kc .ds { font-size: var(--f-12); color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kc .r { display: flex; align-items: center; gap: var(--e-1); margin-top: var(--e-1); }
+.kc .ds { min-height: calc(var(--f-12) * 1.35); font-size: var(--f-12); color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kc .r { display: flex; align-items: center; gap: var(--e-1); margin-top: auto; padding-top: var(--e-1); }
 .kc .tm { font-size: var(--f-20); font-weight: 500; letter-spacing: -.02em; color: var(--tx3); margin-right: auto; }
 .kc .ac { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
 .kc:hover .ac, .kc:focus-within .ac { opacity: 1; }
+/* spec 025 (US 025.8): na tela de toque (sem hover), as ações sempre à vista: as da linha do Painel,
+   o ⋯ do grupo e, nos Cartões, o ↺ e o ✎ e o ⋯ (que escondido não ocupa lugar). Depois das regras
+   que as escondem, para ganhar delas */
+@media (hover: none) {
+  .kl .acs, .gh .ge, .kc .ac { opacity: 1; }
+  .kc .km { width: 1.75rem; opacity: 1; }
+}
 .kc .pl {
   width: 2.125rem; height: 2.125rem; border-radius: 50%; display: grid; place-items: center;
   background: var(--btn); color: var(--tx2); transition: background .15s, transform .1s;
@@ -413,7 +512,6 @@ svg { display: block; fill: currentColor; }
 .fm {
   padding: var(--e-5) var(--e-6) var(--e-5); display: flex; flex-direction: column; align-items: center; min-width: 0;
 }
-.fm > .vazio { margin-top: 2.5rem; }
 .ft { align-self: stretch; display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-16); font-weight: 600; min-width: 0; }
 .ft i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .ft .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -495,9 +593,50 @@ em.mao { flex-shrink: 0; padding: 1px var(--e-1); border-radius: var(--r-pill); 
 .lt-leg .ag { color: var(--sinal); }
 .lt-vazio { padding: var(--e-4) var(--e-5); }
 
+/* ---- spec 025 (US 025.5 e 025.6): a primeira pintura e os estados vazios, no desenho do #vazios do
+   mockup, com as medidas nos tokens ---- */
+/* o esqueleto da primeira pintura (D36; o .vz-sk do mockup): até o primeiro estado, parado (sem
+   brilho nem animação), no formato do Painel: a lista à esquerda e o lado do painel do timer */
+.esqueleto { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(16.25rem, 36%); }
+.esqueleto::after { content: ''; border-left: 1px solid var(--ln); }
+.vz-sk { display: grid; align-content: start; gap: var(--e-2); padding: var(--e-3) var(--e-4) var(--e-4) var(--e-borda); }
+.sk { height: 2.75rem; border-radius: var(--r-md); background: var(--pn2); }
+.sk.w60 { width: 60%; height: 1.25rem; }
+.sk.w40 { width: 40%; height: 1.25rem; }
+/* sem timer nenhum (Painel, Cartões e Foco) e o painel do timer sem seleção (D37): um bloco no meio
+   da área, com o logo em traço (o enfeite, no --mu), o título, a frase no --tx3 e os botões. A lista
+   e os Cartões viram coluna quando têm o bloco, para o margin: auto o pôr no meio (o .fm e o .fx já
+   são coluna) */
+.lst:has(> .vz), .kv:has(> .vz) { display: flex; flex-direction: column; }
+.vz { display: grid; justify-items: center; text-align: center; gap: var(--e-2); max-width: 24rem; margin: auto; padding: var(--e-5) 0; }
+.vz-i { width: 6rem; height: 3.5rem; color: var(--mu); margin-bottom: var(--e-2); }
+.vz > b { font-size: var(--f-16); font-weight: 650; color: var(--tx); }
+.vz > p, .vz-lt > p { margin: 0; font-size: var(--f-14); color: var(--tx3); text-wrap: pretty; }
+.vz-bts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e-2); margin-top: var(--e-2); }
+/* os botões do #vazios (o .bt do mockup): o principal cheio e neutro; o "liso" sem fundo até o hover */
+.vz .bt, .bt.vz-n {
+  display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-height: 2rem; padding: 0 var(--e-3); border-radius: var(--r-md);
+  font-size: var(--f-14); font-weight: 550; white-space: nowrap; transition: background-color .15s, color .15s;
+}
+.vz .bt .ico, .bt.vz-n .ico { width: var(--ic-14); height: var(--ic-14); }
+.vz .bt.pri { background: var(--acento); color: var(--ac-on); font-weight: 650; }
+.vz .bt.pri:hover { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
+.vz .bt.liso, .bt.vz-n { background: none; color: var(--tx3); font-weight: 450; }
+.vz .bt.liso:hover, .bt.vz-n:hover { background: var(--btn); color: var(--tx); }
+/* o grupo vazio (no lugar do "Grupo vazio · + Timer"): o botão tracejado logo abaixo do cabeçalho */
+.bt.vz-n { border: 1px dashed var(--bd); margin: 2px 0 var(--e-2) var(--e-2); }
+/* o painel do timer sem seleção: o círculo tracejado com o ponto */
+.vz-p { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; border: 2px dashed var(--bd); margin-bottom: var(--e-2); }
+.vz-p i { width: .625rem; height: .625rem; border-radius: 50%; background: var(--mu); }
+/* a linha do tempo sem nada contado hoje: a régua das horas de ponta a ponta e a faixa vazia */
+.vz-lt { display: grid; gap: var(--e-2); }
+.vz-r { display: grid; gap: var(--e-1); }
+.vz-r .hrs { grid-column: 1; }
+.vz-r .tr { height: 1.5rem; border-radius: var(--r-sm); background-color: var(--pn2); }
+
 /* Com um diálogo aberto por cima, o WebView2 desenha as bordas dos brilhos (as sombras que somem no
    transparente) como chuvisco branco. O fundo escurecido já os esconde: desliga. */
-body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .fm .why i) { box-shadow: none; }
+body:has(> .dlg-fundo) :is(.kl.on .pt, .kc.on, .fi.run i, .kc.on .h i, .fm .why i) { box-shadow: none; }
 
 /* quem pediu menos movimento ao Windows: sem transições */
 @media (prefers-reduced-motion: reduce) {
@@ -602,17 +741,34 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 .tour-balao button:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 
 /* as perguntas do núcleo na janela principal (rodada 12): a mesma do dock, numa faixa sob o topo;
-   neutra (spec 017, D05) */
+   neutra (spec 017, D05). Spec 025: numa linha, mais baixa (o .perg do mockup da direção A): o sino
+   no coral ("sua vez") num quadrado de 28 px, tingido como as etiquetas; o texto e a pasta; os
+   botões à direita */
 .pergunta-topo {
-  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding: var(--e-2) var(--e-borda); flex-shrink: 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding: .375rem var(--e-borda); flex-shrink: 0;
   border-bottom: 1px solid var(--ln); background: var(--pn2);
   font-size: var(--f-14); color: var(--tx);
 }
 .pergunta-topo[hidden] { display: none; }
-.pergunta-topo .ask-pasta { color: var(--mu); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* spec 025 (US 025.7): a troca de visão (só ela) entra com fade de 120 ms, sem saída; a pergunta
+   respondida sai com fade de 150 ms (visual: o clique e a pergunta seguinte já valeram). Só com
+   movimento permitido. */
+@media (prefers-reduced-motion: no-preference) {
+  .vis.entra { animation: vis-in .12s ease-out; }
+  .pergunta-topo.saindo { animation: pergunta-sai .15s ease-in forwards; pointer-events: none; }
+}
+@keyframes vis-in { from { opacity: 0 } }
+@keyframes pergunta-sai { to { opacity: 0 } }
+.pergunta-topo .pg-sino {
+  display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); flex-shrink: 0;
+  color: var(--sinal); background: color-mix(in srgb, var(--sinal) var(--chip), var(--pn));
+}
+.pergunta-topo .pg-txt { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--e-1) .625rem; min-width: 0; }
+.pergunta-topo .ask-t { font-weight: 650; }
+.pergunta-topo .ask-pasta { font-size: var(--f-12); color: var(--tx3); max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pergunta-topo .o { display: flex; flex-wrap: wrap; gap: var(--e-1); margin-left: auto; }
 .pergunta-topo .o button {
-  font: inherit; color: var(--tx2); background: var(--btn); border: 0; border-radius: var(--r-sm); padding: var(--e-1) var(--e-2); cursor: pointer;
+  font: inherit; color: var(--tx2); background: var(--btn); border: 0; border-radius: var(--r-sm); min-height: 1.75rem; padding: var(--e-1) var(--e-2); cursor: pointer;
   white-space: nowrap; max-width: 16.25rem; overflow: hidden; text-overflow: ellipsis;
 }
 .pergunta-topo .o button:hover { background: var(--btn-h); color: var(--tx); }
@@ -639,14 +795,11 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 .why:has(> .lembrete.esperando) { --s: var(--sinal); font-weight: 600; }
 .why:has(> .lembrete.segundo_plano), .why:has(> .encerrado) { --s: var(--tx3); }
 .why .lembrete.segundo_plano { font-style: italic; }
-/* a linha embaixo do nome no cartão do Painel: "reunião 0:42" e "ajuste +30 min" (rodada 12) */
-.k .kx { display: flex; flex-wrap: wrap; align-items: center; gap: 3px var(--e-1); min-width: 0; margin: -3px 0 -2px; }
-.k .kx .kreu { margin: 0; flex-shrink: 0; }
 
 /* ---- atividades (rodada 9) ---- */
 /* 👥 reunião manual: discreto, ao lado do ▶ (neutro como o ■); aceso na cor da Reunião */
 .reu .ico { width: var(--ic-14); height: var(--ic-14); }
-.reu.on, .reu.on:hover, .k .pe.reu.on, .kc .pe.reu.on, .ctl .rc.on, .ctl .rc.on:hover {
+.reu.on, .reu.on:hover, .kc .pe.reu.on, .ctl .rc.on, .ctl .rc.on:hover {
   background: var(--a, var(--sem-cor)); color: var(--a-sobre, var(--sobre-cor));
 }
 /* a divisão do dia por atividade, embaixo do motivo ("2h trabalho · 1h 10min reunião") */
@@ -668,14 +821,14 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 .kat i { min-width: 3px; }
 /* nos cartões, o 👥 fica no canto de cima, ao lado do nome (a fileira de baixo é do relógio, ■ e ▶);
    o tamanho e a cor dele apagado estão na rodada 10, logo abaixo */
-.k .h .reu, .kc .h .reu { margin-left: auto; }
-.k .h .reu:not(.on):hover, .kc .h .reu:not(.on):hover { background: var(--btn-h); color: var(--tx); }
+.kc .h .reu { margin-left: auto; }
+.kc .h .reu:not(.on):hover { background: var(--btn-h); color: var(--tx); }
 
 /* ---- rodada 10: o total da tarefa e as atividades no painel do timer ---- */
-/* 👥 do tamanho dos outros botões: nos cartões, o do ▶; nos controles, já é (o ícone é o deles) */
-.k .h .reu { width: 1.75rem; height: 1.75rem; }
+/* 👥 do tamanho dos outros botões: nos cartões, o do ▶; nos controles, já é (o ícone é o deles); na
+   linha do Painel, o das outras ações (spec 025, .kl .ka) */
 .kc .h .reu { width: 2.125rem; height: 2.125rem; }
-.k .h .reu:not(.on), .kc .h .reu:not(.on) { background: var(--btn); color: var(--tx2); }
+.kc .h .reu:not(.on) { background: var(--btn); color: var(--tx2); }
 .kc .pe.reu .ico { width: var(--ic-16); height: var(--ic-16); }
 /* cartão com a reunião rodando: "reunião 0:42", menor que o tempo principal (o total); neutra, como
    as outras etiquetas de estado (spec 017: a cor da Reunião fica no 👥 aceso e na linha do tempo) */
@@ -687,7 +840,6 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 }
 .kreu b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .kreu span { font-size: var(--f-12); }
-.k .kreu { margin: -3px 0 -2px; }
 /* as linhas por atividade, embaixo do relógio grande */
 .lats { align-self: stretch; display: flex; flex-direction: column; gap: var(--e-1); margin-top: var(--e-3); }
 .lat {

@@ -81,9 +81,12 @@ test('spec 018: os tokens de fonte, espaço e raio, com os valores da spec, num 
   assert.equal(TOKENS['--r-xs'], '.125rem');
   assert.equal(TOKENS['--e-borda'], '1.25rem');
   assert.equal(TOKENS['--e-dock'], '.375rem');
-  // o relógio do painel do timer é o da spec; o do Foco fica no tamanho de antes
-  assert.equal(TOKENS['--f-relogio'], 'clamp(2.5rem, 6vw, 3.5rem)');
+  // o relógio do painel do timer no Painel, menor que o total do dia (spec 025, revisão final, I2);
+  // o do Foco fica no tamanho de antes
+  assert.equal(TOKENS['--f-relogio'], 'clamp(2.25rem, 5cqw, 2.75rem)');
   assert.equal(TOKENS['--f-relogio-foco'], 'clamp(3.5rem, 8vw, 5.25rem)');
+  // spec 025 (US 025.1): o total do dia no topo, o .hero do mockup da direção A (40 px)
+  assert.equal(TOKENS['--f-total'], '2.5rem');
 });
 
 test('spec 018: nenhum token de fonte abaixo de 12 px (.75rem), nem o menor de um clamp', () => {
@@ -189,14 +192,15 @@ test('spec 018: todo border-radius vem dos tokens --r-* (ou 50% no círculo, 0, 
 const BOTOES_DE_ICONE = [
   ['app.css', '.ic', ['width', 'height']], // ? e ⚙ do cabeçalho
   ['app.css', '.gh .ge', ['width', 'height']], // ⋯ do grupo
-  ['app.css', '.k .km', ['height']], // ⋯ dos cartões
+  ['app.css', '.kc .km', ['height']], // ⋯ dos cartões
   ['app.css', '.km[aria-expanded="true"]', ['width']],
-  ['app.css', '.k .pl', ['width', 'height']],
   ['app.css', '.kc .pl', ['width', 'height']],
-  ['app.css', '.k .pe', ['width', 'height']],
   ['app.css', '.kc .pe', ['width', 'height']],
-  ['app.css', '.k .h .reu', ['width', 'height']],
   ['app.css', '.kc .h .reu', ['width', 'height']],
+  // spec 025: a linha do timer no Painel (era o cartão, .k): o ⋯, o 👥, o ■ e o ▶
+  ['app.css', '.kl .km', ['width', 'height']],
+  ['app.css', '.kl .ka', ['width', 'height']],
+  ['app.css', '.kl .pl', ['width', 'height']],
   ['app.css', '.mi', ['width', 'height']], // ✎ do timer
   ['app.css', '.dest .l .x', ['width', 'height']], // ✎ e ✕ das sessões
   ['app.css', '.lat .lp', ['width', 'height']], // ▶, ± e ↺ das atividades

@@ -31,9 +31,13 @@
   <!-- rodada 21: duas linhas. Em cima, o nome à esquerda e, à direita, ? e ⚙ e o total do dia (o
        maior texto); embaixo, separadas por uma linha fina, a navegação e as abas à esquerda e as
        ações à direita, com o "+ Novo" como botão principal. Spec 017 (US 017.4): os ícones são do
-       conjunto (js/icones.js); aqui fica só o lugar (`data-ic`), e o painel.js desenha na abertura. -->
+       conjunto (js/icones.js); aqui fica só o lugar (`data-ic`), e o painel.js desenha na abertura.
+       Spec 025 (US 025.1): a direção A ("Lista"): a linha 1 mais baixa, com o total grande; na
+       linha 2, os espaços com o total de cada um e o "Zerar todos" no ⋯. Nos Ajustes (a classe
+       `nos-ajustes`), uma linha só: o Voltar, o título e o "Salvo"; à direita, o ? e o ⚙. -->
   <header class="top">
     <div class="top-l1">
+      <div class="l1-ajustes"><button type="button" class="aj-voltar" id="bt-voltar" data-acao="voltar"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="voltar"></svg><span data-texto="voltarBt">Voltar</span></button><h2 class="aj-tit" data-texto="ajustesTitulo">Ajustes</h2><span class="aj-salvo" role="status" data-texto="salvo">Salvo</span></div>
       <div class="logo"><b aria-hidden="true"></b><span data-nome-app></span></div>
       <div class="l1-criar">
         <button class="novo principal" id="bt-novo" data-acao="novo-menu" title="Novo timer, grupo ou espaço (tecla N)" data-dica="novoDica" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="mais"></svg><span data-texto="novoRotulo">Novo</span></button>
@@ -57,7 +61,7 @@
       <div class="acoes">
         <span class="rodando-n" id="rodando" hidden><i class="pt-on" aria-hidden="true"></i><b class="rn mono"></b><span class="rt"></span></span>
         <button class="acao" id="bt-pausar-tudo" data-acao="pausar-tudo" title="Pausar tudo" data-dica="pausarTudoDica" hidden><span class="ai" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pausa"></svg></span><span class="rot" data-texto="pausarTudo">Pausar tudo</span></button>
-        <button class="acao" id="bt-zerar-todos" data-acao="zerar-todos" title="Zerar todos: o número de cada timer volta a 0:00 agora. Nada é apagado: o total do dia, a linha do tempo e o relatório ficam como estão" data-dica="zerarTodosDica"><span class="ai" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar"></svg></span><span class="rot" data-texto="zerarTodos">Zerar todos</span></button>
+        <button class="ic mais-topo" id="bt-mais-topo" data-acao="mais-topo" title="Mais ações" data-dica="maisAcoes" aria-label="Mais ações" data-rotulo="maisAcoes" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos"></svg></button>
       </div>
     </div>
   </header>
@@ -80,9 +84,15 @@
   </div>
 
   <main class="corpo">
-    <div class="vis v-painel" data-v="painel" hidden>
-      <div class="esq" data-rolagem="painel">
-        <div id="grupos"></div>
+    <!-- spec 025 (US 025.5, D36): até o primeiro estado do app, um esqueleto parado no formato da
+         lista do Painel (o .vz-sk do mockup), fora do leitor de tela, que ouve só o "Carregando…".
+         O painel.js tira o esqueleto no primeiro desenho, em qualquer visão -->
+    <div class="esqueleto" id="esqueleto"><div class="vz-sk" aria-hidden="true"><div class="sk w60"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk w40"></div><div class="sk"></div></div><span class="so-leitor" data-texto="carregando">Carregando…</span></div>
+    <!-- spec 025 (US 025.2): a coluna da esquerda em duas partes: a lista, que rola sozinha, e a
+         linha do tempo presa embaixo, fora da rolagem da lista -->
+    <div class="vis v-painel" id="v-painel" data-v="painel" hidden>
+      <div class="esq">
+        <div class="lst" id="grupos" data-rolagem="painel"></div>
         <div id="linha"></div>
       </div>
       <aside class="fx" id="foco" data-rolagem="painel-foco"></aside>

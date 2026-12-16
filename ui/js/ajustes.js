@@ -4,7 +4,7 @@
 // visão ou o dock). As gravações vão em fila, uma de cada vez.
 // Também mora aqui o "Conectar o Claude Code" (prévia exata → Conectar), usado no primeiro uso.
 import { chamar, iniciarComWindows } from './api.js';
-import { esc, cor } from './componentes.js';
+import { esc, cor, comSaibaMais, ocupar } from './componentes.js';
 import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco, corDoSeletor } from './editar.js';
 import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
@@ -93,7 +93,7 @@ export const htmlAjuda = (c) =>
   <button type="button" class="bt pri" data-aj="ver-tour">${TEXTOS.comoComecar}</button>
   <button type="button" class="bt" data-aj="tour-completo">${TEXTOS.tourCompleto}</button>
 </div>
-<small class="aj-dica">${TEXTOS.ajudaDica}</small>`;
+${comSaibaMais(`<small class="aj-dica">${TEXTOS.ajudaDica}</small>`, TEXTOS.ajudaDicaMais, 'ajuda')}`;
 
 /** O interruptor discreto do Sobre. */
 export const campoModoDev = (ligado) => `<label class="chk aj-dev">
@@ -106,6 +106,8 @@ export const corpoModoDev = () => TEXTOS.corpoModoDev.map((p) => `<p class="dlg-
 /** A seção Tempos (e o link dela) só aparece no modo desenvolvedor. */
 function mostrarTempos(ligado) {
   for (const el of raiz?.querySelectorAll('#aj-tempos, [data-aj="ir"][data-id="tempos"]') ?? []) el.hidden = !ligado;
+  // a seção que aparece ou some muda qual é a atual (spec 025, D24)
+  ondeEstou?.medir();
 }
 
 let raiz = null;
@@ -135,8 +137,9 @@ export async function esperarGravacoes() {
 let pendentes = 0;
 let salvoId = null;
 
+/** O "Salvo" perto do título, no topo da janela (spec 025: o título saiu da tela dos Ajustes). */
 function mostrarSalvo() {
-  const el = raiz?.querySelector('.aj-salvo');
+  const el = document.querySelector('.top .aj-salvo');
   if (!el) return;
   el.classList.add('on');
   clearTimeout(salvoId);
@@ -316,9 +319,15 @@ function removerHooks() {
 const radio = (nome, valor, rotulo, atual) =>
   `<label class="seg-op"><input type="radio" name="${nome}" value="${esc(valor)}"${String(atual) === String(valor) ? ' checked' : ''}><span>${rotulo}</span></label>`;
 
-const caixa = (nome, rotulo, dica, marcada, extra = '') => `<label class="chk">
+/** Uma caixa de marcar, com a dica e, com `mais`, o "Saiba mais" embaixo, fora do <label> (spec 025, D26). */
+const caixa = (nome, rotulo, dica, marcada, extra = '', mais = '') =>
+  comSaibaMais(
+    `<label class="chk">
   <input type="checkbox" name="${nome}"${marcada ? ' checked' : ''} ${extra}><span>${rotulo}${dica ? `<small>${dica}</small>` : ''}</span>
-</label>`;
+</label>`,
+    mais,
+    nome,
+  );
 
 /** "Ao fechar a janela" (`AO_FECHAR`): o que o X da janela principal faz. */
 export const campoAoFechar = (atual) => `<div class="campo"><span id="aj-ao-fechar">${TEXTOS.aoFecharRotulo}</span>
@@ -360,7 +369,7 @@ export const campoEspera = (c) =>
  */
 export const campoConversaNova = (atual) => `<div class="campo"><span id="aj-conversa-nova">${TEXTOS.conversaNovaRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-conversa-nova">${CONVERSA_NOVA.map(([v, r]) => radio('conversa_nova', v, r, atual ?? 'confirmar')).join('')}</div>
-<small>${TEXTOS.conversaNovaDica}</small></div>`;
+${comSaibaMais(`<small>${TEXTOS.conversaNovaDica}</small>`, TEXTOS.conversaNovaDicaMais, 'conversa_nova')}</div>`;
 
 /**
  * "Espaço no dock recolhido" (rodada 24): as três formas, cada uma com uma prévia pequena da linha
@@ -383,13 +392,13 @@ export function campoDockEspaco(atual) {
   );
   return `<div class="campo"><span id="aj-dock-espaco">${TEXTOS.dockEspacoRotulo}</span>
 <div class="seg seg-dkesp" role="radiogroup" aria-labelledby="aj-dock-espaco">${ops.join('')}</div>
-<small>${TEXTOS.dockEspacoDica}</small></div>`;
+${comSaibaMais(`<small>${TEXTOS.dockEspacoDica}</small>`, TEXTOS.dockEspacoDicaMais, 'dock_espaco')}</div>`;
 }
 
 /** "Dock" (`DOCK_MODO`): sempre à vista (o padrão) ou só quando houver uma pergunta (rodada 12). */
 export const campoDockModo = (atual) => `<div class="campo"><span id="aj-dock-modo">${TEXTOS.dockModoRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-dock-modo">${DOCK_MODO.map(([v, r]) => radio('dock_modo', v, r, atual ?? 'sempre')).join('')}</div>
-<small>${TEXTOS.dockModoDica}</small></div>`;
+${comSaibaMais(`<small>${TEXTOS.dockModoDica}</small>`, TEXTOS.dockModoDicaMais, 'dock_modo')}</div>`;
 
 /**
  * Os botões do dock recolhido (`dock_botoes`): um, em etapas, ou dois. Com o título à vista, como os
@@ -421,8 +430,9 @@ export const corpoRestaurar = (b) =>
   `<p class="dlg-p">${TEXTOS.restaurarTexto1(`<b>${esc(dataDoBackup(b.quando))}</b>`)}</p>
 <p class="dlg-p">${TEXTOS.restaurarTexto2}</p>`;
 
-const secao = (id, titulo, corpo, dica = '') =>
-  `<section class="aj-sec" id="aj-${id}" aria-labelledby="aj-${id}-t"><h3 id="aj-${id}-t">${titulo}</h3>${dica ? `<p class="aj-dica">${dica}</p>` : ''}${corpo}</section>`;
+/** Uma seção dos Ajustes: o título, a dica e, com `mais`, o "Saiba mais" (spec 025, D26). */
+const secao = (id, titulo, corpo, dica = '', mais = '') =>
+  `<section class="aj-sec" id="aj-${id}" aria-labelledby="aj-${id}-t"><h3 id="aj-${id}-t">${titulo}</h3>${dica ? comSaibaMais(`<p class="aj-dica">${dica}</p>`, mais, `secao-${id}`) : ''}${corpo}</section>`;
 
 /**
  * O estado do cartão do Claude Code (Ajustes → Conexões e "Conectar apps"): `h` = "desligado" |
@@ -472,7 +482,7 @@ export function htmlLeituraApp(l, diaInicio) {
   const [rotulo, classe] =
     e === 'ok' ? [TEXTOS.leituraAppOk, 'on'] : falhando ? [TEXTOS.leituraAppFalhando(quandoDaFalha(l.desde, diaInicio)), 'antigo'] : [TEXTOS.leituraAppSemUso, ''];
   return `<div class="aj-linha" data-leitura-app="${e}"><b>${TEXTOS.leituraApp}</b><span class="aj-estado ${classe}"><i></i>${esc(rotulo)}</span></div>${
-    falhando ? `<small class="aj-dica">${TEXTOS.leituraAppDica}</small>` : ''
+    falhando ? comSaibaMais(`<small class="aj-dica">${TEXTOS.leituraAppDica}</small>`, TEXTOS.leituraAppDicaMais, 'leitura_app') : ''
   }`;
 }
 
@@ -481,7 +491,7 @@ export function htmlLeituraApp(l, diaInicio) {
  * sempre sozinho" do dock liga) e a última vez que os hooks foram religados.
  */
 export function htmlReligar(c, diaInicio) {
-  return `${caixa('religar_hooks', TEXTOS.religarHooks, TEXTOS.religarHooksDica, Boolean(c?.religar_hooks))}
+  return `${caixa('religar_hooks', TEXTOS.religarHooks, TEXTOS.religarHooksDica, Boolean(c?.religar_hooks), '', TEXTOS.religarHooksDicaMais)}
 <small class="aj-dica" data-bloco="religados">${esc(ultimaVezDosHooks(c, diaInicio))}</small>`;
 }
 
@@ -496,8 +506,36 @@ function desenharLeituraApp() {
   const b = raiz?.querySelector('[data-bloco="leitura-app"]');
   const snap = lerSnap();
   if (!b || !snap) return;
-  const novo = htmlLeituraApp(snap.leitura_app, snap.dia_inicio);
-  if (b.innerHTML !== novo) b.innerHTML = novo;
+  redesenharBloco(b, htmlLeituraApp(snap.leitura_app, snap.dia_inicio));
+}
+
+/**
+ * O último HTML desenhado em cada bloco que se redesenha sozinho (a leitura do app a cada
+ * snapshot, o WSL a cada 10 s). A comparação é com ele, e não com o `innerHTML`: o "Saiba mais"
+ * aberto põe o `open` no <details>, o `innerHTML` muda, e o bloco se redesenharia fechado, com o
+ * foco do teclado caindo no body (spec 025, revisão da parte B1).
+ */
+const desenhados = new WeakMap();
+
+/** Põe `novo` no bloco `b` só se mudou desde o último desenho (`trocarHtml`). Devolve se trocou. */
+export function redesenharBloco(b, novo) {
+  if (desenhados.get(b) === novo) return false;
+  trocarHtml(b, novo);
+  desenhados.set(b, novo);
+  return true;
+}
+
+/**
+ * Troca o HTML do bloco `b` sem desfazer o que a pessoa fez nos "Saiba mais" dele (`data-mais`):
+ * os abertos continuam abertos, e o foco que estava num resumo volta para o mesmo resumo.
+ */
+export function trocarHtml(b, novo) {
+  const abertos = new Set([...b.querySelectorAll('details[data-mais][open]')].map((d) => d.dataset.mais));
+  const ativo = b.ownerDocument?.activeElement;
+  const focado = ativo?.matches?.('details[data-mais] > summary') && b.contains(ativo) ? ativo.parentElement.dataset.mais : null;
+  b.innerHTML = novo;
+  for (const d of b.querySelectorAll('details[data-mais]')) if (abertos.has(d.dataset.mais)) d.open = true;
+  if (focado) b.querySelector(`details[data-mais="${focado}"] > summary`)?.focus();
 }
 
 /** "21/11 14:05" (ou "Nov 21 14:05"): quando a conta foi vista por último. */
@@ -533,9 +571,10 @@ export function htmlContas(contas, espacos = []) {
  * distro no registro (`distros` vazio ou nulo: nada). Uma linha por distro, com o nome e o estado
  * ("ligada", "Claude Code não encontrado", "parada", "hook desatualizado") e o "Ligar" (abre a
  * prévia) ou o "Desligar". Na distro parada (0.6.1), o "Ligar" liga a distro só no clique
- * (`data-subir`); o Chronn nunca liga a distro sozinho.
+ * (`data-subir`); o Chronn nunca liga a distro sozinho. Nos Ajustes (`saibaMais`), a ajuda é a
+ * frase e o "Saiba mais" (spec 025, D26); no diálogo, a ajuda inteira, como as pastas dele.
  */
-export function htmlWsl(distros) {
+export function htmlWsl(distros, saibaMais = false) {
   // a leitura falhou (o WSL não respondeu): a seção diz isso (revisão M10); ainda sem leitura, ou
   // sem distros, nada
   if (distros === null) {
@@ -562,7 +601,11 @@ export function htmlWsl(distros) {
       return `<li data-wsl="${esc(d.nome)}"><span class="aj-n">${esc(d.nome)}</span><span class="aj-estado ${classe[d.estado] ?? ''}"><i></i>${esc(TEXTOS.wslEstado(d.estado))}</span><small></small>${deNovo}${botao}</li>`;
     })
     .join('');
-  return `<div class="aj-wsl"><h4 class="aj-sub">${esc(TEXTOS.wslTitulo)}</h4><ul class="aj-lista">${itens}</ul><small class="aj-dica">${esc(TEXTOS.wslAjuda)}</small></div>`;
+  return `<div class="aj-wsl"><h4 class="aj-sub">${esc(TEXTOS.wslTitulo)}</h4><ul class="aj-lista">${itens}</ul>${
+    saibaMais
+      ? comSaibaMais(`<small class="aj-dica">${esc(TEXTOS.wslAjuda)}</small>`, esc(TEXTOS.wslAjudaMais), 'wsl')
+      : `<small class="aj-dica">${esc(TEXTOS.wslAjuda)} ${esc(TEXTOS.wslAjudaMais)}</small>`
+  }</div>`;
 }
 
 /** As distros do WSL agora (`[]` sem nenhuma; nulo se não deu para ler). Nunca prende a tela: quem chama desenha a seção quando ela chega (revisão I2). */
@@ -579,15 +622,19 @@ export async function lerWsl() {
  * "Ligar" o Claude Code de uma distro: a prévia exata do `settings.json` de lá, como no Windows;
  * nada é gravado sem o clique. `subir` (0.6.1): a distro está parada, e o clique no "Ligar" a liga
  * para mostrar a prévia (e de novo no "Ligar" da prévia, se ela parou enquanto você lia). Resolve
- * `true` se ligou.
+ * `true` se ligou. `aoResponder`: chamado quando a prévia chega (ou falha), antes do diálogo (o
+ * "Ligar" ocupado dos Ajustes solta aí, e não gira atrás do diálogo; spec 025, D36).
  */
-export function ligarDistro(nome, subir = false) {
+export function ligarDistro(nome, subir = false, aoResponder = null) {
   // revisão M4: a subida pode levar uns segundos; um segundo clique não sobe a distro de novo
   if (subindo.has(nome)) return Promise.resolve(false);
   subindo.add(nome);
   return new Promise((ok) => {
     chamar('wsl_previa', { distro: nome, subir })
-      .finally(() => subindo.delete(nome))
+      .finally(() => {
+        subindo.delete(nome);
+        aoResponder?.();
+      })
       .then(({ previa, settings }) => {
         let copia = null;
         const cam = `<code class="aj-cam">${esc(settings)}</code>`;
@@ -597,6 +644,7 @@ export function ligarDistro(nome, subir = false) {
           corpo: `<p class="dlg-p">${TEXTOS.wslPreviaTexto(NOME_APP, cam)}</p>
 <details class="mais aj-ver-muda" open><summary>${TEXTOS.verOQueMuda}</summary><div class="mais-corpo"><pre class="aj-previa" tabindex="0" aria-label="${TEXTOS.previaRotulo}">${esc(previa)}</pre></div></details>`,
           enviar: TEXTOS.wslLigar,
+          aguardando: TEXTOS.wslLigando,
           async aoEnviar() {
             copia = await chamar('wsl_ligar', { distro: nome, subir });
           },
@@ -672,11 +720,11 @@ export const htmlPainel = (c) =>
 /** "Total do dia" (spec 003): a soma, o tempo real ou os dois, no topo, nos espaços e nos grupos. */
 export const campoTotalTopo = (atual) => `<div class="campo"><span id="aj-total-topo">${TEXTOS.totalTopoRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-total-topo">${TEXTOS.totalTopoOpcoes.map(([v, r]) => radio('total_topo', v, r, atual ?? 'os_dois')).join('')}</div>
-<small>${TEXTOS.totalTopoDica}</small></div>`;
+${comSaibaMais(`<small>${TEXTOS.totalTopoDica}</small>`, TEXTOS.totalTopoDicaMais, 'total_topo')}</div>`;
 
 /** A seção do ▶ (specs 003 e 009): vários ▶ ao mesmo tempo e o ▶ que para com o Claude. */
 export const htmlPlay = (c) =>
-  caixa('varios_play', TEXTOS.variosPlay, TEXTOS.variosPlayDica, Boolean(c?.varios_play)) +
+  caixa('varios_play', TEXTOS.variosPlay, TEXTOS.variosPlayDica, Boolean(c?.varios_play), '', TEXTOS.variosPlayDicaMais) +
   caixa('parar_play_claude', TEXTOS.playParaComClaude, TEXTOS.playParaComClaudeDica, Boolean(c?.parar_play_claude));
 
 /** O nome de um espaço vai até isto de letras (o núcleo confere também). */
@@ -761,7 +809,11 @@ export function htmlAtividades(snap) {
 <button type="button" class="bt" data-aj="nova-atividade">${TEXTOS.acrescentarAtividade}</button>`;
 }
 
-function html(snap) {
+/**
+ * Os Ajustes inteiros: a navegação, com a primeira seção marcada (o "onde estou" acompanha a
+ * rolagem depois; spec 025, D24), e as seções, cada ajuda longa numa frase com o "Saiba mais" (D26).
+ */
+export function htmlDosAjustes(snap) {
   const c = snap.config;
   const tempos = TEMPOS.map(
     ([k, rotulo, dica]) => `<label class="campo aj-tempo">
@@ -773,11 +825,9 @@ function html(snap) {
   const auto = dados.autostart;
   return `<div class="aj">
 <nav class="aj-nav" aria-label="${TEXTOS.secoesRotulo}">
-  <button type="button" class="aj-voltar" data-aj="voltar">${icone('voltar')}<span>${TEXTOS.voltarBt}</span></button>
-  ${SECOES.map(([id, t]) => `<a href="#aj-${id}" data-aj="ir" data-id="${id}">${t}</a>`).join('')}
+  ${SECOES.map(([id, t], i) => `<a href="#aj-${id}" data-aj="ir" data-id="${id}"${i === 0 ? ' aria-current="true"' : ''}>${t}</a>`).join('')}
 </nav>
 <div class="aj-corpo" data-rolagem="ajustes">
-  <header class="aj-topo"><h2>${TEXTOS.ajustesTitulo}</h2><span class="aj-salvo" role="status">${TEXTOS.salvo}</span></header>
   ${secao('idioma', TEXTOS.secoes.idioma, htmlIdioma(c.idioma, snap.idioma), TEXTOS.idiomaDica)}
   ${secao('aparencia', TEXTOS.secoes.aparencia, htmlAparencia(c.tema))}
   ${secao('painel', TEXTOS.painelTitulo, htmlPainel(c))}
@@ -786,10 +836,10 @@ function html(snap) {
     TEXTOS.secoes.dock,
     `${campoDockModo(c.dock_modo)}
 ${campoDockBotoes(c.dock_botoes)}
-${caixa('dock_situacao', TEXTOS.dockSituacao, TEXTOS.dockSituacaoDica, c.dock_situacao)}
+${caixa('dock_situacao', TEXTOS.dockSituacao, TEXTOS.dockSituacaoDica, c.dock_situacao, '', TEXTOS.dockSituacaoDicaMais)}
 ${campoDockEspaco(c.dock_espaco)}`,
   )}
-  ${secao('espera', TEXTOS.secoes.espera, campoEspera(c), TEXTOS.esperaSecaoDica)}
+  ${secao('espera', TEXTOS.secoes.espera, campoEspera(c), TEXTOS.esperaSecaoDica, TEXTOS.esperaSecaoDicaMais)}
   ${secao(
     'sistema',
     TEXTOS.secoes.sistema,
@@ -808,7 +858,7 @@ ${campoDockEspaco(c.dock_espaco)}`,
     TEXTOS.secoes.claude,
     `<div data-bloco="hooks">${htmlConexaoClaude(dados.hooks, dados.encontrado !== false, dados.info?.settings)}</div>
 <div data-bloco="leitura-app">${htmlLeituraApp(snap.leitura_app, snap.dia_inicio)}</div>
-<div data-bloco="wsl">${htmlWsl(dados.wsl)}</div>
+<div data-bloco="wsl">${htmlWsl(dados.wsl, true)}</div>
 ${htmlReligar(c, snap.dia_inicio)}
 <div data-bloco="contas">${htmlContas(snap.contas, snap.espacos)}</div>
 <label class="campo"><span>${TEXTOS.programasClaude}</span><textarea name="programas_claude" rows="4" spellcheck="false">${esc(c.programas_claude.join('\n'))}</textarea><small>${TEXTOS.programasClaudeDica}</small></label>`,
@@ -820,7 +870,7 @@ ${htmlReligar(c, snap.dia_inicio)}
     `<div class="aj-grade">
 <label class="campo aj-tempo"><span>${TEXTOS.corteDoDia}</span><div class="aj-un"><input type="text" name="corte" value="${esc(dados.info?.corte ?? '00:00')}" autocomplete="off" placeholder="HH:MM"><em>HH:MM</em></div><small>${TEXTOS.corteDica}</small><small class="aj-erro" data-erro="corte" hidden></small></label>
 </div>
-${caixa('zerar_na_virada', TEXTOS.zerarNaVirada, TEXTOS.zerarNaViradaDica, c.zerar_na_virada)}`,
+${caixa('zerar_na_virada', TEXTOS.zerarNaVirada, TEXTOS.zerarNaViradaDica, c.zerar_na_virada, '', TEXTOS.zerarNaViradaDicaMais)}`,
   )}
   ${secao('play', TEXTOS.secoes.play, htmlPlay(c))}
   ${secao('tempos', TEXTOS.secoes.tempos, `<p class="aj-risco" role="note">${AVISO_TEMPOS}</p><div class="aj-grade">${tempos}</div>`, TEXTOS.temposSecaoDica)}
@@ -835,6 +885,7 @@ ${caixa('zerar_na_virada', TEXTOS.zerarNaVirada, TEXTOS.zerarNaViradaDica, c.zer
     TEXTOS.secoes.atividades,
     `<div data-bloco="atividades">${htmlAtividades(snap)}</div>`,
     TEXTOS.atividadesSecaoDica,
+    TEXTOS.atividadesSecaoDicaMais,
   )}
   ${secao('grupos', TEXTOS.gruposERegras, `${campoConversaNova(c.conversa_nova)}<div data-bloco="grupos">${htmlGrupos(snap)}</div>`)}
   ${secao('arquivados', TEXTOS.secoes.arquivados, `<div data-bloco="arquivados">${htmlArquivados(dados.arquivados, snap.espacos ?? [])}</div>`, TEXTOS.arquivadosDica)}
@@ -918,8 +969,7 @@ async function atualizarWsl() {
   if (!dados) return;
   dados.wsl = wsl;
   const b = raiz?.querySelector('[data-bloco="wsl"]');
-  const novo = htmlWsl(wsl);
-  if (b && b.innerHTML !== novo) b.innerHTML = novo;
+  if (b) redesenharBloco(b, htmlWsl(wsl, true));
 }
 
 /** A cada quanto a seção do WSL é lida de novo com os Ajustes à vista (0.6.1). */
@@ -996,10 +1046,10 @@ function desenharGrupos() {
   const b = raiz?.querySelector('[data-bloco="grupos"]');
   const snap = lerSnap();
   if (!b || !snap) return;
-  // só redesenha se mudou (o foco do teclado fica onde está)
+  // só redesenha se mudou (o foco do teclado fica onde está, e o "Saiba mais" dos espaços também)
   const novo = htmlGrupos(snap);
   if (novo !== gruposDesenhados) {
-    b.innerHTML = novo;
+    trocarHtml(b, novo);
     gruposDesenhados = novo;
   }
 }
@@ -1038,6 +1088,7 @@ async function salvarAtividade(a, mudar) {
         titulo: TEXTOS.arquivarAtividade(esc(a.nome)),
         corpo: `<p class="dlg-p">${TEXTOS.arquivarAtividadeTexto(esc(msg), esc(sobra?.nome ?? TEXTOS.outraAtividade), esc(a.nome))}</p>`,
         enviar: TEXTOS.arquivar,
+        aguardando: TEXTOS.arquivando,
         perigo: true,
         async aoEnviar() {
           await chamar('editar_atividade', { atividade: nova, confirmar: true });
@@ -1092,6 +1143,7 @@ function confirmarApagarEspaco(id) {
     titulo: esc(TEXTOS.confirmarApagarEspaco(e.nome)),
     corpo: `<p class="dlg-p">${esc(textoAoApagar(lerSnap(), e))}</p>`,
     enviar: TEXTOS.apagar,
+    aguardando: TEXTOS.apagando,
     perigo: true,
     async aoEnviar() {
       await chamar('apagar_espaco', { id });
@@ -1117,6 +1169,111 @@ function novaAtividade() {
       await chamar('criar_atividade', { nome, cor: form.elements.cor.value });
     },
   });
+}
+
+// ---- "onde estou" (spec 025, D24) ----
+
+/**
+ * A seção atual dos Ajustes: a última cujo título já passou do terço de cima da área que rola; sem
+ * rolagem nenhuma, a primeira (o Idioma é curto: o título da Aparência já começa no terço de cima);
+ * rolada até o fim, a última. As escondidas não contam. `titulos`: `[{ id, topo, escondida }]`, na
+ * ordem da tela, com o `topo` do título medido do começo do conteúdo que rola; `rolagem`, `altura`
+ * e `total`: o scrollTop, o clientHeight e o scrollHeight da área. `clicada`: o item clicado na
+ * navegação, que fica marcado enquanto a rolagem suave anda. Sem seção à vista, nulo.
+ */
+export function secaoAtual({ titulos, rolagem = 0, altura = 0, total = 0, clicada = null }) {
+  const visiveis = titulos.filter((t) => !t.escondida);
+  if (!visiveis.length) return null;
+  if (clicada && visiveis.some((t) => t.id === clicada)) return clicada;
+  if (rolagem <= 0) return visiveis[0].id;
+  if (total > altura && rolagem + altura >= total - 1) return visiveis.at(-1).id;
+  const linha = rolagem + altura / 3;
+  return visiveis.reduce((atual, t) => (t.topo <= linha ? t.id : atual), visiveis[0].id);
+}
+
+/**
+ * Vai até a seção `id` dos Ajustes montados e a marca na navegação na hora, como o clique: a rolagem
+ * (suave no clique; seca na abertura numa seção, o `irPara` do painel.js) não tira a marca, e uma
+ * seção curta parada no topo não passa a marca para a seguinte.
+ */
+export function irParaSecao(id, suave = false) {
+  const sec = raiz?.querySelector(`#aj-${id}`);
+  if (!sec) return;
+  ondeEstou?.clicar(id);
+  sec.scrollIntoView({ block: 'start', ...(suave ? { behavior: 'smooth' } : {}) });
+}
+
+/** Marca o item `id` da navegação (`aria-current="true"`) e tira a marca dos outros: um só por vez. */
+export function marcarNaNav(links, id) {
+  for (const a of links) {
+    if (a.dataset.id === id) {
+      if (a.getAttribute('aria-current') !== 'true') a.setAttribute('aria-current', 'true');
+    } else if (a.hasAttribute('aria-current')) a.removeAttribute('aria-current');
+  }
+}
+
+/**
+ * O "onde estou" dos Ajustes montados agora: `medir()` pede a conta para o próximo quadro, e
+ * `clicar(id)` marca na hora o item clicado. Nulo fora dos Ajustes.
+ */
+let ondeEstou = null;
+
+/** Desliga o "onde estou" (antes de remontar os Ajustes). */
+function largarOndeEstou() {
+  ondeEstou?.desligar();
+}
+
+/**
+ * Liga o "onde estou" aos Ajustes montados em `el`: a rolagem do corpo pede a conta (uma por
+ * quadro, no máximo), e o item clicado fica marcado até a pessoa mexer na rolagem (a rolagem suave
+ * do clique não faz a marca pular de item em item). Ao sair dos Ajustes, o painel.js esvazia a
+ * visão: o corpo sai com os ouvintes, e um quadro já pedido vê isso e desliga.
+ */
+function ligarOndeEstou(el) {
+  largarOndeEstou();
+  const corpo = el.querySelector('.aj-corpo');
+  const nav = el.querySelector('.aj-nav');
+  if (!corpo || !nav) return;
+  const estado = { quadro: 0, clicada: null };
+  const links = () => nav.querySelectorAll('a[data-id]');
+  const medir = () => {
+    estado.quadro = 0;
+    if (raiz !== el || el.hidden || !corpo.isConnected) return vigia.desligar();
+    const base = corpo.getBoundingClientRect().top - corpo.scrollTop;
+    const titulos = [...corpo.querySelectorAll('.aj-sec')].map((s) => ({
+      id: s.id.replace(/^aj-/, ''),
+      topo: (s.querySelector('h3') ?? s).getBoundingClientRect().top - base,
+      escondida: s.hidden,
+    }));
+    marcarNaNav(links(), secaoAtual({ titulos, rolagem: corpo.scrollTop, altura: corpo.clientHeight, total: corpo.scrollHeight, clicada: estado.clicada }));
+  };
+  const aoRolar = () => {
+    if (!estado.quadro) estado.quadro = requestAnimationFrame(medir);
+  };
+  // a pessoa mexeu na rolagem (a roda, o toque, a barra, o teclado ou o foco que entra no corpo):
+  // a marca volta a seguir a rolagem
+  const soltar = () => {
+    if (estado.clicada === null) return;
+    estado.clicada = null;
+    aoRolar();
+  };
+  const vigia = {
+    medir: aoRolar,
+    clicar(id) {
+      estado.clicada = id;
+      marcarNaNav(links(), id);
+    },
+    desligar() {
+      corpo.removeEventListener('scroll', aoRolar);
+      for (const tipo of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'focusin']) corpo.removeEventListener(tipo, soltar);
+      cancelAnimationFrame(estado.quadro);
+      if (ondeEstou === vigia) ondeEstou = null;
+    },
+  };
+  corpo.addEventListener('scroll', aoRolar, { passive: true });
+  for (const tipo of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'focusin']) corpo.addEventListener(tipo, soltar, { passive: true });
+  ondeEstou = vigia;
+  medir();
 }
 
 // ---- eventos ----
@@ -1277,6 +1434,7 @@ function confirmarRestaurar(nome) {
     titulo: TEXTOS.restaurarBackupTitulo(esc(dataDoBackup(b.quando))),
     corpo: corpoRestaurar(b),
     enviar: TEXTOS.restaurar,
+    aguardando: TEXTOS.restaurando,
     perigo: true,
     async aoEnviar() {
       await esperarGravacoes();
@@ -1310,9 +1468,6 @@ async function aoClicar(ev) {
   if (!alvo || alvo.disabled) return;
   const id = Number(alvo.dataset.id);
   switch (alvo.dataset.aj) {
-    case 'voltar':
-      voltarFn();
-      break;
     case 'atu-verificar':
       await verificarAtualizacoes();
       break;
@@ -1324,7 +1479,8 @@ async function aoClicar(ev) {
       break;
     case 'ir': {
       ev.preventDefault();
-      raiz.querySelector(`#aj-${alvo.dataset.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // spec 025 (D24): o item clicado fica marcado na hora, e a rolagem suave não o tira
+      irParaSecao(alvo.dataset.id, true);
       break;
     }
     case 'ligar-claude': {
@@ -1349,18 +1505,18 @@ async function aoClicar(ev) {
       await removerHooks();
       await atualizarHooks();
       break;
-    case 'wsl-ligar':
-      // a distro parada leva uns segundos para subir: o botão diz isso e não aceita outro clique
-      if (alvo.dataset.subir === '1') {
-        alvo.disabled = true;
-        alvo.textContent = TEXTOS.wslLigando;
-      }
-      if (await ligarDistro(alvo.dataset.distro, alvo.dataset.subir === '1')) await atualizarWsl();
-      else if (alvo.isConnected) {
-        alvo.disabled = false;
-        alvo.textContent = TEXTOS.wslLigar;
+    case 'wsl-ligar': {
+      // a distro parada leva uns segundos para subir: o botão fica ocupado ("Ligando…", com o
+      // spinner; spec 025, D36) até a prévia chegar, e não aceita outro clique
+      const subir = alvo.dataset.subir === '1';
+      const soltar = subir ? ocupar(alvo, TEXTOS.wslLigando) : () => {};
+      try {
+        if (await ligarDistro(alvo.dataset.distro, subir, soltar)) await atualizarWsl();
+      } finally {
+        soltar();
       }
       break;
+    }
     case 'wsl-desligar':
       if (await desligarDistro(alvo.dataset.distro)) await atualizarWsl();
       break;
@@ -1371,8 +1527,8 @@ async function aoClicar(ev) {
         faixa(textoDoErro(e));
       }
       break;
-    case 'backup-agora':
-      alvo.disabled = true;
+    case 'backup-agora': {
+      const soltar = ocupar(alvo, TEXTOS.fazendoBackup);
       try {
         dados.backups = await chamar('backup_agora');
         desenharBackups();
@@ -1380,9 +1536,11 @@ async function aoClicar(ev) {
       } catch (e) {
         console.error('worktimer: backup_agora', e);
         faixa(textoDoErro(e));
-        alvo.disabled = false;
+      } finally {
+        soltar();
       }
       break;
+    }
     case 'backup-pasta':
       chamar('backups_abrir_pasta').catch((e) => faixa(textoDoErro(e)));
       break;
@@ -1400,6 +1558,7 @@ async function aoClicar(ev) {
         titulo: TEXTOS.apagarPerfilTitulo,
         corpo: `<p class="dlg-p">${TEXTOS.apagarPerfilTexto(NOME_APP, '<code class="aj-cam">--perfil teste</code>')}</p>`,
         enviar: TEXTOS.apagarEFechar,
+        aguardando: TEXTOS.apagando,
         perigo: true,
         aoEnviar: () => chamar('apagar_perfil_teste'),
       });
@@ -1458,23 +1617,25 @@ async function aoClicar(ev) {
   }
 }
 
-let voltarFn = () => {};
-
-/** Monta a tela em `el`. `voltar()` sai dos Ajustes. */
+/**
+ * Monta a tela em `el`. O Voltar, o título e o "Salvo" moram no topo da janela (spec 025), e o
+ * painel.js cuida do Voltar.
+ */
 export async function montarAjustes(el, opcoes) {
+  largarOndeEstou();
   raiz = el;
   lerSnap = opcoes.lerSnap;
-  voltarFn = opcoes.voltar;
   el.innerHTML = `<p class="vazio aj-carregando">${TEXTOS.carregando}</p>`;
   await carregar();
   const snap = lerSnap();
   if (raiz !== el || !snap || el.hidden) return;
-  el.innerHTML = html(snap);
+  el.innerHTML = htmlDosAjustes(snap);
   atualizarWsl();
   vigiarWsl(el);
   gruposDesenhados = htmlGrupos(snap);
   atividadesDesenhadas = htmlAtividades(snap);
   mostrarTempos(Boolean(snap.config.modo_dev));
+  ligarOndeEstou(el);
   if (!el.dataset.ligado) {
     el.dataset.ligado = '1';
     el.addEventListener('change', (ev) => {

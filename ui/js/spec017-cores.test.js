@@ -239,13 +239,14 @@ test('spec 017: a paleta dos timers é a nova, sem o coral e longe dele (ΔE CIE
 test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
   const coral = /var\(--(sinal|sinal-cheio|agora)\)/;
   // a lista exata: o "esperando você" (e o "+N esperando" do dock, e o número da aba do dock com
-  // algo esperando você, spec 038), a linha do agora (no Painel e na linha do tempo) e o "agora" da
-  // legenda
+  // algo esperando você, spec 038), a linha do agora (no Painel e na linha do tempo), o "agora" da
+  // legenda e o sino da pergunta na janela (spec 025: a pergunta é a sua vez)
   const usos = TODAS.filter((r) => r.arquivo !== 'tema.css' && coral.test(r.corpo)).flatMap((r) => seletores(r.sel).map((s) => `${r.arquivo} ${s}`));
   assert.deepEqual(usos.sort(), [
     'app.css .ksit.esperando',
     'app.css .lt-leg .ag',
     'app.css .lt-ln .nw',
+    'app.css .pergunta-topo .pg-sino',
     'app.css .s-esperando',
     'app.css .tl .nw',
     'app.css .why:has(> .lembrete.esperando)',
@@ -296,7 +297,7 @@ test('spec 017: as etiquetas de estado são neutras, no fundo tingido; só o "es
 test('spec 017 (D11): o --mu2 nunca é cor de texto', () => {
   for (const r of TODAS) assert.doesNotMatch(r.corpo, /(^|[;{\s])color:[^;]*--mu2/, `${r.arquivo}: ${r.sel}`);
   // as horas da linha do tempo e os zeros passam para o --mu
-  for (const sel of ['.hrs', '.lt-hrs', '.k.zero .tm', '.kc.zero .tm', '.lt-tt.zero', '.divat em']) assert.match(corpo('app.css', sel), /color: var\(--mu\);/, sel);
+  for (const sel of ['.hrs', '.lt-hrs', '.kl.zero .tm', '.kc.zero .tm', '.lt-tt.zero', '.divat em']) assert.match(corpo('app.css', sel), /color: var\(--mu\);/, sel);
   assert.match(corpo('dock.css', '.dx-at em'), /color: var\(--mu\);/);
 });
 
@@ -349,13 +350,13 @@ test('spec 017 (D15): o ícone do botão aceso sai do contraste com a cor, qualq
 
   // o CSS: todo botão aceso usa o ícone da cor dele (o --sobre-cor só como reserva)
   for (const [arquivo, sel, v] of [
-    ['app.css', '.k.on .pl, .k.on .pl:hover', 'c'],
+    ['app.css', '.kl.on .pl, .kl.on .pl:hover', 'c'],
     ['app.css', '.kc.on .pl, .kc.on .pl:hover', 'c'],
     ['app.css', '.fx .ctl .big, .fx .ctl .big:hover', 'c'],
     ['app.css', '.fm .ctl .big, .fm .ctl .big:hover', 'c'],
     ['app.css', '.lt-pl .pl.on, .lt-pl .pl.on:hover', 'c'],
     ['app.css', '.lat.on .lp, .lat.on .lp:hover', 'a'],
-    ['app.css', '.reu.on, .reu.on:hover, .k .pe.reu.on, .kc .pe.reu.on, .ctl .rc.on, .ctl .rc.on:hover', 'a'],
+    ['app.css', '.reu.on, .reu.on:hover, .kc .pe.reu.on, .ctl .rc.on, .ctl .rc.on:hover', 'a'],
     ['dock.css', '.dx-r.on .p', 'c'],
     ['dock.css', '.dx-r .p.reu.on, .dx-r.on .p.reu.on', 'a'],
   ]) {
@@ -382,8 +383,9 @@ test('spec 017 (D15): o ícone do botão aceso sai do contraste com a cor, qualq
 test('spec 017 (D34): o nome do timer no título vem em --tx, com o ponto; o número aceso é neutro', () => {
   assert.match(corpo('dialogo.css', '.dlg-cor'), /color: var\(--tx\); font-weight: 700;/);
   assert.match(corpo('dialogo.css', '.dlg-cor::before'), /border-radius: 50%;[^]*background: var\(--c\);/);
-  // o número do cartão aceso e o motivo são neutros (a cor fica no ponto e no botão)
-  assert.match(corpo('app.css', '.k.on .tm'), /color: var\(--tx\);/);
+  // o número aceso (na linha do Painel, spec 025, e no cartão) e o motivo são neutros (a cor fica no
+  // ponto e no botão)
+  assert.match(corpo('app.css', '.kl.on .tm'), /color: var\(--tx\);/);
   assert.match(corpo('app.css', '.kc.on .tm'), /color: var\(--tx\);/);
   assert.match(corpo('dock.css', '.dk .t'), /color: var\(--tx\);/);
 });

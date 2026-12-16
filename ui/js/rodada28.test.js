@@ -102,7 +102,8 @@ test('a lista de ligar em três faixas: deste espaço, sem conta e as de outro e
 
 test('a lista de ligar: a faixa recolhida "Outras contas (N) ›" abre no lugar, sem diálogo novo', () => {
   const ed = fonte('./editar.js');
-  assert.match(ed, /data-outras="1" aria-expanded="false"><span class="it-n">\$\{esc\(TEXTOS\.outrasContas\(faixas\[2\]\.length\)\)\} ›<\/span>/);
+  // uma opção da lista com busca (spec 025), sem o aria-expanded (a opção não o tem)
+  assert.match(ed, /data-outras="1"\$\{atributosDeOpcao\(\)\}><span class="it-n">\$\{esc\(TEXTOS\.outrasContas\(faixas\[2\]\.length\)\)\} ›<\/span>/);
   assert.match(ed, /if \(b\.dataset\.outras\) \{\n\s+outrasAbertas = true;\n\s+el\.innerHTML = itensDe\(\);/);
   assert.match(ed, /let outrasAbertas = false;/, 'a escolha vale só para esta lista');
   assert.equal(TEXTOS.outrasContas(3), 'Outras contas (3)');
@@ -171,12 +172,13 @@ test('Claude Code no WSL: só com distro; ligada com Desligar, parada sem botão
   assert.match(en, /Chronn reads the distro’s queue from Windows\./);
   // nos Ajustes e no diálogo de conectar
   const aj = fonte('./ajustes.js');
-  assert.match(aj, /<div data-bloco="wsl">\$\{htmlWsl\(dados\.wsl\)\}<\/div>/);
+  // spec 025 (D26): nos Ajustes, com o "Saiba mais" (o diálogo de conectar fica com a ajuda inteira)
+  assert.match(aj, /<div data-bloco="wsl">\$\{htmlWsl\(dados\.wsl, true\)\}<\/div>/);
   // revisão I2: nem o diálogo nem os Ajustes esperam o WSL
   assert.match(aj, /corpo: `\$\{corpoPrevia\(previa, settings, pastas, atualizar\)\}<div data-wsl-dialogo><\/div>`,/);
   assert.match(aj, /lerWsl\(\)\.then\(\(wsl\) => \{/);
   assert.doesNotMatch(aj, /Promise\.all(Settled)?\(\[[^\]]*lerWsl\(\)/);
-  assert.match(aj, /el\.innerHTML = html\(snap\);\n  atualizarWsl\(\);/);
+  assert.match(aj, /el\.innerHTML = htmlDosAjustes\(snap\);\n  atualizarWsl\(\);/);
 });
 
 test('rodada 28: as chaves novas existem e mudam nos dois idiomas', () => {

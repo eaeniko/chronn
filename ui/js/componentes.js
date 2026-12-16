@@ -1,9 +1,12 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 // Peças da interface. Cada função devolve HTML (texto); os cliques são tratados
 // por delegação em quem monta a tela, pelos atributos data-acao / data-timer / data-grupo.
+// A exceção é o `ocupar` (o botão ocupado, spec 025), que mexe no botão que recebe: mora aqui
+// porque é usado pelos diálogos e pelos Ajustes, que já importam este módulo.
 import { relogio, relogioGrande, curto, horaMin, msDoTimer, contasAcumuladas, hojeDesdeZerar, desdeTexto, desdeDeAntes, hojeDoNumero, totalDoGrupo, rotuloDeLink, rotuloDoDestino, textoDoAjuste, podeEncerrar, tempoPorAtividade, linhasDeAtividade, itensDoMenuZerar, trocarTexto, situacaoNaTela, etiquetaComposta, ehLembrete, SITUACAO, TRABALHO, REUNIAO, minusculas } from './formato.js';
 import { TEXTOS } from './textos.js';
-import { icone, iconeDoEstado } from './icones.js';
+import { icone, iconeDoEstado, LOGO_EM_TRACO } from './icones.js';
+import { NOME_APP } from './nome.js';
 
 export { msDoTimer, rotuloDeLink, rotuloDoDestino, podeEncerrar };
 
@@ -97,6 +100,21 @@ export function motivoNaTela(timer, agora) {
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+
+/**
+ * Uma ajuda longa dos Ajustes (spec 025, D26): `visivel` (a frase à vista, ou a caixa e o campo
+ * que a trazem) e, com `resto`, o "Saiba mais" fechado com o resto, no padrão do "Ver o que muda"
+ * (`details.mais`). O <details> fica fora do <label>: o clique no resumo não marca a caixa, e o
+ * resumo não entra no nome dela. `chave` (única na tela) vira o `data-mais` do <details> e o id da
+ * frase (o primeiro <small> ou <p> do `visivel`), que o resumo cita no `aria-describedby`: quem
+ * anda com Tab no leitor de tela ouve de que ajuda é cada "Saiba mais". Sem `resto`, só o
+ * `visivel`. Mora aqui porque o Sobre (atualizacao.js) também usa, sem importar os Ajustes.
+ */
+export const comSaibaMais = (visivel, resto, chave) => {
+  if (!resto) return visivel;
+  const id = `aj-mais-${chave}`;
+  return `<div class="aj-com-mais">${visivel.replace(/<(small|p)\b/, `<$1 id="${id}"`)}<details class="mais aj-mais" data-mais="${chave}"><summary aria-describedby="${id}">${TEXTOS.saibaMais}</summary><div class="mais-corpo"><p>${resto}</p></div></details></div>`;
+};
 
 /** A cor guardada é um hex (a única que entra no atributo style)? */
 export const ehCor = (c) => /^#[0-9a-f]{3,8}$/i.test(c ?? '');
@@ -243,9 +261,12 @@ export function dicaDoTempo(timer, agora, antes = '') {
   return [antes, d, hojeDoNumero(timer, agora)].filter(Boolean).join(', ');
 }
 
-/** US 003.3: "desde ontem 09:00" à vista no cartão quando o número traz dias de antes (vazio, some). */
-export const desdeNoCartao = (timer, agora) =>
-  `<div class="desde kd" data-desde-k="${timer.id}">${esc(desdeDeAntes(timer, agora, corteMin))}</div>`;
+/**
+ * US 003.3: "desde ontem 09:00" à vista na linha do timer do Painel quando o número traz dias de
+ * antes (vazio, some); anda com o relógio (`data-desde-k`).
+ */
+const desdeNaLinha = (timer, agora) =>
+  `<span class="desde kd" data-desde-k="${timer.id}">${esc(desdeDeAntes(timer, agora, corteMin))}</span>`;
 
 /** O atributo ` title="desde …"` do número do timer (nada sem zerar). */
 export function tituloDoTempo(timer, agora) {
@@ -343,38 +364,47 @@ export function marcaEncerrado(timer) {
 }
 
 /**
- * A marca de ajuste no cartão do Painel ("ajuste +30 min", com os motivos na dica), como na visão
- * Cartões: os ajustes de hoje que entram no número (rodada 12). `curta` ("+30 min"): ao lado da
- * etiqueta da reunião, onde não cabe o resto.
+ * A marca de ajuste na linha do timer do Painel ("ajuste +30 min", com os motivos na dica), como na
+ * visão Cartões: os ajustes de hoje que entram no número (rodada 12). `curta` ("+30 min"): ao lado
+ * da etiqueta da reunião ou da situação, onde não cabe o resto.
  */
-export function marcaAjusteCartao(timer, curta = false) {
+export function marcaAjusteDaLinha(timer, curta = false) {
   const a = ajusteDoTimer(hojeDesdeZerar(timer));
   return a ? `<em class="mao" title="${esc(a.dica)}">${esc(curta ? a.texto : TEXTOS.comAMao(a.texto))}</em>` : '';
 }
 
 /**
- * A linha embaixo do nome no cartão do Painel: a reunião rodando, a situação (rodada 13) e o
- * ajuste de hoje (vazia sem nenhum).
+ * A etiqueta da linha do timer no Painel (spec 025, US 025.2), juntando como o cartão de antes: a
+ * reunião rodando e a situação (rodada 13; com a reunião, só a segunda parte, como o "· esperando
+ * você"), as duas quando há as duas; o ajuste de hoje (rodada 12) inteiro quando está sozinho, curto
+ * ("+30 min") ao lado delas. Com mais de 18 letras, a segunda parte da situação vira o ícone dela;
+ * numa linha só, faltando lugar, a reunião encolhe primeiro e a situação nunca é a cortada (o CSS).
+ * Vazia sem nenhuma.
  */
-function linhaExtra(timer, agora) {
+function etiquetaDaLinha(timer, agora) {
   const reu = etiquetaReuniao(timer, agora);
-  // o cartão estreito: com mais de 18 letras, a segunda parte vira um ponto
   const sit = etiquetaSituacao(timer, agora, 18);
-  const aj = marcaAjusteCartao(timer, Boolean(reu || sit));
+  const aj = marcaAjusteDaLinha(timer, Boolean(reu || sit));
   return reu || sit || aj ? `<div class="kx">${reu}${sit}${aj}</div>` : '';
 }
 
-export function cartaoTimer(timer, agora, selecionado) {
+/**
+ * A linha de um timer no Painel (spec 025, US 025.2; o `.ln` do mockup da direção A, aqui `.kl`,
+ * porque o `.ln` é da linha do tempo), no lugar do cartão. Da esquerda para a direita: o ponto na
+ * cor do timer, o nome, uma etiqueta, o vão, o "desde ontem", as ações discretas (⋯, 👥 e ■; o CSS
+ * as esconde pela opacidade, com o lugar delas reservado, US 025.8), o tempo (que anda pelo
+ * `data-tempo`) e o ▶. A linha é o alvo de selecionar (`data-timer`, `tabindex`), como o cartão
+ * era; os botões fazem o que faziam nele.
+ */
+export function linhaTimer(timer, agora, selecionado) {
   const ms = msDoTimer(timer, agora);
-  const cls = ['k', timer.rodando && 'on', selecionado && 'sel', !timer.rodando && ms < 1000 && 'zero']
-    .filter(Boolean)
-    .join(' ');
-  return `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">
-  <div class="h"><i></i><span class="nm">${esc(timer.nome)}</span>${botaoMenuTimer(timer)}${botaoReuniao(timer, 'pe')}</div>
-  ${linhaExtra(timer, agora)}
-  <div class="r"><span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span><span class="bts">${botaoEncerrar(timer, 'pe')}${botaoPlay(timer, 'pl')}</span></div>
-  ${desdeNoCartao(timer, agora)}
-</div>`;
+  const cls = ['kl', timer.rodando && 'on', selecionado && 'sel', !timer.rodando && ms < 1000 && 'zero'].filter(Boolean).join(' ');
+  return (
+    `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">` +
+    `<i class="pt" aria-hidden="true"></i><span class="nm">${esc(timer.nome)}</span>${etiquetaDaLinha(timer, agora)}<span class="sp"></span>` +
+    `${desdeNaLinha(timer, agora)}<span class="acs">${botaoMenuTimer(timer)}${botaoReuniao(timer, 'ka')}${botaoEncerrar(timer, 'ka')}</span>` +
+    `<span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span>${botaoPlay(timer, 'pl')}</div>`
+  );
 }
 
 /**
@@ -394,7 +424,7 @@ export function comOAtual(ops, valor, rotuloFora) {
   return `<option value="${v}" selected>${esc(rotuloFora)}</option>${desmarcadas}`;
 }
 
-/** O ⋯ do cartão de um timer (rodada 21): Editar e "Mover para…". */
+/** O ⋯ de um timer, na linha do Painel e no cartão dos Cartões (rodada 21): Editar e "Mover para…". */
 export const botaoMenuTimer = (timer) =>
   `<button class="km" data-acao="menu-timer" data-timer="${timer.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(timer.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;
 
@@ -410,14 +440,72 @@ export const chaveGrupo = (grupo) =>
       : `sem-${grupo.espaco_id}`;
 
 /**
- * O grupo vazio (rodada 20; no lugar do cartão tracejado "+ Novo timer"): uma linha discreta,
- * "Grupo vazio · + Timer", que abre o "Novo timer" já nesse grupo.
+ * O grupo vazio (spec 025, D37; o `.vz-n` do #vazios do mockup; antes, a linha "Grupo vazio · +
+ * Timer"): um botão tracejado "+ Novo timer em <grupo>" logo abaixo do cabeçalho, que abre o "Novo
+ * timer" já nesse grupo e no espaço dele. No Painel e nos Cartões.
  */
 export const linhaGrupoVazio = (grupo) =>
-  `<div class="g-vazio">${esc(TEXTOS.grupoVazio)} · <button type="button" data-acao="novo-timer" data-grupo="${grupo.id ?? ''}" data-espaco="${grupo.espaco_id ?? 1}">${esc(TEXTOS.grupoVazioTimer)}</button></div>`;
+  `<button type="button" class="bt liso vz-n" data-acao="novo-timer" data-grupo="${grupo.id ?? ''}" data-espaco="${grupo.espaco_id ?? 1}">${icone('mais')}${esc(TEXTOS.novoTimerEm(grupo.nome))}</button>`;
 
-/** Sem timer nenhum (na tela ou na aba): o texto que aponta para o "+ Novo". */
-export const semTimerNenhum = () => `<p class="vazio">${esc(TEXTOS.nenhumTimer)}</p>`;
+/**
+ * Sem timer nenhum (spec 025, D37; o #vazios do mockup), no Painel, nos Cartões e no Foco, na tela
+ * toda ou numa aba de espaço sem nada: um bloco no meio da área, com o logo em traço, o título
+ * ("Nenhum timer em Pessoal" na aba do `espaco`), uma frase e dois botões: o "+ Novo timer" (na aba,
+ * nesse espaço; sem ela, o espaço pré-escolhido do "+ Novo") e o "Ver o tour" (o essencial).
+ */
+export function semTimerNenhum(espaco = null) {
+  const titulo = espaco ? TEXTOS.nenhumTimerEm(espaco.nome) : TEXTOS.nenhumTimerAinda;
+  return (
+    `<div class="vz">${LOGO_EM_TRACO}<b>${esc(titulo)}</b><p>${esc(TEXTOS.vazioTexto(NOME_APP))}</p><div class="vz-bts">` +
+    `<button type="button" class="bt pri" data-acao="novo-timer" data-grupo="" data-espaco="${espaco?.id ?? ''}">${icone('mais')}${esc(TEXTOS.tituloNovoTimer)}</button>` +
+    `<button type="button" class="bt liso" data-acao="ver-tour">${esc(TEXTOS.tourRotulo)}</button></div></div>`
+  );
+}
+
+/**
+ * O painel do timer, à direita do Painel, sem timer escolhido (spec 025, D37): o círculo tracejado
+ * com o ponto, "Escolha um timer" e para que ele serve, quando os `grupos` da aba têm timer para
+ * escolher. Sem timer nenhum (só grupos vazios, ou nenhum grupo), nada: os botões tracejados e o
+ * bloco "Nenhum timer ainda" da lista já dizem o que fazer.
+ */
+export const painelSemSelecao = (grupos) =>
+  grupos.some((g) => g.timers.length > 0)
+    ? `<div class="vz"><span class="vz-p" aria-hidden="true"><i></i></span><b>${esc(TEXTOS.escolhaUmTimer)}</b><p>${esc(TEXTOS.escolhaUmTimerTexto)}</p></div>`
+    : '';
+
+/** Depois de quanto tempo de espera o botão ocupado troca o rótulo (antes disso, só desliga: a ação rápida não pisca). */
+export const ESPERA_DO_ROTULO_MS = 150;
+
+/**
+ * O botão ocupado (spec 025, D36), o mesmo em todo lugar que chama o app e espera: o `botao` desliga
+ * na hora, com `aria-busy`, e, se a espera passar de 150 ms, o rótulo vira o `texto` de espera
+ * ("Salvando…") com um spinner de 1em antes (que gira só com movimento: o dialogo.css). A largura de
+ * antes fica como mínima, para os vizinhos não pularem. Devolve o "soltar", que põe o rótulo e o
+ * estado de antes (no sucesso e no erro; uma vez só; nada com o botão fora da tela). Um botão que já
+ * espera fica como está (um segundo clique), e o soltar devolvido não faz nada.
+ */
+export function ocupar(botao, texto) {
+  if (!botao || botao.getAttribute('aria-busy') === 'true') return () => {};
+  const antes = { html: botao.innerHTML, desligado: botao.disabled, largura: botao.style.minWidth };
+  botao.disabled = true;
+  botao.setAttribute('aria-busy', 'true');
+  const id = setTimeout(() => {
+    if (!botao.isConnected) return;
+    botao.style.minWidth = `${botao.offsetWidth}px`;
+    botao.innerHTML = `<span class="giro" aria-hidden="true"></span>${esc(texto)}`;
+  }, ESPERA_DO_ROTULO_MS);
+  let solto = false;
+  return () => {
+    if (solto) return;
+    solto = true;
+    clearTimeout(id);
+    if (!botao.isConnected) return;
+    botao.innerHTML = antes.html;
+    botao.disabled = antes.desligado;
+    botao.removeAttribute('aria-busy');
+    botao.style.minWidth = antes.largura;
+  };
+}
 
 /**
  * "2 rodando · Pausar tudo" no topo da coluna dos grupos; nada quando tudo está parado. `texto`:
@@ -431,9 +519,12 @@ export const barraRodando = (rodando, texto = TEXTOS.pausarTudo, espaco = null) 
 /**
  * Cabeçalho do grupo: abre/fecha, ✎ (menos no "Sem grupo") e o total do grupo: a soma dos números
  * dos timers dele (cada um desde o seu zerar), com o tempo real (a união) do mesmo período na dica.
+ * `espaco` (o Painel em "Todos", com abas; spec 025): o quadradinho na cor do espaço antes do nome,
+ * com o nome do espaço na dica e para o leitor de tela (o cabeçalho de espaço saiu da lista).
  */
-export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh') {
+export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh', espaco = null) {
   const chave = chaveGrupo(grupo);
+  const qd = espaco ? `<i class="qd" style="--e:${cor(espaco.cor)}" role="img" title="${esc(espaco.nome)}" aria-label="${esc(espaco.nome)}"></i>` : '';
   const total = totalDoGrupo(grupo.timers, agora, grupo.real_antes_ms ?? 0);
   const n = grupo.timers.length;
   const links = linksDoGrupo(grupo);
@@ -445,7 +536,7 @@ export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh') {
       : `<button class="ge" data-acao="menu-grupo" data-grupo="${grupo.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(grupo.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;
   return `<div class="${classe}">
     <button class="gd" data-acao="dobrar" data-grupo="${chave}" aria-expanded="${aberto}">
-      ${setaDeDobrar(aberto)}<b>${esc(grupo.nome)}</b>${selo ? `<span class="lk">${selo}</span>` : ''}
+      ${setaDeDobrar(aberto)}${qd}<b>${esc(grupo.nome)}</b>${selo ? `<span class="lk">${selo}</span>` : ''}
     </button>${editar}
     <span class="tt mono" data-total-grupo="${chave}" title="${esc(total.dica)}">${esc(total.texto)}</span>
   </div>`;
@@ -454,15 +545,25 @@ export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh') {
 /** A seta de abrir e fechar um grupo (ou a linha do tempo do Painel): para baixo aberta, para o lado fechada. */
 export const setaDeDobrar = (aberto) => `<span class="fd" aria-hidden="true">${icone(aberto ? 'seta' : 'setaDir')}</span>`;
 
-/** Seção do grupo; `cartao(timer)` desenha cada timer (padrão: o cartão do Painel). */
-export function secaoGrupo(grupo, agora, aberto, selecionado = null, cartao = null) {
-  const desenhar = cartao ?? ((t) => cartaoTimer(t, agora, t.id === selecionado));
+/** Seção do grupo na visão Cartões; `cartao(timer)` desenha cada timer, numa grade. */
+export function secaoGrupo(grupo, agora, aberto, cartao) {
   const vazio = !grupo.timers.length && grupo.id !== null;
-  const grade = !aberto ? '' : vazio ? linhaGrupoVazio(grupo) : `<div class="grid">${grupo.timers.map(desenhar).join('')}</div>`;
+  const grade = !aberto ? '' : vazio ? linhaGrupoVazio(grupo) : `<div class="grid">${grupo.timers.map(cartao).join('')}</div>`;
   return `<section class="grp${aberto ? '' : ' fechado'}">
   ${cabecalhoGrupo(grupo, agora, aberto)}
   ${grade}
 </section>`;
+}
+
+/**
+ * Um grupo no Painel em lista (spec 025, US 025.2): o cabeçalho de hoje (no desenho mais leve do
+ * `.gh` do mockup; com o quadradinho do `espaco`, se dado) e uma linha por timer, na ordem do
+ * snapshot; fechado, só o cabeçalho; vazio, o "+ Novo timer em <grupo>" (D37).
+ */
+export function grupoNaLista(grupo, agora, aberto, selecionado = null, espaco = null) {
+  const vazio = !grupo.timers.length && grupo.id !== null;
+  const linhas = !aberto ? '' : vazio ? linhaGrupoVazio(grupo) : grupo.timers.map((t) => linhaTimer(t, agora, t.id === selecionado)).join('');
+  return `<section class="grp gl${aberto ? '' : ' fechado'}">${cabecalhoGrupo(grupo, agora, aberto, 'gh', espaco)}${linhas}</section>`;
 }
 
 /**
@@ -598,6 +699,33 @@ export function textoDaPergunta(p) {
   }
   return `<div class="ask-t">${esc(p.texto)}</div>`;
 }
+
+/**
+ * A pergunta na faixa da janela principal, numa linha (spec 025, o `.perg` do mockup): o sino no
+ * coral num quadrado no começo, o texto e a pasta (como hoje) e, à direita, os botões. Vale para
+ * toda pergunta da faixa. `depois`: quantas mais esperam na fila ("+1 pergunta depois desta", junto
+ * do texto).
+ */
+export function htmlDaFaixaDaPergunta(p, depois = 0) {
+  const mais = depois ? `<small class="pg-mais">${TEXTOS.perguntasDepois(depois)}</small>` : '';
+  return `<span class="pg-sino" aria-hidden="true">${icone('sino')}</span><div class="pg-txt">${textoDaPergunta(p)}${mais}</div>${opcoesDaPergunta(p)}`;
+}
+
+/**
+ * Spec 025 (US 025.7): o que a faixa da pergunta faz quando o HTML muda. `'sai'`: a pergunta
+ * respondida era a única e some com fade (só com movimento permitido); `'troca'`: o desenho novo
+ * entra na hora (a pergunta seguinte, ou sem movimento).
+ */
+export const saidaDaPergunta = (antes, depois, comMovimento) => (comMovimento && antes && !depois ? 'sai' : 'troca');
+
+/**
+ * Para onde vai o foco do teclado quando a pergunta que o tinha muda (`acao`: o `saidaDaPergunta`;
+ * `depois`: o HTML novo). Só a pergunta seguinte, que entra na hora, recebe o foco; a que sai com
+ * fade (ou some sem ela) manda o foco ao botão das telas (nos Ajustes, onde ele está escondido, ao
+ * Voltar), nunca à que está saindo nem ao body.
+ */
+export const destinoDoFocoDaPergunta = (acao, depois, nosAjustes = false) =>
+  acao === 'troca' && depois ? 'pergunta' : nosAjustes ? 'voltar' : 'telas';
 
 // ---- a pergunta de sessão nova no dock (rodada 27, opção A) ----
 

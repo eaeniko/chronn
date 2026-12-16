@@ -92,9 +92,10 @@ test('rodada 17: os alvos que faltam ficam centralizados', async () => {
   // o ± só existe com um ajuste: sem ele na tela, o balão vai para o centro
   assert.equal(MINI_TOURS.linha[2].alvo, '#v-linha .mao');
   assert.deepEqual(ladoDoBalao(null, { w: 300, h: 150 }, { w: 1000, h: 700 }), { lado: 'centro', x: 350, y: 275 });
-  // o tour procura o alvo na tela e, sem ele (ou escondido), passa nulo
+  // o tour procura o alvo na tela e, sem ele (ou escondido), passa nulo (spec 025, revisão da B2:
+  // antes do nulo, a `reserva` do passo, se houver; o comportamento está no spec025.test.js)
   const tour = fonte('tour.js');
-  assert.match(tour, /function alvoNaTela\(passo\) \{\s*if \(!passo\.alvo\) return null;\s*const el = document\.querySelector\(passo\.alvo\);\s*if \(!el \|\| el\.closest\('\[hidden\]'\)/);
+  assert.match(tour, /export function alvoNaTela\(passo\) \{\s*for \(const sel of \[passo\.alvo, passo\.reserva\]\) \{\s*const el = sel \? document\.querySelector\(sel\) : null;\s*if \(!el \|\| el\.closest\('\[hidden\]'\)[^]*?\}\s*return null;\s*\}/);
 });
 
 test('revisão da rodada 17: o passo das pastas relê o Claude Code e se redesenha depois do "Ligar"', () => {

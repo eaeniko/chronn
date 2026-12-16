@@ -116,6 +116,7 @@ export async function arquivarTimer(snap, timerId, depois = () => {}) {
     titulo: esc(TEXTOS.arquivarTimerTitulo(t.nome)),
     corpo: `<p class="dlg-p">${esc(TEXTOS.arquivarTexto(horasDe(uso)))}</p>${htmlDestino(uso, opcoes)}`,
     enviar: TEXTOS.arquivar,
+    aguardando: TEXTOS.arquivando,
     aoMontar: ligarDestino,
     async aoEnviar(form) {
       await chamar('arquivar_timer', { timer_id: timerId, destino: destinoDoForm(form) });
@@ -138,6 +139,7 @@ export async function arquivarGrupo(snap, grupoId, depois = () => {}) {
     titulo: esc(TEXTOS.arquivarGrupoTitulo(g.nome)),
     corpo: `<p class="dlg-p">${esc(TEXTOS.arquivarGrupoTexto3(horasDe(uso)))}</p>${htmlDestino(uso, opcoes, true)}`,
     enviar: TEXTOS.arquivar,
+    aguardando: TEXTOS.arquivando,
     aoMontar: ligarDestino,
     async aoEnviar(form) {
       await chamar('arquivar_grupo', { grupo_id: grupoId, destino: destinoDoForm(form) });
@@ -202,6 +204,7 @@ ${semTimer ? `<p class="dlg-p">${semTimer}</p>` : ''}
 ${campoDoNome(timer.nome)}
 <small class="dlg-p">${esc(TEXTOS.backupAntesDeApagar)}</small>`,
     enviar: TEXTOS.apagarComHoras,
+    aguardando: TEXTOS.apagando,
     perigo: true,
     // os três botões numa linha só (Cancelar, Arquivar e Apagar)
     classe: 'dlg-apagar',
@@ -249,6 +252,7 @@ export async function apagarGrupo(grupo, { depois = () => {} } = {}) {
 </div>
 ${horas ? `<div data-nome hidden>${campoDoNome(grupo.nome)}<small class="dlg-p">${esc(TEXTOS.backupAntesDeApagar)}</small></div>` : ''}`,
     enviar: TEXTOS.apagar,
+    aguardando: TEXTOS.apagando,
     perigo: true,
     aoMontar(form) {
       const tudo = () => form.querySelector('input[name="modo"]:checked')?.value === 'tudo';

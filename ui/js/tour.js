@@ -53,8 +53,9 @@ const PASSO_DOCK = Object.defineProperty(passo('completo', 'dock', { alvo: null,
  * dock pisca neste passo (com o dock escondido, nada pisca; revisão).
  */
 export const PASSOS = [
-  passo('completo', 'cartao', { alvo: '#grupos .k' }),
-  passo('completo', 'etiquetas', { alvo: '#grupos .k .kx' }),
+  // spec 025: o cartão do Painel virou a linha do timer (.kl), com a etiqueta no .kx
+  passo('completo', 'cartao', { alvo: '#grupos .kl' }),
+  passo('completo', 'etiquetas', { alvo: '#grupos .kl .kx' }),
   passo('completo', 'hoje', { alvo: '#total-dia' }),
   // rodada 22: as telas foram para um menu ("Painel ▾"); o passo aponta para ele
   passoDe('telas', 'tourTelasTitulo', 'tourTelasTexto', { alvo: '#bt-telas' }),
@@ -62,7 +63,8 @@ export const PASSOS = [
   passo('completo', 'painel', { alvo: '#foco' }),
   PASSO_DOCK,
   passoDe('novo', 'tourNovoTitulo', 'tourNovoTexto', { alvo: '#bt-novo' }),
-  passo('completo', 'zerar', { alvo: '#bt-zerar-todos' }),
+  // spec 025: o "Zerar todos" foi para o ⋯ do fim da linha de baixo do topo
+  passo('completo', 'zerar', { alvo: '#bt-mais-topo' }),
   passo('completo', 'ajustes', { alvo: '#bt-ajustes' }),
 ];
 
@@ -72,8 +74,8 @@ export const PASSOS = [
  * está ligado.
  */
 export const PASSOS_ESSENCIAL = [
-  passo('essencial', 'cartao', { alvo: '#grupos .k' }),
-  passo('essencial', 'claude', { alvo: '#grupos .k .kx' }),
+  passo('essencial', 'cartao', { alvo: '#grupos .kl' }),
+  passo('essencial', 'claude', { alvo: '#grupos .kl .kx' }),
   passo('essencial', 'pastas', {
     alvo: '#perguntas',
     semClaude: {
@@ -119,7 +121,12 @@ export const MINI_TOURS = {
     passo('mini.painel', 'painel', { alvo: '#foco' }),
   ],
   foco: [passo('mini.foco', 'relogio', { alvo: '#v-foco .fm' }), passo('mini.foco', 'lista', { alvo: '#v-foco .fs' })],
-  cartoes: [passo('mini.cartoes', 'cartoes', { alvo: '#v-cartoes .k' }), passo('mini.cartoes', 'zoho', { alvo: '#v-cartoes .k .ds' })],
+  // o passo do card: a linha embaixo do nome; o cartão sem destino não tem essa linha (spec 025),
+  // e aí o passo aponta o nome do cartão (a `reserva`), em vez de ficar no meio da tela
+  cartoes: [
+    passo('mini.cartoes', 'cartoes', { alvo: '#v-cartoes .kc' }),
+    passo('mini.cartoes', 'zoho', { alvo: '#v-cartoes .kc .ds', reserva: '#v-cartoes .kc .h' }),
+  ],
   linha: [
     passo('mini.linha', 'trechos', { alvo: '#v-linha .lt-ln' }),
     passo('mini.linha', 'cores', { alvo: '#v-linha .lt-leg' }),
@@ -277,13 +284,18 @@ export function criarTour({ desenhar, gravar, piscarDock, semPiscar = false, pas
   return t;
 }
 
-/** A parte da tela do passo, se está à vista agora (sem ela, o passo vai para o centro). */
-function alvoNaTela(passo) {
-  if (!passo.alvo) return null;
-  const el = document.querySelector(passo.alvo);
-  if (!el || el.closest('[hidden]') || !el.childElementCount && !el.textContent.trim()) return null;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 ? el : null;
+/**
+ * A parte da tela do passo, se está à vista agora: o `alvo` ou, sem ele, a `reserva` do passo (sem
+ * os dois, o passo vai para o centro).
+ */
+export function alvoNaTela(passo) {
+  for (const sel of [passo.alvo, passo.reserva]) {
+    const el = sel ? document.querySelector(sel) : null;
+    if (!el || el.closest('[hidden]') || !el.childElementCount && !el.textContent.trim()) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return el;
+  }
+  return null;
 }
 
 let ativo = null;

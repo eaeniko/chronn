@@ -10,15 +10,21 @@
   color: var(--tx3); text-decoration: none; font-size: var(--f-14); padding: var(--e-2); border-radius: var(--r-sm); transition: background .15s, color .15s;
 }
 .aj-nav a:hover { background: var(--pn2); color: var(--tx); }
+/* spec 025 (D24): a seção em que você está, com fundo e peso (o .aj nav a[aria-current] do mockup) */
+.aj-nav a[aria-current="true"] { background: var(--pn2); color: var(--tx); font-weight: 650; }
 .aj-nav a:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
-.aj-voltar { display: inline-flex; align-items: center; gap: var(--e-1); align-self: flex-start; text-align: left; font-size: var(--f-14); color: var(--mu); padding: var(--e-1) var(--e-2) var(--e-3); }
+/* spec 025: o "← Voltar", o título e o "Salvo" moram no topo da janela (index.html; o lugar deles
+   no topo fica no app.css). O Voltar é o botão liso do mockup, com o texto alinhado ao do topo */
+.aj-voltar {
+  display: inline-flex; align-items: center; gap: .375rem; min-height: 2rem; padding: 0 var(--e-3); margin-left: calc(-1 * var(--e-3));
+  border-radius: var(--r-md); font-size: var(--f-14); color: var(--tx3); white-space: nowrap; transition: background .15s, color .15s;
+}
 .aj-voltar .ico { width: var(--ic-14); height: var(--ic-14); }
-.aj-voltar:hover { color: var(--tx2); }
+.aj-voltar:hover { background: var(--btn); color: var(--tx); }
+.aj-tit { margin: 0; font-size: var(--f-16); font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 
 .aj-corpo { overflow-y: auto; padding: var(--e-4) 1.75rem 40vh; user-select: text; }
 .aj-corpo > * { max-width: 42.5rem; }
-.aj-topo { display: flex; align-items: baseline; gap: var(--e-3); margin-bottom: var(--e-1); }
-.aj-topo h2 { margin: 0; font-size: var(--f-20); font-weight: 650; letter-spacing: -.015em; }
 .aj-salvo { font-size: var(--f-12); color: var(--mu); opacity: 0; transition: opacity .3s; }
 .aj-salvo.on { opacity: 1; }
 
@@ -26,11 +32,25 @@
 .aj-sec:last-child { border-bottom: 0; }
 .aj-sec h3 { margin: 0; font-size: var(--f-14); font-weight: 600; }
 .aj-sec h4 { margin: var(--e-1) 0 0; font-size: var(--f-12); font-weight: 500; color: var(--mu); text-transform: uppercase; letter-spacing: .06em; }
-.aj-dica { margin: calc(-1 * var(--e-1)) 0 0; font-size: var(--f-12); color: var(--mu); }
+.aj-dica { margin: calc(-1 * var(--e-1)) 0 0; font-size: var(--f-12); color: var(--tx3); }
+/* spec 025 (D26): a ajuda à vista no --tx3 (o .aj-l p do mockup), no tamanho de hoje: a das seções,
+   a dos campos e a das caixas */
+.aj .campo > small, .aj .chk > span > small, .aj-com-mais > small { color: var(--tx3); }
+/* a caixa apagada (a busca automática desligada, o "Não deu para ler o estado atual."): o rótulo e
+   a ajuda num tom só, o --tx3, que passa no contraste; nunca no --mu de 12 px */
+.aj .chk:has(input:disabled) { color: var(--tx3); }
+/* a ajuda longa: a frase e, colado embaixo, o "Saiba mais" (o details.mais do dialogo.css, sem a
+   linha em cima), com o resumo de 28 px de alvo; aberto, o resto na cor e no tamanho da frase */
+.aj-com-mais { display: flex; flex-direction: column; min-width: 0; }
+details.mais.aj-mais { border-top: 0; padding-top: 0; }
+details.mais.aj-mais > summary { align-items: center; min-height: 1.75rem; padding: 0; font-size: var(--f-12); }
+.aj-mais .mais-corpo { padding: 0 0 var(--e-1); }
+.aj-mais .mais-corpo p { margin: 0; font-size: var(--f-12); color: var(--tx3); }
+/* embaixo de uma caixa, alinhado ao texto dela (depois do quadradinho, o --chk, e do vão) */
+.aj-com-mais > .chk + .aj-mais { margin-left: calc(var(--chk) + var(--e-2)); }
 [data-bloco="grupos"] { display: flex; flex-direction: column; gap: var(--e-2); }
 [data-bloco="grupos"] h4 { margin: 0; }
 [data-bloco="grupos"] ul + h4 { margin-top: var(--e-2); }
-[data-bloco="grupos"] h4 + .aj-dica { margin: calc(-1 * var(--e-1)) 0 0; }
 
 /* os campos de dialogo.css valem aqui também */
 .aj .campo textarea, .dlg .campo textarea {
@@ -82,6 +102,8 @@
 .aj .bt.pri { background: var(--acento); color: var(--ac-on); }
 .aj .bt.pri:hover { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
 .aj .bt:disabled { opacity: .45; cursor: default; }
+/* o botão ocupado com o texto de espera à vista (spec 025, D36; o spinner mora no dialogo.css) */
+.aj .bt:disabled:has(> .giro) { opacity: 1; cursor: progress; }
 .aj .bt.mini { padding: var(--e-1) var(--e-2); font-size: var(--f-12); }
 /* o ↑ e o ↓ da ordem dos espaços: botões de ícone (spec 018, US 018.4) */
 .aj .bt.mini.ic-ord { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; }
@@ -141,8 +163,9 @@ code.aj-bloco { display: block; padding: var(--e-2); }
 }
 .aj-link:hover { text-decoration-color: currentColor; }
 .aj-assinatura { font-size: var(--f-12) !important; color: var(--mu) !important; user-select: all; }
-/* modo desenvolvedor: discreto, no fim do Sobre; a seção Tempos só aparece com ele */
-.aj-dev { margin-top: var(--e-3); font-size: var(--f-12); color: var(--mu); }
+/* modo desenvolvedor: discreto, no fim do Sobre; a seção Tempos só aparece com ele. Spec 025: o
+   rótulo e a dica num tom só, o --tx3 das ajudas, que passa no contraste (o --mu de 12 px não) */
+.aj-dev { margin-top: var(--e-3); font-size: var(--f-12); color: var(--tx3); }
 .aj-dev small { font-size: var(--f-12); }
 .aj-sec[hidden], .aj-nav a[hidden] { display: none; }
 .aj-carregando { padding: var(--e-borda) 1.75rem; }

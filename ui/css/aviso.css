@@ -15,6 +15,11 @@ body { font-family: var(--fonte); -webkit-font-smoothing: antialiased; user-sele
 }
 .faixa button:hover { background: var(--btn-h); }
 .faixa:not(:has(button)) { padding-right: var(--e-3); }
+/* spec 025 (US 025.7): a faixa entra de baixo, com fade e uma subida de 8 px; só com movimento */
+@media (prefers-reduced-motion: no-preference) {
+  #aviso .faixa { animation: aviso-in .18s ease-out; }
+}
+@keyframes aviso-in { from { opacity: 0; transform: translateY(8px) } }
 /* a dica do dock (rodada 16): o texto numa linha, os dois botões embaixo */
 .faixa.dupla { flex-wrap: wrap; max-width: 21.25rem; gap: var(--e-2) var(--e-1); padding: var(--e-2) var(--e-2) var(--e-2) var(--e-3); }
 .faixa.dupla span { flex-basis: 100%; padding-right: var(--e-1); }

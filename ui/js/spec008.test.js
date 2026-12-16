@@ -45,7 +45,7 @@ import {
   espacoEmTexto,
   abaDoDock,
   gruposDaAba,
-  htmlAbasDoDock,
+  htmlAbas,
   idDaAbaDoDock,
   ID_PAINEL_DO_DOCK,
   totalDoDock,
@@ -390,7 +390,7 @@ function desenhosDoDock(snap, agora) {
     esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
     pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto, marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
     // spec 038: as abas do dock e o total da aba
-    abaDoDock, gruposDaAba, htmlAbasDoDock, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
+    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
     // spec 038: a faixa "Recentes"
     recentesDoDock, naFaixa,
     desenhar: () => {},

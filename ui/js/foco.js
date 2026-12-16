@@ -43,9 +43,10 @@ function lista(snap, agora, fechados, selecionado) {
       return `<section class="fg${aberto ? '' : ' fechado'}">${cabecalhoGrupo({ ...g, nome: nomeDoGrupo(snap, g) }, agora, aberto, 'gh fgh')}${itens}</section>`;
     })
     .join('');
+  // sem grupo nenhum, a lista fica só com o total: o bloco "Nenhum timer ainda" vem no lugar do relógio
   return `<nav class="fs" data-rolagem="foco-lista" aria-label="${TEXTOS.timersRotulo}">
   <h4>${TEXTOS.hoje} · <span class="mono" data-total-dia title="${esc(total.dica)}">${esc(total.texto)}</span></h4>
-  ${grupos || semTimerNenhum()}
+  ${grupos}
 </nav>`;
 }
 
@@ -75,8 +76,9 @@ function trechos(timer, meiaNoite, agora) {
     .join('') + ajustes;
 }
 
+/** O lado direito: o relógio do timer escolhido; sem timer nenhum, o bloco do #vazios (spec 025, D37). */
 function principal(timer, grupo, meiaNoite, agora) {
-  if (!timer) return `<div class="fm"><p class="vazio">${TEXTOS.crieUmTimer}</p></div>`;
+  if (!timer) return `<div class="fm">${semTimerNenhum()}</div>`;
   const { hm, s } = relogioGrande(msDoTimer(timer, agora));
   const motivo = timer.rodando && timer.motivo ? `<i></i>${motivoNaTela(timer, agora)}` : textoLembrete(timer, agora) || marcaEncerrado(timer);
   const caminho = grupo && grupo.id !== null ? `<span class="pt">${esc(grupo.nome)}</span>` : '';

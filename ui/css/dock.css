@@ -23,6 +23,14 @@ svg { display: block; fill: currentColor; }
   50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--foco) 75%, transparent); }
 }
 .piscando .pilula, .piscando .exp { animation: piscar-borda 1.2s ease-in-out 8; }
+/* spec 025 (US 025.7): o expandido entra com fade (a janela muda de tamanho de uma vez); o recolher
+   é na hora. Só com movimento permitido. */
+@media (prefers-reduced-motion: no-preference) {
+  #dock.exp { animation: dock-in .15s ease-out; }
+  /* o piscar do tour no expandido segue valendo (a regra acima, mais específica que a de fora, o apagaria) */
+  .piscando #dock.exp { animation: dock-in .15s ease-out, piscar-borda 1.2s ease-in-out 8; }
+}
+@keyframes dock-in { from { opacity: 0 } }
 
 /* ---- recolhido ---- */
 .rec { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--e-1); }

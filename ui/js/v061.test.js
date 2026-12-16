@@ -136,16 +136,17 @@ test('0.6.1: a seção do WSL só é lida de novo com os Ajustes à vista, a cad
   assert.ok(!ajustesAVista({ ...el, hidden: true }, null, doc));
   assert.ok(!ajustesAVista(el, el, { visibilityState: 'hidden' }), 'a janela escondida');
   const aj = fonte('./ajustes.js');
-  assert.match(aj, /el\.innerHTML = html\(snap\);\n  atualizarWsl\(\);\n  vigiarWsl\(el\);/);
+  assert.match(aj, /el\.innerHTML = htmlDosAjustes\(snap\);\n  atualizarWsl\(\);\n  vigiarWsl\(el\);/);
   // com um diálogo aberto, espera; fora dos Ajustes, para
   assert.match(aj, /document\.querySelector\('\.dlg-fundo'\) \|\| subindo\.size\) return;/);
   assert.match(aj, /if \(raiz !== el \|\| el\.hidden \|\| el\.isConnected === false\) \{\n      clearInterval\(relerWsl\);/);
   // o "Ligar" da parada sobe a distro só no clique, na prévia e no Ligar da prévia
   assert.match(aj, /chamar\('wsl_previa', \{ distro: nome, subir \}\)/);
   assert.match(aj, /chamar\('wsl_ligar', \{ distro: nome, subir \}\)/);
-  // revisão M4: um segundo clique não sobe a distro de novo, e o botão diz "Ligando…"
+  // revisão M4: um segundo clique não sobe a distro de novo, e o botão diz "Ligando…" (spec 025,
+  // D36: pelo botão ocupado, com o spinner)
   assert.match(aj, /if \(subindo\.has\(nome\)\) return Promise\.resolve\(false\);/);
-  assert.match(aj, /alvo\.textContent = TEXTOS\.wslLigando;/);
+  assert.match(aj, /ocupar\(alvo, TEXTOS\.wslLigando\)/);
 });
 
 test('0.6.1: as chaves novas existem e mudam nos dois idiomas; o limite do WSL está escrito', () => {
@@ -154,8 +155,9 @@ test('0.6.1: as chaves novas existem e mudam nos dois idiomas; o limite do WSL e
     assert.notEqual(TEXTOS[k], em('en', () => TEXTOS[k]), k);
   }
   assert.notEqual(TEXTOS.wslLigarParada('Ubuntu'), em('en', () => TEXTOS.wslLigarParada('Ubuntu')));
-  assert.match(TEXTOS.wslAjuda, /Com a distro parada, os últimos eventos esperam na fila até ela rodar de novo\./);
-  assert.match(em('en', () => TEXTOS.wslAjuda), /the last events wait in its queue/);
+  // spec 025 (D26): essa parte da ajuda foi para o "Saiba mais"
+  assert.match(TEXTOS.wslAjudaMais, /Com a distro parada, os últimos eventos esperam na fila até ela rodar de novo\./);
+  assert.match(em('en', () => TEXTOS.wslAjudaMais), /the last events wait in its queue/);
 });
 
 test('0.6.1: a distro ligada cujos hooks saíram do settings.json pede "Ligar de novo"', async () => {

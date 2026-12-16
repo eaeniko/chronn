@@ -24,16 +24,19 @@ import {
   botaoMenuTimer,
   etiquetaSituacao,
 } from './componentes.js';
-import { gruposDaAba, secoesDaAba } from './espacos.js';
+import { gruposDaAba, secoesDaAba, espacoPorId } from './espacos.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
-/** Linha curta do destino no cartão (o selo do grupo já diz o card padrão por extenso). */
+/**
+ * Linha curta do destino no cartão (o selo do grupo já diz o card padrão por extenso); sem destino,
+ * nada (spec 025, a decisão de 16/12: como o D22 no painel do timer e no Foco, sem o "sem card ainda").
+ */
 function destinoCurto(timer, grupo) {
   if (timer.link_card) return TEXTOS.destinoCard(rotuloDoDestino(timer.link_card, timer.link_card_nome));
   const g = destinoDoGrupo(grupo);
   if (g) return g.tipo === 'card' ? TEXTOS.destinoCardPadrao(g.rotulo) : TEXTOS.destinoProjeto(g.rotulo);
-  return TEXTOS.semCardAinda;
+  return '';
 }
 
 function cartaoGrande(timer, grupo, agora, selecionado) {
@@ -43,10 +46,16 @@ function cartaoGrande(timer, grupo, agora, selecionado) {
     .join(' ');
   // o "auto": o timer ligou sozinho (a dica pelo motivo, que o núcleo manda como chave)
   const dicaAuto = timer.rodando ? TEXTOS.motivoAuto(timer.motivo) : null;
-  const auto = dicaAuto ? `<span class="au" title="${esc(dicaAuto)}">${TEXTOS.auto}</span> · ` : '';
+  const auto = dicaAuto ? `<span class="au" title="${esc(dicaAuto)}">${TEXTOS.auto}</span>` : '';
   // os ajustes de hoje que entram no número (os feitos depois do zerar)
   const aj = ajusteDoTimer(hojeDesdeZerar(timer));
-  const mao = aj ? `<span class="mao" title="${esc(aj.dica)}">${esc(TEXTOS.comAMao(aj.texto))}</span> · ` : '';
+  const mao = aj ? `<span class="mao" title="${esc(aj.dica)}">${esc(TEXTOS.comAMao(aj.texto))}</span>` : '';
+  // a linha de baixo do nome: a etiqueta, o "auto", o ajuste e o destino, com o " · " entre eles;
+  // sem nada disso, a linha não vem
+  const sit = etiquetaSituacao(timer, agora);
+  const resto = [auto, mao, esc(destinoCurto(timer, grupo))].filter(Boolean).join(' · ');
+  // a linha fica sempre (a altura do cartão não pula quando a situação aparece ou some); vazia, fora do leitor de tela
+  const linha = sit || resto ? `\n  <div class="ds">${sit}${resto}</div>` : '\n  <div class="ds" aria-hidden="true"></div>';
   // a fatia de cada atividade no número do timer, só com mais de uma (com a divisão na dica)
   const at = tempoPorAtividade(timer, atividadesAtuais(), agora);
   const faixa =
@@ -57,8 +66,7 @@ function cartaoGrande(timer, grupo, agora, selecionado) {
       : '';
   return `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">
   <div class="h"><i></i><span class="nm">${esc(timer.nome)}</span>${botaoMenuTimer(timer)}${botaoReuniao(timer, 'pe')}</div>
-  ${etiquetaReuniao(timer, agora)}
-  <div class="ds">${etiquetaSituacao(timer, agora)}${auto}${mao}${esc(destinoCurto(timer, grupo))}</div>
+  ${etiquetaReuniao(timer, agora)}${linha}
   <div class="r">
     <span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span>
     <span class="ac">
@@ -92,10 +100,10 @@ function barraDoDia(timers, agora) {
 export function visaoCartoes(snap, agora, fechados, selecionado, aba = null) {
   const grupos = gruposDaAba(snap, aba);
   const desenhar = (g) =>
-    secaoGrupo(g, agora, !fechados.has(chaveGrupo(g)), selecionado, (t) => cartaoGrande(t, g, agora, t.id === selecionado));
-  const corpo = grupos.length ? secoesDaAba(snap, aba, desenhar, agora) : semTimerNenhum();
+    secaoGrupo(g, agora, !fechados.has(chaveGrupo(g)), (t) => cartaoGrande(t, g, agora, t.id === selecionado));
+  const corpo = grupos.length ? secoesDaAba(snap, aba, desenhar, agora) : semTimerNenhum(aba === null ? null : espacoPorId(snap, aba));
   return `<div class="kv" data-rolagem="cartoes">
-  ${barraDoDia(grupos.flatMap((g) => g.timers), agora)}
+  ${grupos.length ? barraDoDia(grupos.flatMap((g) => g.timers), agora) : ''}
   ${corpo}
 </div>`;
 }

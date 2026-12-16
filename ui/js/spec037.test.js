@@ -26,9 +26,10 @@ const caixa = (h) => /<input type="checkbox" name="contar_copia"[^>]*>/.exec(h)?
 test('spec 037: a caixa "Contar esta cópia", logo depois da busca automática, com a dica', () => {
   const h = htmlAtualizacao({ ligada: true, contar: true, ultima: null, app: 'Chronn' });
   assert.equal(caixa(h), '<input type="checkbox" name="contar_copia" checked>');
+  // spec 025 (D26): a dica numa frase, com o resto no "Saiba mais", fora do <label>
   assert.match(
     h,
-    /<label class="chk">\s*<input type="checkbox" name="contar_copia" checked><span>Contar esta cópia \(anônimo\)<small>Uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio\. O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia\. Só com a busca automática ligada\.<\/small><\/span>\s*<\/label>/,
+    /<label class="chk">\s*<input type="checkbox" name="contar_copia" checked><span>Contar esta cópia \(anônimo\)<small id="aj-mais-contar_copia">Uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio\.<\/small><\/span>\s*<\/label><details class="mais aj-mais" data-mais="contar_copia"><summary aria-describedby="aj-mais-contar_copia">Saiba mais<\/summary><div class="mais-corpo"><p>O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia\. Só com a busca automática ligada\.<\/p><\/div><\/details>/,
   );
   // logo depois da caixa da busca automática, antes da data da última busca
   const auto = h.indexOf('name="atualizar_auto"');
@@ -46,7 +47,7 @@ test('spec 037: a caixa "Contar esta cópia", logo depois da busca automática, 
     const e = htmlAtualizacao({ ligada: true, contar: true, ultima: null, app: 'Chronn' });
     assert.match(
       e,
-      /name="contar_copia" checked><span>Count this copy \(anonymous\)<small>Once a week and on each new version, Chronn downloads an empty file from GitHub\. The download count tells how many copies are in use; nothing identifies you or this copy\. Only with automatic update checks on\.<\/small>/,
+      /name="contar_copia" checked><span>Count this copy \(anonymous\)<small id="aj-mais-contar_copia">Once a week and on each new version, Chronn downloads an empty file from GitHub\.<\/small><\/span>\s*<\/label><details class="mais aj-mais" data-mais="contar_copia"><summary aria-describedby="aj-mais-contar_copia">Learn more<\/summary><div class="mais-corpo"><p>The download count tells how many copies are in use; nothing identifies you or this copy\. Only with automatic update checks on\.<\/p>/,
     );
     assert.match(e, /Check for updates automatically<small>Once a day, when the app opens\. This check and the count below are the only things Chronn uses the internet for\.<\/small>/);
   });
@@ -57,16 +58,13 @@ test('spec 037: os textos novos, exatamente, nos dois idiomas', () => {
   const en = DICIONARIOS.en;
   assert.equal(pt.atualizarAutoDica('Chronn'), 'Uma vez por dia, ao abrir o app. A busca e a contagem abaixo são o único uso da internet do Chronn.');
   assert.equal(en.atualizarAutoDica('Chronn'), 'Once a day, when the app opens. This check and the count below are the only things Chronn uses the internet for.');
+  // spec 025 (D26): a dica longa da contagem numa frase (a chave de sempre) e o resto no "Saiba mais" (a …Mais)
   assert.equal(pt.contarCopia, 'Contar esta cópia (anônimo)');
   assert.equal(en.contarCopia, 'Count this copy (anonymous)');
-  assert.equal(
-    pt.contarCopiaDica('Chronn'),
-    'Uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio. O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.',
-  );
-  assert.equal(
-    en.contarCopiaDica('Chronn'),
-    'Once a week and on each new version, Chronn downloads an empty file from GitHub. The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.',
-  );
+  assert.equal(pt.contarCopiaDica('Chronn'), 'Uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio.');
+  assert.equal(pt.contarCopiaDicaMais, 'O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.');
+  assert.equal(en.contarCopiaDica('Chronn'), 'Once a week and on each new version, Chronn downloads an empty file from GitHub.');
+  assert.equal(en.contarCopiaDicaMais, 'The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.');
   assert.equal(
     pt.avisoContagem('Chronn'),
     'Novo: uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio, só para contar quantas cópias estão em uso. Nada identifica você nem esta cópia. Dá para desligar aqui ou em Ajustes → Sobre.',
@@ -128,7 +126,9 @@ test('spec 037 (ressalva 1): com o dock escondido, a faixa da janela principal t
 
 test('spec 037 (ressalva 3): a caixa apagada do Sobre parece apagada (o texto no tom fraco, sem a mãozinha)', () => {
   const css = readFileSync(new URL('../css/dialogo.css', import.meta.url), 'utf8');
-  assert.match(css, /^\.aj-atu \.chk:has\(input:disabled\) \{ color: var\(--mu\); cursor: default; \}$/m);
+  // a cor é a do ajustes.css (--tx3, legível); aqui só o cursor (revisão final da 025: sem o --mu de 12 px)
+  assert.match(css, /^\.aj-atu \.chk:has\(input:disabled\) \{ cursor: default; \}$/m);
+  assert.match(readFileSync(new URL('../css/ajustes.css', import.meta.url), 'utf8'), /^\.aj \.chk:has\(input:disabled\) \{ color: var\(--tx3\); \}$/m);
   // só no bloco de atualização do Sobre: a atividade padrão do editar timer e o "Iniciar com o
   // Windows" ficam como antes
   assert.doesNotMatch(css, /^\.chk:has\(/m);

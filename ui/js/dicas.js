@@ -14,7 +14,7 @@ const minutos = (s) => Math.max(1, Math.round((Number(s) || 600) / 60));
 export const DICAS = {
   claude_contando: {
     texto: () => TEXTOS.dicaClaudeContando,
-    alvo: (snap) => cartaoCom(snap, (t) => t.situacao === 'trabalhando'),
+    alvo: (snap) => linhaCom(snap, (t) => t.situacao === 'trabalhando'),
   },
   pergunta: {
     texto: () => TEXTOS.dicaPergunta,
@@ -22,7 +22,7 @@ export const DICAS = {
   },
   esperando: {
     texto: () => TEXTOS.dicaEsperando,
-    alvo: (snap) => cartaoCom(snap, (t) => t.situacao === 'esperando'),
+    alvo: (snap) => linhaCom(snap, (t) => t.situacao === 'esperando'),
   },
   inatividade: {
     texto: (snap) => TEXTOS.dicaInatividade(minutos(snap?.config?.inatividade_s)),
@@ -35,7 +35,8 @@ export const DICAS = {
   },
   zerar: {
     texto: () => TEXTOS.dicaZerarNaoApaga,
-    alvo: () => '#bt-zerar-todos',
+    // spec 025: o "Zerar todos" mora no ⋯ do topo
+    alvo: () => '#bt-mais-topo',
   },
   // spec 003: na primeira vez que a soma e o tempo real divergem no topo ("Os dois")
   total_dois: {
@@ -47,15 +48,15 @@ export const DICAS = {
   },
   manual_mais: {
     texto: () => TEXTOS.dicaManualMais,
-    alvo: (snap) => cartaoCom(snap, (t) => t.situacao === 'manual' && Boolean(t.situacao_claude)),
+    alvo: (snap) => linhaCom(snap, (t) => t.situacao === 'manual' && Boolean(t.situacao_claude)),
   },
 };
 
 const todosTimers = (snap) => (snap?.grupos ?? []).flatMap((g) => g.timers ?? []);
 
-function cartaoCom(snap, f) {
+function linhaCom(snap, f) {
   const t = todosTimers(snap).find(f);
-  return t ? `#grupos .k[data-timer="${t.id}"]` : null;
+  return t ? `#grupos .kl[data-timer="${t.id}"]` : null;
 }
 
 /**

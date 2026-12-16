@@ -22,6 +22,8 @@ const PT = {
   zerarTodos: 'Zerar todos',
   pausarTudo: 'Pausar tudo',
   daAba: (texto, espaco) => (espaco ? `${texto} (${espaco})` : texto),
+  /** O ⋯ do fim da linha de baixo do cabeçalho, com o "Zerar todos" (spec 025). */
+  maisAcoes: 'Mais ações',
   /** "2 rodando" na linha de baixo do cabeçalho (rodada 21). */
   rodando: (n) => `${n} rodando`,
   /** O texto ao lado do número (compacto, só o número fica; rodada 21). */
@@ -39,7 +41,8 @@ const PT = {
   rodandoFora: (n, onde) => `${n} rodando (${onde})`,
   rodandoEm: (k, espaco) => `${k} em ${espaco}`,
   /** A lista de uma aba de espaço sem timer. */
-  nenhumTimerEm: (espaco) => `Nenhum timer em ${espaco}.`,
+  /** Sem o ponto: o título do estado vazio numa aba (spec 025); o dock, que usa como frase, põe o ponto. */
+  nenhumTimerEm: (espaco) => `Nenhum timer em ${espaco}`,
   /** A primeira linha da dica do total do dock numa aba de espaço: o escopo. */
   soOEspaco: (espaco) => `Só ${espaco}`,
   /** O cabeçalho da faixa com os timers usados por último, no topo da lista do dock expandido. */
@@ -52,7 +55,8 @@ const PT = {
   // ---- Ajustes → Painel e a seção da linha do tempo no Painel (rodada 21) ----
   painelTitulo: 'Painel',
   linhaDoTempo: 'Linha do tempo',
-  nadaContadoHoje: 'Nada contado hoje',
+  /** A linha do tempo do Painel sem nada contado hoje (spec 025, D37): embaixo da régua vazia. */
+  linhaVazia: 'Nada contado hoje. O tempo aparece aqui quando um timer roda.',
   mostrarLinhaNoPainel: 'Mostrar a linha do tempo no Painel',
   mostrarLinhaNoPainelDica: 'A linha de hoje, por timer, no fim do Painel. A tela “Linha do tempo” fica como está.',
   totalTopoRotulo: 'Total do dia',
@@ -61,13 +65,14 @@ const PT = {
     ['soma', 'Soma dos timers (a lançar)'],
     ['real', 'Tempo real (sem contar em dobro)'],
   ],
-  totalTopoDica:
-    'Vale no topo, nos espaços e nos grupos. A soma é o que você lança; o tempo real conta uma vez só a hora em que dois timers (ou duas atividades) rodaram juntos. Com “Os dois”, o tempo real aparece ao lado quando é diferente.',
+  totalTopoDica: 'Vale no topo, nos espaços e nos grupos.',
+  totalTopoDicaMais:
+    'A soma é o que você lança; o tempo real conta uma vez só a hora em que dois timers (ou duas atividades) rodaram juntos. Com “Os dois”, o tempo real aparece ao lado quando é diferente.',
   dicaTotalDois:
     'A soma dos timers é o que você lança. O “real” ao lado conta uma vez só a hora em que dois timers (ou duas atividades) rodaram juntos: o Claude num e você noutro, por exemplo.',
   variosPlay: 'Vários ▶ ao mesmo tempo',
-  variosPlayDica:
-    'Desligado (o padrão), o ▶ num timer pausa o ▶ dos outros, para nenhum ▶ esquecido contar em dobro. O Claude e a sua leitura seguem contando em cada timer.',
+  variosPlayDica: 'Desligado (o padrão), o ▶ num timer pausa o ▶ dos outros, para nenhum ▶ esquecido contar em dobro.',
+  variosPlayDicaMais: 'O Claude e a sua leitura seguem contando em cada timer.',
   playParaComClaude: 'Parar o ▶ quando o Claude termina e você sai da sessão',
   playParaComClaudeDica:
     'Só no timer da sessão, e não na reunião. Desligado (o padrão), o ▶ é seu: para no ⏸, no ■ ou depois do tempo sem mouse e teclado.',
@@ -118,9 +123,14 @@ const PT = {
   novoTimer: 'Timer',
   novoGrupo: 'Grupo',
   novoEspaco: 'Espaço',
-  grupoVazio: 'Grupo vazio',
-  grupoVazioTimer: '+ Timer',
-  nenhumTimer: 'Nenhum timer ainda. Use o “+ Novo” no topo.',
+  // ---- os estados vazios (spec 025, D37) ----
+  /** O botão tracejado do grupo vazio (com o + do conjunto antes). */
+  novoTimerEm: (grupo) => `Novo timer em ${grupo}`,
+  /** Sem timer nenhum (Painel, Cartões e Foco): a frase embaixo do título (o `nenhumTimerAinda` ou o `nenhumTimerEm`). */
+  vazioTexto: (app) => `Crie o primeiro e dê play. O ${app} também conta sozinho quando o Claude Code trabalha numa pasta ligada a um timer.`,
+  /** O painel do timer sem timer escolhido. */
+  escolhaUmTimer: 'Escolha um timer',
+  escolhaUmTimerTexto: 'Clique num timer da lista para ver as atividades e as sessões do Claude ligadas a ele.',
   // ---- diálogos dos espaços ----
   tituloNovoEspaco: 'Novo espaço',
   tituloEditarEspaco: 'Editar espaço',
@@ -249,8 +259,8 @@ const PT = {
   contasAjuda: 'O Chronn guarda só um resumo do id da conta, nunca o id.',
   // rodada 28: o Claude Code no WSL
   wslTitulo: 'Claude Code no WSL',
-  wslAjuda:
-    'O Chronn lê a fila da distro pelo Windows. Nada no Linux precisa rodar programas do Windows. Com a distro parada, os últimos eventos esperam na fila até ela rodar de novo.',
+  wslAjuda: 'O Chronn lê a fila da distro pelo Windows.',
+  wslAjudaMais: 'Nada no Linux precisa rodar programas do Windows. Com a distro parada, os últimos eventos esperam na fila até ela rodar de novo.',
   wslEstado: (k) =>
     ({
       ligada: 'ligada',
@@ -372,21 +382,20 @@ const PT = {
   destinoCard: (r) => `card: ${r}`,
   destinoCardPadrao: (r) => `card padrão: ${r}`,
   destinoProjeto: (r) => `projeto: ${r}`,
-  semCardAinda: 'sem card ainda',
   /** A origem do trecho na lista do Foco. */
   origemFoco: (k) => ({ claude: 'Claude trabalhando', leitura: 'Você lendo', manual: 'Você deu ▶' })[k] ?? null,
   timersRotulo: 'Timers',
   hoje: 'Hoje',
   ajuste: 'ajuste',
   nadaContadoHojePonto: 'Nada contado hoje.',
-  crieUmTimer: 'Crie um timer para começar.',
   // ---- painel.js e linha.js ----
   naoDeuCerto: 'Não deu certo. Tente de novo.',
   perguntasDepois: (n) => `+${n} ${pl(n, 'pergunta', 'perguntas')} depois desta`,
   aAtividade: 'a atividade',
   desfazer: 'Desfazer',
   naoDeuLerEstado: (app) => `Não deu para ler o estado do ${app}.`,
-  nenhumTimerAinda: 'Nenhum timer ainda.',
+  /** Sem o ponto: o título do estado vazio (spec 025); quem usa como frase (o dock, a Linha, o "Ligar a timer") põe o ponto. */
+  nenhumTimerAinda: 'Nenhum timer ainda',
   legLigouSozinho: 'ligou sozinho',
   legDeuPlay: 'você deu play',
   legAjustado: 'ajustado',
@@ -423,8 +432,8 @@ const PT = {
   mostrarDicasDeNovo: 'Mostrar as dicas de novo',
   comoComecar: 'Como começar',
   tourCompleto: 'Tour completo',
-  ajudaDica:
-    '"Como começar" leva um minuto pelo essencial: os cartões, o Claude contando, as pastas e o dock. O tour completo passa por todas as partes da janela. Em cada tela, o ? do topo explica o que ela mostra.',
+  ajudaDica: '"Como começar" leva um minuto pelo essencial: os cartões, o Claude contando, as pastas e o dock.',
+  ajudaDicaMais: 'O tour completo passa por todas as partes da janela. Em cada tela, o ? do topo explica o que ela mostra.',
   tempos: [
     ['uso_s', 'Uso recente', 'A leitura da sessão aberta no Claude só conta se houve mouse ou teclado neste tempo. Padrão: 3 min.', 1440],
     ['inatividade_s', 'Inatividade', 'Sem mouse e teclado por este tempo, o ▶ pausa. Padrão: 10 min.', 30],
@@ -453,6 +462,8 @@ const PT = {
   previaTexto: (app, o, cam) =>
     `O ${app} vai ${o} em ${cam}. O que já existe no arquivo fica como está, e antes de gravar ele faz uma cópia de segurança.`,
   verOQueMuda: 'Ver o que muda',
+  /** O resumo do <details> de uma ajuda longa nos Ajustes (spec 025, D26): a frase fica à vista; o resto (as chaves …Mais), dentro. */
+  saibaMais: 'Saiba mais',
   caminhosDoUsuario: 'Os caminhos são os do seu usuário neste PC.',
   previaRotulo: 'Prévia da mudança',
   copiaAnterior: 'Cópia de segurança do arquivo anterior:',
@@ -508,18 +519,23 @@ const PT = {
     ['regra', 'Usar a regra direto'],
   ],
   conversaNovaRotulo: 'Sessão nova numa pasta com regra',
-  conversaNovaDica:
+  conversaNovaDica: 'Nos dois casos, a sessão conta no timer da regra; o que muda é se o dock pergunta.',
+  conversaNovaDicaMais:
     'Confirmar sempre: a sessão já conta no timer da regra e o dock pergunta se está certo (Certo, Outro timer…, + Novo timer…); sem resposta, fica na regra. Usar a regra direto: só o aviso "Ligada a … pela pasta". Uma sessão continuada (o mesmo nome, na mesma pasta) segue o timer da anterior sem perguntar.',
   dockModoOps: [
     ['sempre', 'Sempre à vista'],
     ['perguntas', 'Só quando houver uma pergunta'],
   ],
   dockModoRotulo: 'Quando o dock aparece',
-  dockModoDica:
+  dockModoDica: 'Sempre, ou só quando houver uma pergunta.',
+  dockModoDicaMais:
     'Só quando houver uma pergunta: o dock fica escondido e aparece sozinho com uma pergunta (sessão nova do Claude, volta depois de um tempo sem mexer no PC, app fechado), sem tirar o foco do que você está fazendo; respondida, ele some de novo. As perguntas aparecem também na janela principal. Para ver o dock a qualquer hora: "Mostrar o dock agora", no ícone da bandeja.',
   restaurar: 'Restaurar',
+  /** O botão ocupado (spec 025, D36): o texto de espera do Restaurar e do backup. */
+  restaurando: 'Restaurando…',
   nenhumBackup: 'Nenhum backup ainda.',
   backupAgora: 'Fazer backup agora',
+  fazendoBackup: 'Fazendo o backup…',
   abrirPasta: 'Abrir pasta',
   restaurarTexto1: (quando) => `O banco volta a ser como estava em ${quando}. As horas contadas depois disso deixam de aparecer.`,
   restaurarTexto2:
@@ -553,8 +569,8 @@ const PT = {
   umBotao: 'Um botão, em etapas',
   doisBotoes: 'Dois botões',
   dockSituacao: 'Mostrar o que cada timer está fazendo no dock',
-  dockSituacaoDica:
-    'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você. Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
+  dockSituacaoDica: 'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você.',
+  dockSituacaoDicaMais: 'Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
   // ---- Ajustes → Dock: o espaço no dock recolhido (rodada 24) ----
   dockEspacoRotulo: 'Espaço no dock recolhido',
   dockEspacoOps: [
@@ -562,11 +578,13 @@ const PT = {
     ['texto', 'Espaço em texto'],
     ['cor', 'Cor do espaço'],
   ],
-  dockEspacoDica:
+  dockEspacoDica: 'Só faz diferença com 2 ou mais espaços; o dock expandido não muda.',
+  dockEspacoDicaMais:
     'Só o timer: um ponto na cor do timer, e o espaço na dica dele. Espaço em texto: o nome do espaço em cima do nome do timer. Cor do espaço: o ponto na cor do espaço. Só faz diferença com 2 ou mais espaços; com um só, as três ficam iguais a "Só o timer". O dock expandido não muda.',
   dockEspacoPrevia: { timer: 'Relatório', espaco: 'Pessoal' },
   dicaPontoEspaco: (timer, espaco) => `${timer} · espaço ${espaco}`,
-  esperaSecaoDica:
+  esperaSecaoDica: 'Quanto tempo cada lembrete fica à vista; o tempo contado não muda.',
+  esperaSecaoDicaMais:
     'Quanto tempo o "esperando você" fica à vista depois que o Claude termina (ou "segundo plano", com uma tarefa ainda rodando), com o ▶ e o ■ no dock recolhido, e quanto tempo o timer pausado fica no dock recolhido, com o ▶ para retomar. Só a tela muda: a contagem do tempo segue igual.',
   iniciarComWindows: 'Iniciar com o Windows',
   naoDeuLerEstadoAtual: 'Não deu para ler o estado atual.',
@@ -577,8 +595,8 @@ const PT = {
   leituraAppOk: 'ok',
   leituraAppFalhando: (hora) => `falhando desde ${hora}`,
   leituraAppSemUso: 'ainda sem uso',
-  leituraAppDica:
-    'O Chronn não está vendo a sessão aberta no app do Claude, e a leitura dele não conta. Os números ficam em diagnostico-leitura.json, na pasta de dados do Chronn, sem títulos nem textos.',
+  leituraAppDica: 'O Chronn não está vendo a sessão aberta no app do Claude, e a leitura dele não conta.',
+  leituraAppDicaMais: 'Os números ficam em diagnostico-leitura.json, na pasta de dados do Chronn, sem títulos nem textos.',
   avisoLeituraApp: (hora) => `O Chronn não vê a sessão no app do Claude desde ${hora}: a leitura dele não está contando. Mais nos Ajustes, em Claude Code.`,
   // spec 036: os hooks que voltam sozinhos (o aviso no dock e os Ajustes)
   lugarWindows: 'Windows',
@@ -592,7 +610,8 @@ const PT = {
   hooksFalhou: (l) => `Não deu para religar os hooks no ${l}: as sessões de lá não contam.`,
   hooksBriga: (l) => `Outro programa está tirando os hooks do ${l}: o Chronn parou de religar sozinho ali.`,
   religarHooks: 'Religar os hooks sozinho',
-  religarHooksDica:
+  religarHooksDica: 'Se outro programa tirar os hooks, o Chronn os liga de novo e avisa no dock.',
+  religarHooksDicaMais:
     'Quando outro programa tirar os hooks do Chronn do settings.json do Windows ou de uma distro ligada, o Chronn os liga de novo em alguns segundos e avisa no dock.',
   religadosUltima: (l, quando) => `Última vez: ${l}, ${quando}.`,
   religadosNunca: 'Ainda não precisou.',
@@ -601,13 +620,15 @@ const PT = {
   corteDoDia: 'Corte do dia',
   corteDica: 'O trabalho antes deste horário conta para o dia anterior.',
   zerarNaVirada: 'Zerar sozinho na virada do dia',
-  zerarNaViradaDica:
-    'No corte do dia, todos os timers voltam a 0:00. Desligado, cada timer só volta a 0:00 pelo ↺ Zerar (ou pelo "Zerar todos", no topo). O total do dia e o relatório seguem por dia de qualquer jeito.',
+  zerarNaViradaDica: 'No corte do dia, todos os timers voltam a 0:00.',
+  zerarNaViradaDicaMais:
+    'Desligado, cada timer só volta a 0:00 pelo ↺ Zerar (ou pelo "Zerar todos", no topo). O total do dia e o relatório seguem por dia de qualquer jeito.',
   temposSecaoDica: 'Modo desenvolvedor. A inatividade vai de 1 a 30 min; os outros, de 1 min a 24 h.',
   arredondamento: 'Arredondamento',
-  arredondamentoDica: 'Usado ao lançar o dia.',
-  atividadesSecaoDica:
-    'O tipo de cada hora de um timer. O Claude trabalhando, a leitura e o ▶ usam a atividade padrão do timer (no editar, em "Mais opções"); o botão de reunião, ao lado do ▶, conta como Reunião. Arquivar a Reunião tira esse botão dos timers.',
+  arredondamentoDica: 'Vai valer quando o Chronn lançar o dia.',
+  atividadesSecaoDica: 'O tipo de cada hora de um timer.',
+  atividadesSecaoDicaMais:
+    'O Claude trabalhando, a leitura e o ▶ usam a atividade padrão do timer (no editar, em "Mais opções"); o botão de reunião, ao lado do ▶, conta como Reunião. Arquivar a Reunião tira esse botão dos timers.',
   gruposERegras: 'Grupos e regras de pasta',
   backupsSecaoDica: 'Uma cópia do banco na primeira abertura de cada dia e a cada 6 h com o app aberto. Ficam as 14 mais recentes.',
   versao: 'Versão',
@@ -632,8 +653,8 @@ const PT = {
   atualizarAutoDica: (app) => `Uma vez por dia, ao abrir o app. A busca e a contagem abaixo são o único uso da internet do ${app}.`,
   // spec 037: a contagem anônima de cópias (Ajustes → Sobre e o aviso de uma vez no dock)
   contarCopia: 'Contar esta cópia (anônimo)',
-  contarCopiaDica: (app) =>
-    `Uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio. O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.`,
+  contarCopiaDica: (app) => `Uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio.`,
+  contarCopiaDicaMais: 'O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.',
   avisoContagem: (app) =>
     `Novo: uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio, só para contar quantas cópias estão em uso. Nada identifica você nem esta cópia. Dá para desligar aqui ou em Ajustes → Sobre.`,
   desligarContagem: 'Desligar a contagem',
@@ -670,6 +691,11 @@ const PT = {
   carregando: 'Carregando…',
   // ---- editar.js: os diálogos ----
   salvar: 'Salvar',
+  /** O texto de espera do enviar dos diálogos (o botão ocupado, spec 025, D36). */
+  salvando: 'Salvando…',
+  /** O texto de espera dos diálogos de apagar e de arquivar (revisão da B2). */
+  apagando: 'Apagando…',
+  arquivando: 'Arquivando…',
   cancelar: 'Cancelar',
   voltarBt: 'Voltar',
   criar: 'Criar',
@@ -863,6 +889,9 @@ const PT = {
   // spec 010: a busca das listas de ligar, a marca do espaço do contexto e a última atividade
   buscarTimer: 'Buscar timer, grupo ou espaço',
   buscarSessao: 'Buscar sessão ou pasta',
+  // spec 025: o nome das listas com busca (o listbox), para o leitor de tela
+  listaDeSessoes: 'Sessões',
+  listaDeTimers: 'Timers',
   nenhumTimerCom: (q) => `Nenhum timer com “${q}”`,
   novoTimerCom: (q) => `+ Novo timer “${q}”`,
   nenhumaSessaoCom: (q) => `Nenhuma sessão com “${q}”`,
@@ -901,7 +930,7 @@ const PT = {
   // ---- tour.js: os passos ([título, texto]; o do dock com o texto do dock escondido) ----
   tour: {
     completo: {
-      cartao: ['O cartão do timer', '▶ conta até você parar, ⏸ pausa e ■ encerra. Clique no cartão para abrir o painel dele.'],
+      cartao: ['A linha do timer', '▶ conta até você parar, ⏸ pausa e ■ encerra. Clique na linha para abrir o painel dele.'],
       etiquetas: [
         'As etiquetas',
         '“Claude” aparece quando o Claude Code trabalha numa pasta ligada ao timer. Há também “esperando você”, “segundo plano” e “▶ ligado · …”.',
@@ -914,11 +943,11 @@ const PT = {
         'A janela pequena sempre à vista, com o que está rodando (ela está piscando agora). Dá para arrastar e expandir; em Ajustes → Dock, ela pode aparecer só para as perguntas.',
         'A janela pequena que mostra o que está rodando. Agora ela aparece só quando há uma pergunta; em Ajustes → Dock, dá para deixá-la sempre à vista.',
       ],
-      zerar: ['Zerar', '↺ zera um timer e “Zerar todos” zera todos. Nada sai do histórico.'],
+      zerar: ['Zerar', '↺ zera um timer, e o “Zerar todos”, no ⋯ do topo, zera todos. Nada sai do histórico.'],
       ajustes: ['Ajustes ⚙', 'Inatividade, dock, lembretes e Conexões (o Claude Code). Em Ajuda, dá para ver este tour de novo.'],
     },
     essencial: {
-      cartao: ['O cartão do timer', '▶ conta até você parar e ⏸ pausa. Clique no cartão para abrir o painel dele.'],
+      cartao: ['A linha do timer', '▶ conta até você parar e ⏸ pausa. Clique na linha para abrir o painel dele.'],
       claude: [
         'Apps conectados contam sozinhos',
         'Um app conectado conta sozinho quando trabalha numa pasta do timer. Com o Claude Code, aparece a etiqueta “Claude”, e “esperando você” quando ele termina.',
@@ -936,7 +965,7 @@ const PT = {
     },
     mini: {
       painel: {
-        grupos: ['Grupos e cartões', 'Cada grupo junta os timers de um projeto. O cartão mostra o tempo de hoje e os botões ▶ e ⏸.'],
+        grupos: ['Grupos e timers', 'Cada grupo junta os timers de um projeto. Cada linha mostra o tempo de hoje e os botões ▶ e ⏸.'],
         'pausar-tudo': ['Pausar tudo', 'Para de uma vez todos os timers que estão contando (com abas, os da aba).'],
         painel: ['O painel do timer', 'O timer escolhido, à direita: as atividades, o ajuste de hoje e as sessões do Claude ligadas a ele.'],
       },
@@ -1036,6 +1065,7 @@ const EN = {
   zerarTodos: 'Reset all',
   pausarTudo: 'Pause all',
   daAba: (texto, espaco) => (espaco ? `${texto} (${espaco})` : texto),
+  maisAcoes: 'More actions',
   rodando: (n) => `${n} running`,
   rodandoRotulo: 'running',
   // ---- the space tabs in the expanded dock (spec 038) ----
@@ -1044,7 +1074,7 @@ const EN = {
   nosArquivados: (texto) => `${texto} (in archived spaces)`,
   rodandoFora: (n, onde) => `${n} running (${onde})`,
   rodandoEm: (k, espaco) => `${k} in ${espaco}`,
-  nenhumTimerEm: (espaco) => `No timers in ${espaco}.`,
+  nenhumTimerEm: (espaco) => `No timers in ${espaco}`,
   soOEspaco: (espaco) => `Only ${espaco}`,
   recentes: 'Recent',
   // ---- Settings → Appearance ----
@@ -1055,7 +1085,7 @@ const EN = {
   // ---- Settings → Dashboard and the timeline section ----
   painelTitulo: 'Dashboard',
   linhaDoTempo: 'Timeline',
-  nadaContadoHoje: 'Nothing counted today',
+  linhaVazia: 'Nothing counted today. Time shows up here when a timer runs.',
   mostrarLinhaNoPainel: 'Show the timeline on the Dashboard',
   mostrarLinhaNoPainelDica: 'Today’s timeline, per timer, at the end of the Dashboard. The “Timeline” screen stays as it is.',
   totalTopoRotulo: 'Day total',
@@ -1064,13 +1094,14 @@ const EN = {
     ['soma', 'Sum of the timers (to log)'],
     ['real', 'Real time (nothing counted twice)'],
   ],
-  totalTopoDica:
-    'Applies to the top, the spaces and the groups. The sum is what you log; real time counts only once the time when two timers (or two activities) ran together. With “Both”, real time shows next to it when it’s different.',
+  totalTopoDica: 'Applies to the top, the spaces and the groups.',
+  totalTopoDicaMais:
+    'The sum is what you log; real time counts only once the time when two timers (or two activities) ran together. With “Both”, real time shows next to it when it’s different.',
   dicaTotalDois:
     'The sum of the timers is what you log. The “real time” next to it counts only once the time when two timers (or two activities) ran together: Claude on one and you on another, for example.',
   variosPlay: 'Several ▶ at the same time',
-  variosPlayDica:
-    'Off (the default), ▶ on one timer pauses the ▶ on the others, so a forgotten ▶ never counts twice. Claude and your reading keep counting on each timer.',
+  variosPlayDica: 'Off (the default), ▶ on one timer pauses the ▶ on the others, so a forgotten ▶ never counts twice.',
+  variosPlayDicaMais: 'Claude and your reading keep counting on each timer.',
   playParaComClaude: 'Stop the ▶ when Claude finishes and you leave the session',
   playParaComClaudeDica:
     'Only on the session’s timer, and not for meetings. Off (the default), the ▶ is yours: it stops with ⏸, ■ or after the time without mouse and keyboard.',
@@ -1120,9 +1151,11 @@ const EN = {
   novoTimer: 'Timer',
   novoGrupo: 'Group',
   novoEspaco: 'Space',
-  grupoVazio: 'Empty group',
-  grupoVazioTimer: '+ Timer',
-  nenhumTimer: 'No timers yet. Use “+ New” at the top.',
+  // ---- empty states ----
+  novoTimerEm: (grupo) => `New timer in ${grupo}`,
+  vazioTexto: (app) => `Create your first one and press play. ${app} also counts on its own when Claude Code works in a folder linked to a timer.`,
+  escolhaUmTimer: 'Pick a timer',
+  escolhaUmTimerTexto: 'Click a timer in the list to see its activities and the Claude sessions linked to it.',
   // ---- space dialogs ----
   tituloNovoEspaco: 'New space',
   tituloEditarEspaco: 'Edit space',
@@ -1244,8 +1277,8 @@ const EN = {
   contasAjuda: 'Chronn keeps only a digest of the account id, never the id.',
   // rodada 28: Claude Code in WSL
   wslTitulo: 'Claude Code in WSL',
-  wslAjuda:
-    'Chronn reads the distro’s queue from Windows. Nothing in Linux needs to run Windows programs. With the distro stopped, the last events wait in its queue until it runs again.',
+  wslAjuda: 'Chronn reads the distro’s queue from Windows.',
+  wslAjudaMais: 'Nothing in Linux needs to run Windows programs. With the distro stopped, the last events wait in its queue until it runs again.',
   wslEstado: (k) =>
     ({
       ligada: 'connected',
@@ -1353,20 +1386,18 @@ const EN = {
   destinoCard: (r) => `Zoho card: ${r}`,
   destinoCardPadrao: (r) => `default Zoho card: ${r}`,
   destinoProjeto: (r) => `project: ${r}`,
-  semCardAinda: 'no Zoho card yet',
   origemFoco: (k) => ({ claude: 'Claude working', leitura: 'You reading', manual: 'You pressed ▶' })[k] ?? null,
   timersRotulo: 'Timers',
   hoje: 'Today',
   ajuste: 'adjustment',
   nadaContadoHojePonto: 'Nothing counted today.',
-  crieUmTimer: 'Create a timer to start.',
   // ---- painel.js and linha.js ----
   naoDeuCerto: 'That didn’t work. Try again.',
   perguntasDepois: (n) => `+${n} more ${pl(n, 'question', 'questions')} after this one`,
   aAtividade: 'the activity',
   desfazer: 'Undo',
   naoDeuLerEstado: (app) => `Couldn’t read the state of ${app}.`,
-  nenhumTimerAinda: 'No timers yet.',
+  nenhumTimerAinda: 'No timers yet',
   legLigouSozinho: 'started on its own',
   legDeuPlay: 'you pressed play',
   legAjustado: 'adjusted',
@@ -1402,8 +1433,8 @@ const EN = {
   mostrarDicasDeNovo: 'Show the tips again',
   comoComecar: 'Getting started',
   tourCompleto: 'Full tour',
-  ajudaDica:
-    '“Getting started” takes a minute through the essentials: the cards, Claude counting, the folders and the dock. The full tour goes through every part of the window. On each screen, the ? at the top explains what it shows.',
+  ajudaDica: '“Getting started” takes a minute through the essentials: the cards, Claude counting, the folders and the dock.',
+  ajudaDicaMais: 'The full tour goes through every part of the window. On each screen, the ? at the top explains what it shows.',
   tempos: [
     ['uso_s', 'Recent use', 'Reading the session open in Claude only counts if there was mouse or keyboard within this time. Default: 3 min.', 1440],
     ['inatividade_s', 'Inactivity', 'With no mouse or keyboard for this long, the ▶ pauses. Default: 10 min.', 30],
@@ -1431,6 +1462,8 @@ const EN = {
   previaTexto: (app, o, cam) =>
     `${app} will ${o} in ${cam}. What’s already in the file stays as it is, and it makes a safety copy before writing.`,
   verOQueMuda: 'See what changes',
+  /** The summary of the <details> of a long help in Settings (spec 025, D26): the sentence stays visible; the rest (the …Mais keys), inside. */
+  saibaMais: 'Learn more',
   caminhosDoUsuario: 'The paths are your user’s on this PC.',
   previaRotulo: 'Preview of the change',
   copiaAnterior: 'Safety copy of the previous file:',
@@ -1486,18 +1519,22 @@ const EN = {
     ['regra', 'Use the rule directly'],
   ],
   conversaNovaRotulo: 'New session in a folder with a rule',
-  conversaNovaDica:
+  conversaNovaDica: 'Either way, the session counts on the rule’s timer; what changes is whether the dock asks.',
+  conversaNovaDicaMais:
     'Always confirm: the session already counts in the rule’s timer and the dock asks if that’s right (OK, Another timer…, + New timer…); with no answer, it stays on the rule. Use the rule directly: only the notice “Linked to … by folder”. A continued session (same name, same folder) follows the previous one’s timer without asking.',
   dockModoOps: [
     ['sempre', 'Always visible'],
     ['perguntas', 'Only when there’s a question'],
   ],
   dockModoRotulo: 'When the dock shows',
-  dockModoDica:
+  dockModoDica: 'Always, or only when there’s a question.',
+  dockModoDicaMais:
     'Only when there’s a question: the dock stays hidden and shows up on its own with a question (a new Claude session, coming back after a while away from the PC, the app was closed), without taking focus from what you’re doing; once answered, it hides again. Questions also show in the main window. To see the dock at any time: “Show the dock now”, on the tray icon.',
   restaurar: 'Restore',
+  restaurando: 'Restoring…',
   nenhumBackup: 'No backups yet.',
   backupAgora: 'Back up now',
+  fazendoBackup: 'Backing up…',
   abrirPasta: 'Open folder',
   restaurarTexto1: (quando) => `The database goes back to how it was on ${quando}. Hours counted after that stop showing.`,
   restaurarTexto2:
@@ -1531,8 +1568,8 @@ const EN = {
   umBotao: 'One button, in steps',
   doisBotoes: 'Two buttons',
   dockSituacao: 'Show what each timer is doing on the dock',
-  dockSituacaoDica:
-    'Claude working, you reading (or writing in the session) or waiting for you. A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
+  dockSituacaoDica: 'Claude working, you reading (or writing in the session) or waiting for you.',
+  dockSituacaoDicaMais: 'A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
   // ---- Settings → Dock: the space on the collapsed dock (round 24) ----
   dockEspacoRotulo: 'Space on the collapsed dock',
   dockEspacoOps: [
@@ -1540,11 +1577,13 @@ const EN = {
     ['texto', 'Space as text'],
     ['cor', 'Space color'],
   ],
-  dockEspacoDica:
+  dockEspacoDica: 'Only matters with 2 or more spaces; the expanded dock doesn’t change.',
+  dockEspacoDicaMais:
     'Timer only: one dot in the timer’s color, with the space in its tooltip. Space as text: the space name above the timer name. Space color: the dot in the space’s color. Only matters with 2 or more spaces; with just one, all three look like “Timer only”. The expanded dock doesn’t change.',
   dockEspacoPrevia: { timer: 'Report', espaco: 'Personal' },
   dicaPontoEspaco: (timer, espaco) => `${timer} · space ${espaco}`,
-  esperaSecaoDica:
+  esperaSecaoDica: 'How long each reminder stays visible; the counted time doesn’t change.',
+  esperaSecaoDicaMais:
     'How long “waiting for you” stays visible after Claude finishes (or “background”, with a task still running), with ▶ and ■ on the collapsed dock, and how long a paused timer stays on the collapsed dock, with ▶ to resume. Only the screen changes: time counting stays the same.',
   iniciarComWindows: 'Start with Windows',
   naoDeuLerEstadoAtual: 'Couldn’t read the current state.',
@@ -1555,8 +1594,8 @@ const EN = {
   leituraAppOk: 'ok',
   leituraAppFalhando: (hora) => `failing since ${hora}`,
   leituraAppSemUso: 'not used yet',
-  leituraAppDica:
-    'Chronn can’t see the open session in the Claude app, so reading there isn’t counted. The numbers are in diagnostico-leitura.json, in Chronn’s data folder, with no titles or text.',
+  leituraAppDica: 'Chronn can’t see the open session in the Claude app, so reading there isn’t counted.',
+  leituraAppDicaMais: 'The numbers are in diagnostico-leitura.json, in Chronn’s data folder, with no titles or text.',
   avisoLeituraApp: (hora) => `Chronn can’t see the session in the Claude app since ${hora}: reading there isn’t being counted. More in Settings, under Claude Code.`,
   // spec 036
   lugarWindows: 'Windows',
@@ -1570,7 +1609,8 @@ const EN = {
   hooksFalhou: (l) => `Couldn’t reconnect the hooks in ${l}: sessions there don’t count.`,
   hooksBriga: (l) => `Another program keeps removing the hooks in ${l}: Chronn stopped reconnecting them there.`,
   religarHooks: 'Reconnect the hooks automatically',
-  religarHooksDica:
+  religarHooksDica: 'If another program removes the hooks, Chronn puts them back and tells you in the dock.',
+  religarHooksDicaMais:
     'When another program removes Chronn’s hooks from the settings.json in Windows or in a connected distro, Chronn puts them back within a few seconds and tells you in the dock.',
   religadosUltima: (l, quando) => `Last time: ${l}, ${quando}.`,
   religadosNunca: 'Not needed yet.',
@@ -1579,13 +1619,15 @@ const EN = {
   corteDoDia: 'Day cutoff',
   corteDica: 'Work before this time counts toward the previous day.',
   zerarNaVirada: 'Reset on its own when the day rolls over',
-  zerarNaViradaDica:
-    'At the day cutoff, every timer goes back to 0:00. Off, each timer only goes back to 0:00 with ↺ Reset (or “Reset all”, at the top). The day total and the report go by day either way.',
+  zerarNaViradaDica: 'At the day cutoff, every timer goes back to 0:00.',
+  zerarNaViradaDicaMais:
+    'Off, each timer only goes back to 0:00 with ↺ Reset (or “Reset all”, at the top). The day total and the report go by day either way.',
   temposSecaoDica: 'Developer mode. Inactivity goes from 1 to 30 min; the others, from 1 min to 24 h.',
   arredondamento: 'Rounding',
-  arredondamentoDica: 'Used when logging the day.',
-  atividadesSecaoDica:
-    'The kind of each hour of a timer. Claude working, reading and ▶ use the timer’s default activity (in the editor, under “More options”); the meeting button, next to ▶, counts as Meeting. Archiving Meeting removes that button from the timers.',
+  arredondamentoDica: 'Takes effect once Chronn logs the day.',
+  atividadesSecaoDica: 'The kind of each hour of a timer.',
+  atividadesSecaoDicaMais:
+    'Claude working, reading and ▶ use the timer’s default activity (in the editor, under “More options”); the meeting button, next to ▶, counts as Meeting. Archiving Meeting removes that button from the timers.',
   gruposERegras: 'Groups and folder rules',
   backupsSecaoDica: 'A copy of the database on the first launch of each day and every 6 h with the app open. The 14 most recent are kept.',
   versao: 'Version',
@@ -1610,8 +1652,8 @@ const EN = {
   atualizarAutoDica: (app) => `Once a day, when the app opens. This check and the count below are the only things ${app} uses the internet for.`,
   // spec 037: the anonymous copy count (Settings → About and the one-time notice in the dock)
   contarCopia: 'Count this copy (anonymous)',
-  contarCopiaDica: (app) =>
-    `Once a week and on each new version, ${app} downloads an empty file from GitHub. The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.`,
+  contarCopiaDica: (app) => `Once a week and on each new version, ${app} downloads an empty file from GitHub.`,
+  contarCopiaDicaMais: 'The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.',
   avisoContagem: (app) =>
     `New: once a week and on each new version, ${app} downloads an empty file from GitHub, only to count how many copies are in use. Nothing identifies you or this copy. You can turn it off here or in Settings → About.`,
   desligarContagem: 'Turn off the count',
@@ -1647,6 +1689,9 @@ const EN = {
   carregando: 'Loading…',
   // ---- editar.js: dialogs ----
   salvar: 'Save',
+  salvando: 'Saving…',
+  apagando: 'Deleting…',
+  arquivando: 'Archiving…',
   cancelar: 'Cancel',
   voltarBt: 'Back',
   criar: 'Create',
@@ -1840,6 +1885,9 @@ const EN = {
   // spec 010: a busca das listas de ligar, a marca do espaço do contexto e a última atividade
   buscarTimer: 'Search timer, group or space',
   buscarSessao: 'Search session or folder',
+  // spec 025: o nome das listas com busca (o listbox), para o leitor de tela
+  listaDeSessoes: 'Sessions',
+  listaDeTimers: 'Timers',
   nenhumTimerCom: (q) => `No timer matching “${q}”`,
   novoTimerCom: (q) => `+ New timer “${q}”`,
   nenhumaSessaoCom: (q) => `No session matching “${q}”`,
@@ -1878,7 +1926,7 @@ const EN = {
   // ---- tour.js: the steps ----
   tour: {
     completo: {
-      cartao: ['The timer card', '▶ counts until you stop it, ⏸ pauses and ■ ends. Click the card to open its panel.'],
+      cartao: ['The timer row', '▶ counts until you stop it, ⏸ pauses and ■ ends. Click the row to open its panel.'],
       etiquetas: [
         'The labels',
         '“Claude” shows when Claude Code works in a folder linked to the timer. There’s also “waiting for you”, “background” and “▶ on · …”.',
@@ -1891,11 +1939,11 @@ const EN = {
         'The small window always in view, with what’s running (it’s blinking now). You can drag and expand it; in Settings → Dock, it can show only for questions.',
         'The small window that shows what’s running. Right now it only shows when there’s a question; in Settings → Dock, you can keep it always visible.',
       ],
-      zerar: ['Reset', '↺ resets one timer and “Reset all” resets them all. Nothing leaves the history.'],
+      zerar: ['Reset', '↺ resets one timer, and “Reset all”, in the ⋯ at the top, resets them all. Nothing leaves the history.'],
       ajustes: ['Settings ⚙', 'Inactivity, dock, reminders and Connections (Claude Code). Under Help, you can see this tour again.'],
     },
     essencial: {
-      cartao: ['The timer card', '▶ counts until you stop it and ⏸ pauses. Click the card to open its panel.'],
+      cartao: ['The timer row', '▶ counts until you stop it and ⏸ pauses. Click the row to open its panel.'],
       claude: [
         'Connected apps count on their own',
         'A connected app counts on its own when it works in a timer’s folder. With Claude Code, the “Claude” label shows, and “waiting for you” when it finishes.',
@@ -1913,7 +1961,7 @@ const EN = {
     },
     mini: {
       painel: {
-        grupos: ['Groups and cards', 'Each group gathers a project’s timers. The card shows today’s time and the ▶ and ⏸ buttons.'],
+        grupos: ['Groups and timers', 'Each group gathers a project’s timers. Each row shows today’s time and the ▶ and ⏸ buttons.'],
         'pausar-tudo': ['Pause all', 'Stops every timer that’s counting at once (with tabs, the tab’s ones).'],
         painel: ['The timer panel', 'The chosen timer, on the right: the activities, today’s adjustment and the Claude sessions linked to it.'],
       },

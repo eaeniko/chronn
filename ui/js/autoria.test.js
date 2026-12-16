@@ -24,7 +24,8 @@ test('autoria: o "Sobre o …" da bandeja abre os Ajustes no Sobre', () => {
   const painel = fonte('painel.js');
   assert.match(painel, /const secaoDoPedido = \(pedido\) => \(pedido === 'sobre' \? 'sobre' : null\);/);
   assert.match(painel, /if \(snap && visao\) abrirAjustes\(secaoDoPedido\(pedido\)\);/);
-  assert.match(painel, /montarAjustes\(\$\('#v-ajustes'\), \{ lerSnap, voltar: \(\) => trocarVisao\(visaoAntes\) \}\)\.then\(irPara\);/);
+  // (spec 025: o Voltar mora no topo da janela, e o painel.js cuida dele)
+  assert.match(painel, /montarAjustes\(\$\('#v-ajustes'\), \{ lerSnap \}\)\.then\(irPara\);/);
 });
 
 test('autoria: as páginas têm author e generator; o console mostra a linha ao abrir', async () => {

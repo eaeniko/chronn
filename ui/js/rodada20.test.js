@@ -32,9 +32,10 @@ import {
   nomeDoGrupo,
 } from './espacos.js';
 import { linhasDeAtividade, TRABALHO, REUNIAO } from './formato.js';
-import { usarAtividades, secaoGrupo, linhaGrupoVazio, barraRodando, chaveGrupo } from './componentes.js';
+import { usarAtividades, secaoGrupo, grupoNaLista, linhaGrupoVazio, barraRodando, chaveGrupo } from './componentes.js';
 import { campoGrupo, campoEspaco, campoAtividadesNoPainel, atividadesOcultasDoForm, corpoLigarATimer, grupoDoForm, opcoesDeAtividade } from './editar.js';
 import { TEXTOS } from './textos.js';
+import { icone } from './icones.js';
 
 const fonte = (nome) => readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8');
 
@@ -108,15 +109,17 @@ test('rodada 20 §1: as abas aparecem só com 2 ou mais espaços não arquivados
     ['1', 'Trabalho'],
     ['2', 'Pessoal'],
   ]);
-  assert.match(h, /class="aba on" data-acao="aba" data-espaco="" aria-selected="true">Todos/);
-  assert.match(htmlAbas(snapDe(), 2), /class="aba on" data-acao="aba" data-espaco="2" aria-selected="true"><i style="--e:#e86bd0"/);
+  // spec 025: no padrão de abas da WAI-ARIA, só a escolhida entra no Tab
+  assert.match(h, /class="aba on" data-acao="aba" data-espaco="" aria-selected="true" tabindex="0">Todos/);
+  assert.match(htmlAbas(snapDe(), 2), /class="aba on" data-acao="aba" data-espaco="2" aria-selected="true" tabindex="0"><i style="--e:#e86bd0"/);
   // com um só: nada muda na tela
   assert.equal(comAbas(umEspaco()), false);
   assert.equal(htmlAbas(umEspaco(), null), '');
   assert.equal(abaAtual(umEspaco()), null);
   // as três telas desenham as abas
   // rodada 21: as abas moram no cabeçalho (#abas), para as três telas
-  assert.match(fonte('painel.js'), /const abas = TELAS_COM_ABAS\.includes\(visao\) \? htmlAbas\(snap, abaDaTela\(\)\) : '';/);
+  // (spec 025: com as opções da janela, o id de cada aba e a visão à vista)
+  assert.match(fonte('painel.js'), /const chave = TELAS_COM_ABAS\.includes\(visao\) \? htmlAbas\(snap, abaDaTela\(\), opcoes\) : '';/);
   for (const f of ['cartoes.js', 'linha.js']) assert.doesNotMatch(fonte(f), /htmlAbas/, f);
 });
 
@@ -144,7 +147,9 @@ test('rodada 20 §1: a aba lembrada na config; um espaço que saiu volta a "Todo
   assert.equal(abaAtual(snapDe({ config: {} })), null);
   // o clique na aba grava a escolha na config (salvar_config)
   const p = fonte('painel.js');
-  assert.match(p, /case 'aba': \{[^]*?snap\.config = \{ \.\.\.snap\.config, espaco_aba: id \};[^]*?agir\('salvar_config', \{ config: snap\.config \}\)/);
+  // (spec 025: pelo escolherAba, o mesmo caminho do clique e das setas)
+  assert.match(p, /case 'aba':\s*escolherAba\(espacoDoBotao\(alvo\)\);/);
+  assert.match(p, /async function escolherAba\(id\) \{[^]*?snap\.config = \{ \.\.\.snap\.config, espaco_aba: id \};[^]*?agir\('salvar_config', \{ config: snap\.config \}\)/);
 });
 
 test('rodada 20 §1: o total do dia é o da aba; a dica traz o geral e o de cada espaço', () => {
@@ -188,7 +193,8 @@ test('rodada 20 §1: "Outro timer…" lista os timers por espaço e grupo', () =
     ['Pessoal', [200, null]],
   ]);
   const h = corpoLigarATimer(s, { id: 's1', nome: 'Sessão', cwd: null, timer_id: null });
-  assert.match(h, /<div class="lista-e" style="--e:#5b8def"><i><\/i>Trabalho<\/div><div class="lista-g">Empresa<\/div>[^]*Flow[^]*<div class="lista-g">Sem grupo<\/div>[^]*Solto[^]*<div class="lista-e" style="--e:#e86bd0"><i><\/i>Pessoal<\/div><div class="lista-g">Sem grupo<\/div>[^]*Leitura/);
+  // o espaço e o grupo ficam fora das opções da lista (spec 025: role="presentation")
+  assert.match(h, /<div class="lista-e" role="presentation" style="--e:#5b8def"><i><\/i>Trabalho<\/div><div class="lista-g" role="presentation">Empresa<\/div>[^]*Flow[^]*<div class="lista-g" role="presentation">Sem grupo<\/div>[^]*Solto[^]*<div class="lista-e" role="presentation" style="--e:#e86bd0"><i><\/i>Pessoal<\/div><div class="lista-g" role="presentation">Sem grupo<\/div>[^]*Leitura/);
   assert.doesNotMatch(corpoLigarATimer(umEspaco(), { id: 's1', nome: 'x', cwd: null, timer_id: null }), /lista-e/);
 });
 
@@ -251,21 +257,29 @@ test('rodada 20 §2: a tecla N abre o "+ Novo", mas não com o foco num campo', 
   assert.match(fonte('painel.js'), /teclaDoNovo\(ev, document\.activeElement, dialogoAberto\(\) \|\| tourAtivo\(\)\)/);
 });
 
-test('rodada 20 §2: o grupo vazio mostra só "Grupo vazio · + Timer"', () => {
+// spec 025 (D37): a linha "Grupo vazio · + Timer" virou o botão tracejado "+ Novo timer em <grupo>"
+// (o .vz-n do mockup), com a mesma ação, o mesmo grupo e o mesmo espaço
+test('rodada 20 §2: o grupo vazio mostra só o "+ Novo timer em <grupo>" (spec 025: era "Grupo vazio · + Timer")', () => {
   const s = snapDe();
   const casa = s.grupos[2];
   assert.equal(
     linhaGrupoVazio(casa),
-    '<div class="g-vazio">Grupo vazio · <button type="button" data-acao="novo-timer" data-grupo="200" data-espaco="2">+ Timer</button></div>',
+    `<button type="button" class="bt liso vz-n" data-acao="novo-timer" data-grupo="200" data-espaco="2">${icone('mais')}Novo timer em ${casa.nome}</button>`,
   );
-  const h = secaoGrupo(casa, AGORA, true);
+  // no Painel em lista (spec 025) e na visão Cartões
+  const h = grupoNaLista(casa, AGORA, true);
   assert.ok(h.includes(linhaGrupoVazio(casa)));
-  assert.doesNotMatch(h, /class="grid"/);
-  // fechado, nada; com timers, a grade sem cartão tracejado
-  assert.doesNotMatch(secaoGrupo(casa, AGORA, false), /g-vazio/);
-  assert.doesNotMatch(secaoGrupo(s.grupos[0], AGORA, true), /g-vazio|Novo timer/);
-  // o clique abre o "Novo timer" já nesse grupo (e no espaço dele)
-  assert.match(fonte('painel.js'), /novoTimer\(snap, grupoId, null, \{ espacoId: Number\(alvo\.dataset\.espaco \|\| 1\) \}\)/);
+  assert.doesNotMatch(h, /class="kl/);
+  const cartao = (t) => `<div class="kc">${t.nome}</div>`;
+  assert.ok(secaoGrupo(casa, AGORA, true, cartao).includes(linhaGrupoVazio(casa)));
+  assert.doesNotMatch(secaoGrupo(casa, AGORA, true, cartao), /class="grid"/);
+  // fechado, nada; com timers, as linhas (ou a grade) sem o botão tracejado
+  assert.doesNotMatch(grupoNaLista(casa, AGORA, false), /vz-n/);
+  assert.doesNotMatch(secaoGrupo(casa, AGORA, false, cartao), /vz-n/);
+  assert.doesNotMatch(grupoNaLista(s.grupos[0], AGORA, true), /vz-n|Novo timer/);
+  assert.doesNotMatch(secaoGrupo(s.grupos[0], AGORA, true, cartao), /vz-n|Novo timer/);
+  // o clique abre o "Novo timer" já nesse grupo (e no espaço dele; sem espaço, o pré-escolhido)
+  assert.match(fonte('painel.js'), /novoTimer\(snap, grupoId, null, \{ espacoId: alvo\.dataset\.espaco \? Number\(alvo\.dataset\.espaco\) : null \}\)/);
 });
 
 test('rodada 20 §3: linhasDeAtividade com ocultas; a oculta com tempo ou rodando aparece', () => {
@@ -311,7 +325,8 @@ test('rodada 20 §3: "Atividades no painel" no editar timer; a padrão não ocul
 
 test('rodada 20: os textos novos da interface ficam num lugar só', () => {
   assert.equal(TEXTOS.novo, '+ Novo');
-  assert.equal(TEXTOS.grupoVazio, 'Grupo vazio');
+  // spec 025 (D37): o "Grupo vazio" saiu; o grupo vazio diz "Novo timer em <grupo>"
+  assert.equal(TEXTOS.novoTimerEm('Casa'), 'Novo timer em Casa');
   assert.equal(TEXTOS.atividadesNoPainel, 'Atividades no painel');
   for (const f of ['espacos.js', 'componentes.js', 'editar.js', 'ajustes.js', 'tour.js']) assert.match(fonte(f), /from '\.\/textos\.js'/, f);
 });
@@ -340,8 +355,10 @@ test('revisão da rodada 20 (I2): o escopo do "Zerar todos" e do "Pausar tudo" v
   const p = fonte('painel.js');
   // o topo é redesenhado também nos Ajustes, e o botão leva o escopo do mesmo objeto do texto
   assert.match(p, /if \(visao === 'ajustes'\) \{[^}]*desenharTopoDaAba\(\);/);
-  assert.match(p, /const topo = topoDaTela\(snap, visao\);\s*zt\.dataset\.espaco = topo\.espaco \?\? '';\s*trocarTexto\(zt\.querySelector\('\.rot'\), topo\.texto\);/);
-  assert.match(p, /const a = espacoDoBotao\(alvo\);\s*const z = await agir\('zerar_todos', \{ espaco_id: a \}\);/);
+  // spec 025: o "Zerar todos" mora no menu ⋯, montado ao abrir do mesmo topoDaTela; o escopo vem
+  // do item clicado (o spec025.test.js confere o item)
+  assert.match(p, /abrirMenu\(botao, htmlDoMenuMais\(topoDaTela\(snap, visao\)\), 'direita', \(b\) => \{\s*if \(b\.dataset\.mais === 'zerar-todos'\) zerarTodos\(espacoDoBotao\(b\)\);/);
+  assert.match(p, /async function zerarTodos\(a\) \{\s*const z = await agir\('zerar_todos', \{ espaco_id: a \}\);/);
 });
 
 test('revisão da rodada 20 (I1): apagar um espaço só sem nada à vista; os arquivados vão para outro', () => {

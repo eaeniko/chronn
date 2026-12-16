@@ -73,6 +73,14 @@ export function icone(nome) {
 }
 
 /**
+ * O logo em traço dos estados vazios (spec 025, D37; o `.vz-i` do #vazios do mockup do Painel): a
+ * pílula do ícone do Chronn, com o ponto e o traço, só no contorno e em `currentColor` (o CSS dá a
+ * cor e o tamanho). Fora do conjunto de 16 × 16: é uma figura, não um ícone de botão.
+ */
+export const LOGO_EM_TRACO =
+  '<svg class="vz-i" viewBox="0 0 96 56" aria-hidden="true"><rect x="2" y="6" width="92" height="44" rx="22" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="26" cy="28" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M48 28h26" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+/**
  * Desenha os ícones das páginas estáticas: cada `<svg data-ic="nome">` vazio dentro de `raiz`
  * ganha o corpo do ícone (na abertura, antes do primeiro estado).
  */

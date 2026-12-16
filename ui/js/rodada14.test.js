@@ -3,7 +3,7 @@
 // dock recolhido e o dock que cresce para o aviso caber inteiro.
 import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { etiquetaComposta, timersParaDock, textoDosDeFora, dicaDoLembrete, REUNIAO, TRABALHO } from './formato.js';
-import { htmlEtiqueta, etiquetaSituacao, cartaoTimer, relogioFoco, usarAtividades, usarEsperaApp } from './componentes.js';
+import { htmlEtiqueta, etiquetaSituacao, linhaTimer, relogioFoco, usarAtividades, usarEsperaApp } from './componentes.js';
 import { campoEspera, PAUSADO_OPCOES } from './ajustes.js';
 import { icone } from './icones.js';
 
@@ -73,15 +73,16 @@ test('cada parte na cor dela e, sem espaço, a segunda vira o ícone dela com a 
   // cabe: as duas partes
   // "▶ ligado · Claude" tem 17 letras
   assert.match(htmlEtiqueta(etiquetaComposta(manual('trabalhando'), 9 * H, 0), 17), /▶ ligado<\/span><span class="mais"> · <\/span><span class="s-trabalhando">Claude/);
-  // no cartão: estreito, o ícone (spec 018: era um ponto)
+  // na linha do Painel (spec 025; antes, o cartão estreito): o ícone (spec 018: era um ponto)
   usarEsperaApp(0);
-  assert.match(cartaoTimer(manual('esperando'), 9 * H, false), /<small class="ksit manual_esperando" title="▶ ligado · esperando você"><span class="s-manual">▶ ligado<\/span><span class="pt2 s-esperando"/);
+  assert.match(linhaTimer(manual('esperando'), 9 * H, false), /<small class="ksit manual_esperando" title="▶ ligado · esperando você"><span class="s-manual">▶ ligado<\/span><span class="pt2 s-esperando"/);
   // na visão Cartões (sem limite) e no painel do timer, por extenso
   assert.match(etiquetaSituacao(manual('segundo_plano'), 9 * H), /<span class="s-segundo_plano">segundo plano<\/span>/);
   assert.match(relogioFoco({ ...manual('esperando'), motivo: 'play manual' }, 9 * H), /<div class="why"><span class="etq"><span class="s-manual">▶ ligado<\/span><span class="mais"> · <\/span><span class="s-esperando">esperando você<\/span><\/span><\/div>/);
-  // a reunião no cartão: a etiqueta dela e a segunda parte depois
+  // a reunião na linha do Painel: a etiqueta dela e a segunda parte depois (como no cartão de antes;
+  // revisão final da spec 025: o "esperando você" não some com a reunião)
   const reu = manual('esperando', { manual_atividade_id: REUNIAO, situacao: 'reuniao' });
-  assert.match(cartaoTimer(reu, 9 * H, false), /<div class="kreu"[^]*<\/div><small class="ksit reuniao_esperando" title="reunião · esperando você"><span class="mais">· <\/span><span class="s-esperando">esperando você<\/span><\/small>/);
+  assert.match(linhaTimer(reu, 9 * H, false), /<div class="kx"><div class="kreu"[^]*<\/div><small class="ksit reuniao_esperando" title="reunião · esperando você"><span class="mais">· <\/span><span class="s-esperando">esperando você<\/span><\/small><\/div><span class="sp">/);
 });
 
 test('o pausado fica no dock recolhido 10 min, depois dos rodando e antes dos lembretes', () => {

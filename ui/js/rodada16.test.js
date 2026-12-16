@@ -43,7 +43,8 @@ test('rodada 16: os passos do tour, na ordem', async () => {
   for (const p of PASSOS) assert.ok(p.texto.split(/[.!?](\s|$)/).filter((x) => x && x.trim()).length <= 3, p.id);
   const primeiro = htmlDoBalao(0);
   assert.match(primeiro, /Passo 1 de 10/);
-  assert.match(primeiro, /<h3 id="tour-t">O cartão do timer<\/h3>/);
+  // spec 025: o cartão do Painel virou a linha do timer
+  assert.match(primeiro, /<h3 id="tour-t">A linha do timer<\/h3>/);
   assert.match(primeiro, /data-tour="voltar" disabled>Voltar/);
   assert.match(primeiro, /data-tour="proximo">Próximo/);
   assert.match(primeiro, /data-tour="pular">Pular tour/);
@@ -269,7 +270,8 @@ test('rodada 16: os gatilhos das dicas pelo estado', async () => {
   assert.equal(DICAS.claude_contando.texto(), 'Este timer anda sozinho quando o Claude Code trabalha numa pasta ligada a ele.');
   assert.equal(DICAS.zerar.texto(), 'Zerar não apaga nada: o histórico do dia continua.');
   assert.match(DICAS.inatividade.texto(snap([])), /Depois de 10 min sem mexer no PC/);
-  assert.equal(DICAS.claude_contando.alvo(snap([{ id: 4, situacao: 'trabalhando' }])), '#grupos .k[data-timer="4"]');
+  // spec 025: a linha do timer no Painel (era o cartão, .k)
+  assert.equal(DICAS.claude_contando.alvo(snap([{ id: 4, situacao: 'trabalhando' }])), '#grupos .kl[data-timer="4"]');
   assert.equal(DICAS.dock_expande.soNoDock, true);
 });
 

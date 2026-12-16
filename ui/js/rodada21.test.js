@@ -14,7 +14,7 @@ import {
   textoDoMovido,
 } from './espacos.js';
 import { temaResolvido, segueOSistema, TRABALHO } from './formato.js';
-import { usarAtividades, cabecalhoGrupo, cartaoTimer, comOAtual } from './componentes.js';
+import { usarAtividades, cabecalhoGrupo, linhaTimer, comOAtual } from './componentes.js';
 import { campoGrupo, campoEspaco, grupoDoForm, opcoesDeAtividade } from './editar.js';
 import { linhaDoRecente } from './primeiro-uso.js';
 import { htmlAparencia, htmlPainel } from './ajustes.js';
@@ -99,7 +99,7 @@ test('rodada 21 §1: o ⋯ do cartão e o "Mover para…" do timer, por espaço;
   const leitura = s.grupos[2].timers[0];
   assert.deepEqual(ITENS_DO_MENU_TIMER.map((i) => i.rotulo), ['Editar', 'Mover para…', 'Arquivar…', 'Apagar…']);
   assert.match(htmlDoMenuTimer(leitura), /data-mt="mover" data-timer="12">Mover para…/);
-  assert.match(cartaoTimer(leitura, AGORA, false), /<button class="km" data-acao="menu-timer" data-timer="12" title="Mais"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
+  assert.match(linhaTimer(leitura, AGORA, false), /<button class="km" data-acao="menu-timer" data-timer="12" title="Mais"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
   assert.match(fonte('cartoes.js'), /\$\{botaoMenuTimer\(timer\)\}/);
   // os destinos: por espaço, os grupos e o "Sem grupo" de cada um; onde ele está, desabilitado
   assert.deepEqual(
@@ -165,14 +165,17 @@ test('rodada 21 §2: o cabeçalho em duas linhas, com o "+ Novo" principal (a or
   // o total é o maior texto do cabeçalho (spec 018: os tamanhos são tokens em rem do tema.css)
   const tema = readFileSync(new URL('../css/tema.css', import.meta.url), 'utf8');
   const rem = (token) => Number(tema.match(new RegExp(`${token}: ([\\d.]+)rem;`))[1]);
-  const px = (sel) => 16 * rem(css.match(new RegExp(`${sel} \\{[^}]*font-size: var\\((--f-\\d+)\\)`))[1]);
+  // spec 025: o total tem o token dele (--f-total, 40 px)
+  const px = (sel) => 16 * rem(css.match(new RegExp(`${sel} \\{[^}]*font-size: var\\((--f-[a-z\\d]+)\\)`))[1]);
   assert.ok(px('\\.day b') > px('\\.logo') && px('\\.day b') > px('\\.novo'), 'o total é o maior');
   // sem espaço, as ações da linha 2 viram ícones antes de a linha quebrar (o "+ Novo" mantém o texto)
   assert.match(css, /\.top\.compacta \.acao \{ width: 1\.875rem;[^}]*\}\s*\.top\.compacta \.acao \.rot \{ display: none; \}/);
   assert.doesNotMatch(css, /\.novo[^{]*\.rot|compacta \.novo|l1-[a-z-]+ \.novo/);
-  assert.match(fonte('painel.js'), /if \(acoes\.offsetTop > telas\.offsetTop \+ 4\) top\.classList\.add\('compacta'\);/);
-  // cada ação tem o texto na dica (o ícone sozinho continua dizendo o que faz)
-  for (const id of ['bt-pausar-tudo', 'bt-zerar-todos']) assert.match(l2, new RegExp(`id="${id}"[^>]*title="`), id);
+  // spec 025: em etapas (as ações viram ícone, depois os totais dos espaços saem); a primeira é esta
+  assert.match(fonte('painel.js'), /const quebrou = \(\) => acoes\.offsetTop > telas\.offsetTop \+ 4;\s*if \(quebrou\(\)\) top\.classList\.add\('compacta'\);/);
+  // cada ação tem o texto na dica (o ícone sozinho continua dizendo o que faz); spec 025: o
+  // "Zerar todos" foi para o menu ⋯, que tem a dica dele
+  for (const id of ['bt-pausar-tudo', 'bt-mais-topo']) assert.match(l2, new RegExp(`id="${id}"[^>]*title="`), id);
   // "N rodando" e "Pausar tudo" saíram do corpo do Painel
   assert.doesNotMatch(fonte('painel.js'), /barraRodando/);
 });
@@ -202,7 +205,8 @@ test('rodada 21 §2: os alvos do tour, dos mini-tours e das dicas existem no cab
     .map((p) => p.alvo)
     .concat(Object.values(DICAS).map((d) => d.alvo?.()))
     .filter((a) => typeof a === 'string' && a.startsWith('#bt-') || a === '#total-dia' || a === '#abas .abas');
-  assert.ok(alvos.includes('#bt-novo') && alvos.includes('#bt-pausar-tudo') && alvos.includes('#bt-zerar-todos'));
+  // spec 025: o passo do "Zerar todos" aponta o ⋯ do topo, onde ele mora agora
+  assert.ok(alvos.includes('#bt-novo') && alvos.includes('#bt-pausar-tudo') && alvos.includes('#bt-mais-topo'));
   for (const a of alvos) {
     const id = a.split(' ')[0].slice(1);
     assert.match(INDEX, new RegExp(`id="${id}"`), a);
@@ -214,7 +218,7 @@ test('rodada 21 §2: os alvos do tour, dos mini-tours e das dicas existem no cab
 test('rodada 21 §3: a linha do tempo do Painel recolhe, lembra e desliga', () => {
   const s = snapDe();
   const aberta = secaoLinhaDoPainel(s.grupos, 0, AGORA, { mostrar: true, aberta: true });
-  assert.match(aberta, /^<section class="grp lt-painel">\s*<div class="gh"><button class="gd" data-acao="dobrar" data-grupo="linha-do-tempo" aria-expanded="true"><span class="fd" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="seta">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/span><b>Linha do tempo<\/b><\/button><\/div>\s*<div class="tl">/);
+  assert.match(aberta, /^<section class="grp lt-painel">\s*<div class="gh"><button class="gd" data-acao="dobrar" data-grupo="linha-do-tempo" aria-expanded="true"><span class="fd" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="seta">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/span><b>Linha do tempo<\/b><\/button><\/div>\s*<div class="tl" data-rolagem="painel-linha">/);
   // recolhida: só o cabeçalho, com a seta dos grupos
   const fechada = secaoLinhaDoPainel(s.grupos, 0, AGORA, { mostrar: true, aberta: false });
   assert.match(fechada, /class="grp lt-painel fechado"/);
@@ -287,12 +291,13 @@ test('revisão 21 I1: o "Sem grupo" de um espaço arquivado vem marcado, com o n
   for (const f of ['editar.js', 'primeiro-uso.js']) assert.doesNotMatch(fonte(f), /\? ' selected' :/, f);
 });
 
-test('revisão 21 M1: a linha do tempo do Painel mostra o cabeçalho sempre; sem tempo, "Nada contado hoje"', () => {
+// spec 025 (D37): sem tempo, a régua vazia (o .vz-lt do mockup) com a frase mais longa
+test('revisão 21 M1: a linha do tempo do Painel mostra o cabeçalho sempre; sem tempo, "Nada contado hoje…"', () => {
   const s = snapDe();
   const vazio = s.grupos.map((g) => ({ ...g, timers: g.timers.map((t) => ({ ...t, trechos: [] })) }));
   const aberta = secaoLinhaDoPainel(vazio, 0, AGORA, { mostrar: true, aberta: true });
   assert.match(aberta, /<b>Linha do tempo<\/b>/);
-  assert.match(aberta, /<p class="vazio">Nada contado hoje<\/p>/);
+  assert.match(aberta, /<div class="vz-lt">[^]*<p>Nada contado hoje\. O tempo aparece aqui quando um timer roda\.<\/p><\/div>/);
   const fechada = secaoLinhaDoPainel(vazio, 0, AGORA, { mostrar: true, aberta: false });
   assert.match(fechada, /<b>Linha do tempo<\/b>/);
   assert.doesNotMatch(fechada, /Nada contado/);

@@ -3,7 +3,7 @@
 // tempo, o "Ajustar hoje", o editar timer e os Ajustes → Atividades.
 import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { contasDoTimer, msDoTimer, totalDeTimers, realAjustado, tempoPorAtividade, divisaoPorAtividade, trechosDoDia, atividadesDosTrechos, SITUACAO, TRABALHO, REUNIAO } from './formato.js';
-import { usarAtividades, botaoReuniao, divisaoDoTimer, linhaDivisao, cartaoTimer, controles, relogioFoco } from './componentes.js';
+import { usarAtividades, botaoReuniao, divisaoDoTimer, linhaDivisao, linhaTimer, controles, relogioFoco } from './componentes.js';
 import { campoAjuste, ajusteDoForm, campoAtividadePadrao, resumoDoTimer, opcoesDeAtividade } from './editar.js';
 import { htmlAtividades } from './ajustes.js';
 import { linhaCompacta, visaoLinha } from './linha.js';
@@ -122,8 +122,8 @@ test('👥: ao lado do ▶, aceso com a reunião, some sem a atividade Reunião 
   usarAtividades(ATIVIDADES.map((a) => (a.id === REUNIAO ? { ...a, arquivada: true } : a)));
   assert.equal(botaoReuniao(parado, 'pe'), '', 'Reunião arquivada');
   usarAtividades(ATIVIDADES);
-  // no cartão, no canto de cima (ao lado do nome); nos controles do painel e do Foco, antes do ▶ grande
-  assert.match(cartaoTimer(parado, 0, false), /<div class="h"><i><\/i><span class="nm">Cliente A<\/span><button class="km" data-acao="menu-timer"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button><button class="pe reu" data-acao="reuniao"/);
+  // na linha do Painel (spec 025), nas ações, depois do ⋯; nos controles do painel e do Foco, antes do ▶ grande
+  assert.match(linhaTimer(parado, 0, false), /<span class="acs"><button class="km" data-acao="menu-timer"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="pontos">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button><button class="ka reu" data-acao="reuniao"/);
   assert.match(controles(parado), /data-acao="zerar"[\s\S]*data-acao="reuniao"[\s\S]*class="big"/);
   assert.deepEqual(SITUACAO.reuniao, { curta: 'reunião', longa: 'reunião' });
 });

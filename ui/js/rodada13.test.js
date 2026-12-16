@@ -3,7 +3,7 @@
 // vista em cada lugar (dock recolhido, dock expandido e app).
 import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { SITUACAO, ehLembrete, lembreteVisivel, situacaoNaTela, timersParaDock, lembretesDeFora, podeEncerrar, textoDosDeFora, dicaDoLembrete } from './formato.js';
-import { cartaoTimer, relogioFoco, usarAtividades, usarEsperaApp, etiquetaSituacao } from './componentes.js';
+import { linhaTimer, relogioFoco, usarAtividades, usarEsperaApp, etiquetaSituacao } from './componentes.js';
 import { campoEspera, ESPERA_OPCOES } from './ajustes.js';
 
 const M = 60_000;
@@ -38,12 +38,12 @@ test('"manual" e "segundo plano": as etiquetas e quem é lembrete', () => {
   assert.equal(podeEncerrar({ rodando: false, situacao: 'segundo_plano' }), true, 'o ■ tira o lembrete');
 });
 
-test('o cartão mostra "manual" com o ▶ rodando e "segundo plano" parado', () => {
+test('a linha do Painel mostra "manual" com o ▶ rodando e "segundo plano" parado', () => {
   usarEsperaApp(0);
   const manual = timer(1, { rodando: true, situacao: 'manual', manual_atividade_id: 1, trechos: [{ inicio: 9 * H, fim: null, origem: 'manual', atividade_id: 1 }] });
-  assert.match(cartaoTimer(manual, 10 * H, false), /<div class="kx"><small class="ksit manual" title="▶ ligado"><span class="s-manual">▶ ligado<\/span><\/small><\/div>/);
+  assert.match(linhaTimer(manual, 10 * H, false), /<div class="kx"><small class="ksit manual" title="▶ ligado"><span class="s-manual">▶ ligado<\/span><\/small><\/div>/);
   const sp = timer(2, { situacao: 'segundo_plano', espera_ultima: 9 * H });
-  assert.match(cartaoTimer(sp, 15 * H, false), /<small class="ksit segundo_plano" title="segundo plano"><span class="s-segundo_plano">segundo plano<\/span><\/small>/);
+  assert.match(linhaTimer(sp, 15 * H, false), /<small class="ksit segundo_plano" title="segundo plano"><span class="s-segundo_plano">segundo plano<\/span><\/small>/);
   // no painel do timer, parado, o lembrete fica no lugar do motivo
   assert.match(relogioFoco(sp, 15 * H), /<div class="why"><span class="lembrete segundo_plano">segundo plano<\/span><\/div>/);
   // a reunião tem a etiqueta dela
@@ -91,10 +91,10 @@ test('no dock expandido e no app, até a virada por padrão, ou pelo tempo escol
   assert.equal(lembreteVisivel(timer(2, { situacao: 'esperando' }), 9 * H, 60), false, 'sem o instante: some');
   // o que não é lembrete não some
   assert.equal(situacaoNaTela(timer(3, { situacao: 'manual', rodando: true }), 23 * H, 15), 'manual');
-  // no cartão, com o app em 1 h
+  // na linha do Painel, com o app em 1 h
   usarEsperaApp(60);
-  assert.doesNotMatch(cartaoTimer(t, 10 * H, false), /ksit/);
-  assert.match(cartaoTimer(t, 8 * H + 30 * M, false), /<small class="ksit esperando"/);
+  assert.doesNotMatch(linhaTimer(t, 10 * H, false), /ksit/);
+  assert.match(linhaTimer(t, 8 * H + 30 * M, false), /<small class="ksit esperando"/);
   usarEsperaApp(0);
 });
 

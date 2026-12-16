@@ -3,7 +3,7 @@
 // e a opção do dock nos Ajustes.
 import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { dicaDoTotalDoDia, totalDeTimers, curto } from './formato.js';
-import { cartaoTimer, usarAtividades } from './componentes.js';
+import { linhaTimer, usarAtividades } from './componentes.js';
 import { campoDockModo, campoAoMinimizar } from './ajustes.js';
 
 const S = 1000;
@@ -48,16 +48,17 @@ test('dica do total do dia com cinco ajustes: até 3 nomes e depois "+N"', () =>
   assert.equal(dicaDoTotalDoDia(ts, 10 * H), 'tempo contado 1h 00min · ajustes +50min (A, B, C +2)');
 });
 
-test('o cartão do Painel mostra o ajuste de hoje embaixo do nome', () => {
+test('a linha do Painel mostra o ajuste de hoje como a etiqueta dela', () => {
   const cliente_c = { ...timer(2, 'Cliente C', [], [{ ...aj(1, 30 * M), motivo: 'reunião' }]), zerado_em: 0 };
-  assert.match(cartaoTimer(cliente_c, 10 * H, false), /<div class="kx"><em class="mao" title="ajustado: \+30 min · reunião">ajuste \+30 min<\/em><\/div>/);
-  // com a reunião rodando, a marca curta ao lado da etiqueta dela
+  assert.match(linhaTimer(cliente_c, 10 * H, false), /<div class="kx"><em class="mao" title="ajustado: \+30 min · reunião">ajuste \+30 min<\/em><\/div>/);
+  // com a reunião rodando, a marca curta ao lado da etiqueta dela (como no cartão de antes; revisão
+  // final da spec 025)
   const reu = { ...cliente_c, manual_atividade_id: 2, trechos: [{ inicio: 9 * H, fim: null, origem: 'manual', atividade_id: 2 }] };
-  assert.match(cartaoTimer(reu, 10 * H, false), /<div class="kx"><div class="kreu"[^]*<\/div><em class="mao"[^>]*>\+30 min<\/em><\/div>/);
+  assert.match(linhaTimer(reu, 10 * H, false), /<div class="kx"><div class="kreu"[^]*<\/div><em class="mao"[^>]*>\+30 min<\/em><\/div><span class="sp">/);
   // sem ajuste, sem a marca
-  assert.doesNotMatch(cartaoTimer(timer(3, 'Flow', []), 10 * H, false), /class="mao"/);
+  assert.doesNotMatch(linhaTimer(timer(3, 'Flow', []), 10 * H, false), /class="mao"/);
   // ajuste feito antes do zerar não entra no número, nem na marca
-  assert.doesNotMatch(cartaoTimer({ ...cliente_c, zerado_em: 6 * H }, 10 * H, false), /class="mao"/);
+  assert.doesNotMatch(linhaTimer({ ...cliente_c, zerado_em: 6 * H }, 10 * H, false), /class="mao"/);
 });
 
 test('Ajustes: o dock sempre à vista ou só com pergunta, e o minimizar sem prometer o dock', () => {

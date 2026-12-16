@@ -3,7 +3,7 @@
 // do timer, a etiqueta da reunião nos cartões e no dock, e o "Ajustar hoje" já numa atividade.
 import { test } from 'node:test'; import assert from 'node:assert/strict';
 import { linhasDeAtividade, situacaoDoTimer, timersParaDock, SITUACAO, TRABALHO, REUNIAO } from './formato.js';
-import { usarAtividades, linhasAtividades, etiquetaReuniao, linhaDivisao, cartaoTimer, relogioFoco, controles } from './componentes.js';
+import { usarAtividades, linhasAtividades, etiquetaReuniao, linhaDivisao, linhaTimer, relogioFoco, controles } from './componentes.js';
 import { campoAjuste, ajusteDoForm } from './editar.js';
 
 const M = 60_000;
@@ -79,13 +79,13 @@ test('painel do timer: o relógio grande é o total, e embaixo uma linha por ati
   assert.match(controles(t), /data-acao="parar-reuniao"/);
 });
 
-test('cartão com a reunião rodando: a etiqueta "reunião" e o tempo dela, menor; o principal é o total', () => {
+test('a linha do Painel com a reunião rodando: a etiqueta "reunião" e o tempo dela, menor; o principal é o total', () => {
   const t = cliente_a();
   assert.equal(etiquetaReuniao(t, AGORA), '<div class="kreu" style="--a:#e8a23a" title="reunião: o tempo dela"><b>reunião</b><span class="mono" data-at-hm="7:2">1:10</span></div>');
-  const c = cartaoTimer(t, AGORA, false);
+  const c = linhaTimer(t, AGORA, false);
   assert.match(c, /class="kreu"[^]*data-tempo="7">3:10:00</);
   assert.equal(etiquetaReuniao(cliente_a({ manual_atividade_id: TRABALHO }), AGORA), '', 'sem reunião, nada');
-  assert.doesNotMatch(cartaoTimer(cliente_a({ manual_atividade_id: null, rodando: false }), AGORA, false), /kreu/);
+  assert.doesNotMatch(linhaTimer(cliente_a({ manual_atividade_id: null, rodando: false }), AGORA, false), /kreu/);
 });
 
 test('dock: "reunião + Claude" com os dois rodando, e a sublinha por atividade no expandido', () => {

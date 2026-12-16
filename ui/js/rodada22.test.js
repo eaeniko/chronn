@@ -38,9 +38,11 @@ test('rodada 22: a área da hora tem só a data e o total', () => {
   // depois do espaço que empurra, só o total
   const depois = L1.slice(L1.indexOf('<div class="sp"></div>') + '<div class="sp"></div>'.length);
   assert.doesNotMatch(depois, /<button/);
-  // o total é o maior texto da tela (mono), com a data por cima, fora da linha do meio
-  assert.match(CSS, /\.day b \{ font-size: var\(--f-28\);/, 'spec 018: o maior token (28 px; eram 30)');
-  assert.match(CSS, /\.day small \{ position: absolute; right: 0; bottom: 100%;/);
+  // o total é o maior texto da tela (mono). Spec 025 (US 025.1): o token dele (--f-total, 40 px; era
+  // o --f-28), e a data e o real numa linha só embaixo dele (revisão da parte A1; o
+  // spec025.test.js confere a grade)
+  assert.match(CSS, /\.day b \{[^}]*font-size: var\(--f-total\);/, 'spec 025: o total grande do mockup');
+  assert.match(CSS, /\.day \{ display: grid; grid-template-columns: 1fr auto;/);
 });
 
 test('rodada 22: o "+ Novo" é o principal (preenchido, 36 px, ícone + texto)', () => {
@@ -60,7 +62,8 @@ test('rodada 22: o "+ Novo" é o principal (preenchido, 36 px, ícone + texto)',
 });
 
 test('rodada 22: a linha 2: o menu das telas, as abas e, à direita, as ações em fantasma', () => {
-  emOrdem(L2, ['class="telas"', 'id="bt-telas"', 'id="abas-sep"', 'id="abas"', 'class="sp"', 'id="rodando"', 'class="pt-on"', 'id="bt-pausar-tudo"', 'id="bt-zerar-todos"']);
+  // spec 025: o "Zerar todos" foi para o menu ⋯, o último da linha
+  emOrdem(L2, ['class="telas"', 'id="bt-telas"', 'id="abas-sep"', 'id="abas"', 'class="sp"', 'id="rodando"', 'class="pt-on"', 'id="bt-pausar-tudo"', 'id="bt-mais-topo"']);
   assert.doesNotMatch(L2, /data-visao=/, 'as telas saíram da linha (estão no menu)');
   assert.match(L2, /<button class="telas-bt" id="bt-telas" data-acao="telas-menu"[^>]*aria-haspopup="menu" aria-expanded="false"><span class="tn">Painel<\/span><span class="seta" aria-hidden="true"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="seta"><\/svg><\/span><\/button>/);
   // fantasma: sem fundo nem borda até o hover
@@ -152,6 +155,7 @@ test('rodada 22: os alvos do tour, dos mini-tours e das dicas existem; o passo d
     .map((p) => p.alvo)
     .concat(Object.values(DICAS).map((d) => d.alvo?.({ grupos: [] })))
     .filter((a) => typeof a === 'string' && /^#(bt-|total-dia|abas)/.test(a));
-  for (const a of ['#bt-telas', '#bt-novo', '#bt-zerar-todos', '#bt-pausar-tudo', '#bt-ajustes', '#bt-tour', '#total-dia']) assert.ok(alvos.includes(a), a);
+  // spec 025: o passo do "Zerar todos" aponta o ⋯ do topo
+  for (const a of ['#bt-telas', '#bt-novo', '#bt-mais-topo', '#bt-pausar-tudo', '#bt-ajustes', '#bt-tour', '#total-dia']) assert.ok(alvos.includes(a), a);
   for (const a of alvos) assert.match(INDEX, new RegExp(`id="${a.split(' ')[0].slice(1)}"`), a);
 });

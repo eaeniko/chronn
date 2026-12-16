@@ -16,7 +16,7 @@ import {
   botaoEncerrar,
   podeEncerrar,
   htmlEtiqueta,
-  cartaoTimer,
+  linhaTimer,
   cabecalhoGrupo,
   controles,
   linhasAtividades,
@@ -104,7 +104,9 @@ test('spec 017 (US 017.4): as páginas estáticas marcam o lugar e o preencherIc
   // o index.html só marca o lugar, e o painel.js desenha logo depois dos textos
   const idx = HTML.find(([f]) => f === 'index.html')[1];
   const lugares = [...idx.matchAll(/<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="(\w+)"><\/svg>/g)].map((m) => m[1]);
-  assert.deepEqual(lugares, ['mais', 'baixar', 'ajuda', 'engrenagem', 'seta', 'pausa', 'zerar', 'x', 'x']);
+  // spec 025: o "← Voltar" dos Ajustes mora no topo (o primeiro), e o "Zerar todos" (o ícone zerar)
+  // foi para o menu ⋯ (o ícone pontos)
+  assert.deepEqual(lugares, ['voltar', 'mais', 'baixar', 'ajuda', 'engrenagem', 'seta', 'pausa', 'pontos', 'x', 'x']);
   assert.match(ler(new URL('painel.js', PASTA_JS)), /aplicarTextos\(document\);\n[^\n]*\npreencherIcones\(document\);/);
 });
 
@@ -391,7 +393,7 @@ test('spec 017 (US 017.4, D47): nenhum símbolo de controle nos botões do index
   // o que vem de fora do literal (os textos, os ícones montados): desenhado, nenhum botão tem os símbolos
   const t = { ...manual(7, 'esperando'), nome: 'Cliente A', sessoes: [{ id: 's1', nome: 'Flow', cwd: 'C:/x', estado: 'parada' }] };
   const desenhos = [
-    cartaoTimer(t, AGORA, false),
+    linhaTimer(t, AGORA, false),
     cabecalhoGrupo({ id: 3, nome: 'Casa', timers: [t] }, AGORA, true),
     cabecalhoGrupo({ id: 3, nome: 'Casa', timers: [t] }, AGORA, false),
     controles(t, AGORA),
@@ -404,7 +406,9 @@ test('spec 017 (US 017.4, D47): nenhum símbolo de controle nos botões do index
   }
   // o "← Voltar" dos Ajustes virou o ícone ao lado do texto "Voltar" (o texto com a seta saiu)
   for (const d of Object.values(DICIONARIOS)) assert.equal(d.voltar, undefined);
-  assert.match(ler(new URL('ajustes.js', PASTA_JS)), /data-aj="voltar">\$\{icone\('voltar'\)\}<span>\$\{TEXTOS\.voltarBt\}<\/span><\/button>/);
+  // (spec 025: no topo da janela, no index.html)
+  const idx = HTML.find(([f]) => f === 'index.html')[1];
+  assert.match(idx, /data-acao="voltar"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="voltar"><\/svg><span data-texto="voltarBt">Voltar<\/span><\/button>/);
 });
 
 test('spec 017 (US 017.4): os botões só de ícone continuam com a dica e o nome (title e aria-label)', () => {
@@ -553,13 +557,14 @@ test('revisão da parte C (M2): as dicas do dock dizem o que o D2 faz, nos dois 
       assert.ok(dica.includes('▶') && dica.includes('■'), dica);
       assert.ok(dica.indexOf('▶') < dica.indexOf('■'), `na ordem do dock: ${dica}`);
     }
-    // a ajuda de "Lembretes no dock": o ▶ e o ■ do "esperando você", e o ▶ do pausado
-    assert.ok(d.esperaSecaoDica.includes('■'), d.esperaSecaoDica);
+    // a ajuda de "Lembretes no dock": o ▶ e o ■ do "esperando você", e o ▶ do pausado (no "Saiba
+    // mais" desde a spec 025, D26)
+    assert.ok(d.esperaSecaoDicaMais.includes('■'), d.esperaSecaoDicaMais);
   }
   // o "Espaço em texto": só o nome do espaço, em cima do nome do timer (o estado foi para o selo)
-  assert.match(pt.dockEspacoDica, /Espaço em texto: o nome do espaço em cima do nome do timer\./);
-  assert.match(en.dockEspacoDica, /Space as text: the space name above the timer name\./);
-  for (const d of [pt, en]) assert.doesNotMatch(d.dockEspacoDica, /antes do que o timer está fazendo|before what the timer is doing/);
+  assert.match(pt.dockEspacoDicaMais, /Espaço em texto: o nome do espaço em cima do nome do timer\./);
+  assert.match(en.dockEspacoDicaMais, /Space as text: the space name above the timer name\./);
+  for (const d of [pt, en]) assert.doesNotMatch(`${d.dockEspacoDica} ${d.dockEspacoDicaMais}`, /antes do que o timer está fazendo|before what the timer is doing/);
   // o pausado segue só com o ▶ (é o que ele tem)
   assert.equal(pt.dicaLembretePausado('T'), 'T: pausado. ▶ para retomar.');
   assert.equal(en.dicaLembretePausado('T'), 'T: paused. ▶ to resume.');
@@ -592,14 +597,16 @@ test('revisão final (F-M1): o "Mais opções" do dialogo.css não pega o "·" d
 test('revisão final (F-M2 e F-M3): o 👥 apagado e o ■ dos cartões numa regra só', () => {
   const app = regras(CSS.find(([f]) => f === 'app.css')[1]);
   const com = (sel, prop) => app.filter((r) => r.seletores.includes(sel) && new RegExp(`(^|;)\\s*${prop}\\s*:`).test(r.corpo));
-  // a cor do 👥 apagado nos cartões: uma declaração só (a outra nunca valia)
-  assert.equal(com('.k .h .reu:not(.on)', 'color').length, 1);
-  assert.match(com('.k .h .reu:not(.on)', 'color')[0].corpo, /background: var\(--btn\); color: var\(--tx2\);/);
-  // o ■ do cartão e o do cartão compacto: a medida na regra comum
-  for (const sel of ['.k .pe', '.kc .pe']) {
-    const r = com(sel, 'width');
-    assert.equal(r.length, 1, sel);
-    assert.deepEqual(r[0].seletores, ['.k .pe', '.kc .pe']);
-    assert.match(r[0].corpo, /width: 1\.75rem; height: 1\.75rem;/);
-  }
+  // a cor do 👥 apagado nos cartões: uma declaração só (a outra nunca valia). Spec 025: o cartão do
+  // Painel (.k) virou a linha (.kl, com as ações na regra dela); ficam as do cartão dos Cartões (.kc)
+  assert.equal(com('.kc .h .reu:not(.on)', 'color').length, 1);
+  assert.match(com('.kc .h .reu:not(.on)', 'color')[0].corpo, /background: var\(--btn\); color: var\(--tx2\);/);
+  // o ■ do cartão: a medida numa regra só
+  const r = com('.kc .pe', 'width');
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].seletores, ['.kc .pe']);
+  assert.match(r[0].corpo, /width: 1\.75rem; height: 1\.75rem;/);
+  // na linha do Painel, o ⋯, o 👥 e o ■ numa regra só
+  assert.equal(com('.kl .ka', 'width').length, 1);
+  assert.deepEqual(com('.kl .ka', 'width')[0].seletores, ['.kl .km', '.kl .ka']);
 });

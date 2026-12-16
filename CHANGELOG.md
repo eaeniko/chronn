@@ -3,6 +3,35 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.8] - 2026-12-16
+
+### Changed
+- The top of the main window is shorter, in two lines. The day total is large on the right, with
+  the date and the real time below it. The spaces work as a filter, each with its own total, and
+  "Reset all" moved into the ⋯ at the end of the second line.
+- The Panel is a list: one short row per timer, with the times lined up in a column. The space
+  header is gone; under "All", each group shows a small square in its space's color.
+- The actions of a row (meeting, stop and ⋯) appear on hover, with the keyboard and on touch, and
+  stay visible on a running or selected row. A row shows the meeting and "waiting for you"
+  together.
+- The timeline sits below the list, shows up to 5 timers and scrolls inside. It shrinks in a
+  short window.
+- The "Which timer?" question fits on one line, with a bell. The timer panel's clock is now
+  smaller than the day total.
+- Settings has a one-line header with "← Back", and the list on the left marks the section you
+  are looking at. Long help texts show one sentence and a "Learn more" with the rest.
+- Buttons that wait for the app turn off at once and, after a moment, show "Saving…",
+  "Deleting…" or "Archiving…" with a small spinner. While the app opens, it shows the shape of
+  the rows.
+- Empty screens (Panel, Cards, Focus, an empty group, the timeline) explain what goes there and
+  have "+ New timer" right there. Cards no longer say "no card yet".
+- Dialogs, the view switch, the Undo bar, an answered question and the expanded dock move with
+  short fades. Nothing moves when "reduce motion" is on in Windows.
+- In "Link to a timer" and "Link a session", screen readers read the lists as options, the first
+  result is marked as you type, and Enter only creates a new timer when nothing matches or when
+  you picked "+ New timer". A folder search treats `\` and `/` the same.
+- The space tabs of the main window work with the arrow keys, Home and End, like the dock's.
+
 ## [0.6.7] - 2026-12-16
 
 ### Added

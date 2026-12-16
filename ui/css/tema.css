@@ -95,11 +95,15 @@
   --f-14: .875rem;  /* toda a interface: nomes dos timers, botões, tempos das linhas */
   --f-16: 1rem;     /* leitura (diálogos, ajuda) e títulos de espaço e de timer */
   --f-20: 1.25rem;  /* títulos de seção e o total compacto */
-  --f-28: 1.75rem;  /* o total do dia */
-  /* os relógios grandes: crescem com a janela (o vw), entre dois tamanhos em rem. O do painel do
-     timer é o da spec (no mockup, o 6cqw é da janela inteira, o mesmo que o 6vw aqui); o do Foco
-     fica no tamanho de antes (56 a 84 px) */
-  --f-relogio: clamp(2.5rem, 6vw, 3.5rem);
+  --f-28: 1.75rem;  /* os segundos do relógio do Foco (era o do total do dia até a spec 025) */
+  /* spec 025 (US 025.1): o total do dia no topo, grande e sozinho à direita (o .hero do mockup da
+     direção A); fora dos degraus, com um papel só */
+  --f-total: 2.5rem;
+  /* os relógios grandes, entre dois tamanhos em rem. O do painel do timer no Painel fica menor e
+     mais leve que o total do dia (spec 025, o .det do mockup da direção A): cresce com a largura do
+     painel (o cqw; o .fx é o contêiner), 36 px a 1184 e a 820, no peso 300, contra os 40 px do total
+     no 700. O do Foco cresce com a janela (o vw) e fica no tamanho de antes (56 a 84 px) */
+  --f-relogio: clamp(2.25rem, 5cqw, 2.75rem);
   --f-relogio-foco: clamp(3.5rem, 8vw, 5.25rem);
   /* Spec 018 (US 018.5): o espaço (4, 8, 12, 16, 24 e 32 px) e o raio. O --r-xs é das marcas
      pequenas (o quadradinho do espaço, as barras da linha do tempo, de 5 a 10 px), que com o
@@ -128,6 +132,9 @@
   --ic-16: 1rem;
   --ic-20: 1.25rem;
   --ic-24: 1.5rem;
+  /* o lado da caixa de marcar (.chk input, dialogo.css), que o "Saiba mais" embaixo de uma caixa
+     também usa para alinhar ao texto dela (ajustes.css; spec 025) */
+  --chk: 15px;
 }
 
 /* os ícones do conjunto: em currentColor, no tamanho de um token (cada lugar escolhe o seu) */

@@ -4,7 +4,7 @@
 // Ajustes → Sobre. Quem busca e instala é o núcleo (`atualizacao_procurar`, `atualizacao_instalar`);
 // a página só mostra. A novidade é `{ versao, notas }`, ou nula.
 import { chamar, ouvir } from './api.js';
-import { esc } from './componentes.js';
+import { esc, comSaibaMais } from './componentes.js';
 import { abrirDialogo, textoDoErro } from './editar.js';
 import { dataDoBackup, tamanho } from './formato.js';
 import { PERFIL_TESTE } from './nome.js';
@@ -66,6 +66,7 @@ export function abrirAtualizar(novidade, teste = PERFIL_TESTE) {
     titulo: esc(TEXTOS.atualizarTitulo(novidade.versao)),
     corpo: corpoAtualizar(novidade),
     enviar: TEXTOS.atualizarEReiniciar,
+    aguardando: TEXTOS.baixando(),
     cancelar: TEXTOS.depois,
     classe: 'dlg-atualizar',
     aoMontar(form) {
@@ -128,7 +129,8 @@ export const textoDaUltima = (ms) => (ms ? TEXTOS.atuUltima(dataHoraLocal(ms)) :
  * O bloco de atualização do Sobre: o botão com o resultado na linha, a caixa da busca automática
  * (com a dica: uma vez por dia; a busca e a contagem são o único uso da internet do app), a caixa
  * "Contar esta cópia (anônimo)" (spec 037: marcada com `contar`, apagada sem a busca automática,
- * porque a contagem sai com ela) e a data da última busca.
+ * porque a contagem sai com ela) e a data da última busca. A dica longa da contagem é uma frase,
+ * com o resto no "Saiba mais" (spec 025, D26).
  */
 export function htmlAtualizacao({ ligada, ultima, estado = null, novidade = null, app = '', contar = true }) {
   return `<div class="aj-atu" data-bloco="atualizacao">
@@ -136,9 +138,13 @@ export function htmlAtualizacao({ ligada, ultima, estado = null, novidade = null
 <label class="chk">
   <input type="checkbox" name="atualizar_auto"${ligada ? ' checked' : ''}><span>${esc(TEXTOS.atualizarAuto)}<small>${esc(TEXTOS.atualizarAutoDica(app))}</small></span>
 </label>
-<label class="chk">
+${comSaibaMais(
+  `<label class="chk">
   <input type="checkbox" name="contar_copia"${contar ? ' checked' : ''}${ligada ? '' : ' disabled'}><span>${esc(TEXTOS.contarCopia)}<small>${esc(TEXTOS.contarCopiaDica(app))}</small></span>
-</label>
+</label>`,
+  esc(TEXTOS.contarCopiaDicaMais),
+  'contar_copia',
+)}
 <small class="aj-atu-data" data-atu="ultima">${esc(textoDaUltima(ultima))}</small>
 </div>`;
 }

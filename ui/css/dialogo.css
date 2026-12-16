@@ -4,10 +4,22 @@
 
 .dlg-fundo {
   position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: var(--e-5);
-  background: color-mix(in srgb, var(--sombra) 45%, transparent); animation: dlg-in .12s ease-out;
+  background: color-mix(in srgb, var(--sombra) 45%, transparent);
 }
 :root[data-tema="claro"] .dlg-fundo { background: color-mix(in srgb, var(--sombra) 28%, transparent); }
-@keyframes dlg-in { from { opacity: 0 } }
+/* spec 025 (US 025.7): o diálogo entra com fade e uma subida de 4 px (o fundo só com fade); a saída
+   é na hora. Só com movimento permitido. */
+@media (prefers-reduced-motion: no-preference) {
+  .dlg-fundo { animation: dlg-fundo-in .16s ease-out; }
+  .dlg { animation: dlg-in .16s ease-out; }
+  /* a troca de passo de um diálogo já aberto: sem repetir a entrada */
+  .dlg-fundo.troca, .dlg-fundo.troca .dlg { animation: none; }
+  .faixa { animation: faixa-in .18s ease-out; }
+}
+@keyframes dlg-fundo-in { from { opacity: 0 } }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(4px) } }
+/* a faixa do rodapé já tem o translateX(-50%): ele fica durante a subida de 8 px */
+@keyframes faixa-in { from { opacity: 0; transform: translate(-50%, 8px) } }
 
 .dlg {
   width: min(27.5rem, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column;
@@ -52,6 +64,16 @@
 .dlg .bt.perigo, .dlg .bt.perigo-txt { color: var(--perigo); }
 .dlg .bt.perigo:hover, .dlg .bt.perigo-txt:hover { background: color-mix(in srgb, var(--perigo) var(--chip), var(--pn)); }
 .dlg .bt:disabled { opacity: .6; cursor: default; }
+/* spec 025 (D36): o botão ocupado (o ocupar() do componentes.js, também nos Ajustes): desligado na
+   hora, como antes; passados 150 ms, o texto de espera com um spinner de 1em antes. Com o texto à
+   vista, o botão fica legível (sem o apagado do desligado). O giro é a única animação que se repete,
+   e só enquanto o botão espera (o spinner só existe aí); com "menos movimento", fica parado */
+.dlg .bt:disabled:has(> .giro) { opacity: 1; cursor: progress; }
+.giro { display: inline-block; width: 1em; height: 1em; margin-right: .375em; vertical-align: -.125em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .giro { animation: girar .8s linear infinite; }
+}
+@keyframes girar { to { transform: rotate(1turn); } }
 
 /* campos */
 .campo { display: flex; flex-direction: column; gap: var(--e-1); margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -173,9 +195,9 @@ details.mais > summary:focus-visible { outline: 2px solid var(--foco); outline-o
 
 /* o rótulo inteiro é o alvo da caixa: 24 px no mínimo */
 .chk { display: flex; align-items: flex-start; gap: var(--e-2); min-height: 1.5rem; cursor: pointer; color: var(--tx2); }
-.chk input { margin: 2px 0 0; accent-color: var(--acento); width: 15px; height: 15px; flex-shrink: 0; }
+.chk input { margin: 2px 0 0; accent-color: var(--acento); width: var(--chk); height: var(--chk); flex-shrink: 0; }
 .chk span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.aj-atu .chk:has(input:disabled) { color: var(--mu); cursor: default; }
+.aj-atu .chk:has(input:disabled) { cursor: default; }
 
 /* desde o início / daqui para frente */
 .escolhas { display: flex; flex-direction: column; gap: var(--e-1); }

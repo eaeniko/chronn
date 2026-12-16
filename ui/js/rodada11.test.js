@@ -16,7 +16,7 @@ import {
   TRABALHO,
   REUNIAO,
 } from './formato.js';
-import { usarAtividades, usarCorte, cartaoTimer, relogioFoco, controles, cabecalhoGrupo, marcaAjuste } from './componentes.js';
+import { usarAtividades, usarCorte, linhaTimer, relogioFoco, controles, cabecalhoGrupo, marcaAjuste } from './componentes.js';
 import { campoAjuste, textoDaFaixaZerado, TEXTO_ZERADOS_TODOS } from './editar.js';
 
 const M = 60_000;
@@ -82,7 +82,7 @@ test('"desde hoje/ontem" segue o dia de trabalho (o corte), não o calendário',
   // o corte do snapshot chega à dica dos cartões e do dock
   usarCorte(C);
   const t = cliente_a({ zerado_em: local(19, 1, 30) });
-  assert.match(cartaoTimer(t, local(19, 10, 0), false), /title="desde ontem 01:30, [^"]+ hoje"/);
+  assert.match(linhaTimer(t, local(19, 10, 0), false), /title="desde ontem 01:30, [^"]+ hoje"/);
   const [d] = timersParaDock({ agora: local(19, 10, 0), config: { corte_min: C }, grupos: [{ id: 1, timers: [t] }] }, local(19, 10, 0));
   assert.equal(d.desde, 'desde ontem 01:30');
   usarCorte(0);
@@ -160,13 +160,13 @@ test('a soma do grupo no período e o tempo real na dica', () => {
 test('"desde …" no painel do timer, na dica dos cartões e do dock', () => {
   const t = cliente_a();
   assert.match(relogioFoco(t, AGORA), /<div class="clk mono" data-relogio="7">6:00<span>:00<\/span><\/div>\n<div class="desde" data-desde="7">desde ontem 14:20<\/div>/);
-  assert.match(cartaoTimer(t, AGORA, false), /<span class="tm mono" data-tempo="7" title="desde ontem 14:20, [^"]+ hoje">6:00:00<\/span>/);
-  // US 003.3: o "desde ontem" à vista no cartão, com dias de antes no número
-  assert.match(cartaoTimer(t, AGORA, false), /<div class="desde kd" data-desde-k="7">desde ontem 14:20<\/div>/);
+  assert.match(linhaTimer(t, AGORA, false), /<span class="tm mono" data-tempo="7" title="desde ontem 14:20, [^"]+ hoje">6:00:00<\/span>/);
+  // US 003.3: o "desde ontem" à vista na linha do Painel (spec 025), com dias de antes no número
+  assert.match(linhaTimer(t, AGORA, false), /<span class="desde kd" data-desde-k="7">desde ontem 14:20<\/span>/);
   const [d] = timersParaDock({ agora: AGORA, grupos: [{ id: 1, timers: [t] }] }, AGORA);
   assert.deepEqual([d.ms, d.desde], [6 * H, 'desde ontem 14:20']);
   // sem zerar: sem a etiqueta nem a dica
-  assert.doesNotMatch(cartaoTimer(cliente_a({ zerado_em: 0 }), AGORA, false), /title="desde/);
+  assert.doesNotMatch(linhaTimer(cliente_a({ zerado_em: 0 }), AGORA, false), /title="desde/);
 });
 
 test('↺ Zerar sem diálogo, "Zerar todos" e o descarte de hoje no "Ajustar hoje"', () => {

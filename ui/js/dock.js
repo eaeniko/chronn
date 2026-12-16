@@ -58,7 +58,7 @@ import {
   espacoEmTexto,
   abaDoDock,
   gruposDaAba,
-  htmlAbasDoDock,
+  htmlAbas,
   idDaAbaDoDock,
   ID_PAINEL_DO_DOCK,
   abaVizinha,
@@ -294,7 +294,7 @@ function expandidoHtml(agora) {
   const total = totalDoDock(snap, agora);
   // as abas logo abaixo do topo (o número delas segue a situação dos Ajustes, como as linhas), e a
   // lista é o painel da aba escolhida (o padrão da WAI-ARIA); vazio, o painel entra no Tab
-  const abas = htmlAbasDoDock(snap, aba, agora, comSituacao());
+  const abas = htmlAbas(snap, aba, { classe: 'dx-abas', idDaAba: idDaAbaDoDock, painel: ID_PAINEL_DO_DOCK, numero: { agora, comSituacao: comSituacao() } });
   const painel = abas ? ` id="${ID_PAINEL_DO_DOCK}" role="tabpanel" aria-labelledby="${idDaAbaDoDock(aba)}"${grupos ? '' : ' tabindex="0"'}` : '';
   return `<div class="dx-top">${marcaDeTeste()}<b class="mono" data-total-dia title="${esc(total.dica)}">${total.texto}</b><small>${TEXTOS.hojeMin}</small><span class="sp"></span>
   ${pausarTudo}

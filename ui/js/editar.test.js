@@ -32,7 +32,8 @@ test('"Ligar a um timer": "+ Novo timer…" no fim, também sem nenhum timer', (
   assert.match(vazio, /Nenhum timer ainda\.<\/p><div class="lista"><button type="button" class="it it-novo" data-novo="1">/);
   const com = corpoLigarATimer({ grupos: [{ id: 1, nome: 'G', timers: [{ id: 5, nome: 'A', cor: '#a00' }, { id: 6, nome: 'B', cor: '#b00' }] }] }, sessao, true);
   assert.match(com, /data-timer="5"[^>]* disabled>.*já ligada/);
-  assert.match(com, /data-timer="6".*<button type="button" class="it it-novo" data-novo="1"><span class="it-n">\+ Novo timer…<\/span><\/button><\/div>$/s);
+  // na lista com busca, o "+ Novo timer…" é uma opção dela (spec 025)
+  assert.match(com, /data-timer="6".*<button type="button" class="it it-novo" data-novo="1" role="option" aria-selected="false" tabindex="-1"><span class="it-n">\+ Novo timer…<\/span><\/button><\/div>$/s);
   // sem quem abra o "Novo timer", fica como era
   assert.doesNotMatch(corpoLigarATimer({ grupos: [] }, sessao), /it-novo/);
   assert.match(corpoLigarATimer({ grupos: [] }, sessao), /<p class="dlg-p">Nenhum timer ainda\.<\/p>$/);
