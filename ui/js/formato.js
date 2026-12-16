@@ -19,16 +19,30 @@ export function relogio(ms) {
   return `${p.h}:${dois(p.m)}:${dois(p.s)}`;
 }
 
-/** { hm: "02:23", s: "16" } para o relógio grande. */
+/**
+ * { hm: "2:23", s: "16" } para o relógio grande (o painel do timer, o cartão grande e o Foco):
+ * as horas sem zero à esquerda, como no cartão (spec 011, D22).
+ */
 export function relogioGrande(ms) {
   const p = partes(ms);
-  return { hm: `${dois(p.h)}:${dois(p.m)}`, s: dois(p.s) };
+  return { hm: `${p.h}:${dois(p.m)}`, s: dois(p.s) };
 }
 
 /** "1:32" (horas e minutos, para totais de grupo). */
 export function horaMin(ms) {
   const p = partes(ms);
   return `${p.h}:${dois(p.m)}`;
+}
+
+/**
+ * O relógio de um timer no dock recolhido (spec 011, D30): "1:32" a partir de 1 min e, no primeiro
+ * minuto, os segundos ("42 s"; en "42s"), para o timer que acabou de começar não parecer parado. O
+ * zero (e o que fica abaixo de 1 s) é "0:00".
+ */
+export function relogioDoRecolhido(ms) {
+  if (ms >= M) return horaMin(ms);
+  const s = partes(ms).s;
+  return s > 0 ? TEXTOS.durSeg(s) : '0:00';
 }
 
 /** "6h 12min", "2h 01min"; "45min" abaixo de 1 h (em inglês, "2h 01m" e "45m"). Total do dia e totais dos grupos. */
@@ -176,8 +190,8 @@ export function msDeHoje(timer, agora) {
 }
 
 /**
- * "desde hoje 09:00", "desde ontem 14:20" ou "desde 15/11 10:05" (de outro ano, "15/11/2025
- * 10:05"): desde quando o número do timer conta (o último zerar). "hoje" e "ontem" são do dia de
+ * "contando desde 09:00" (hoje; spec 011, D22), "desde ontem 14:20" ou "desde 15/11 10:05" (de
+ * outro ano, "15/11/2025 10:05"): desde quando o número do timer conta (o último zerar). "hoje" e "ontem" são do dia de
  * trabalho, pelo corte (`corteMin`, minutos depois da meia-noite local): com o corte às 03:00, um
  * zerar à 01:30 de 19/11 é do dia de trabalho 18, e às 10:00 do 19 diz "desde ontem 01:30" (revisão
  * da rodada 11). A hora e a data mostradas são as do relógio. Vazio sem zerar (zerado "desde
@@ -198,6 +212,19 @@ export function desdeTexto(zeradoEm, agora, corteMin = 0) {
   if (dz === hoje.getTime()) return TEXTOS.desdeHoje(hora);
   if (dz === new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 1).getTime()) return TEXTOS.desdeOntem(hora);
   return TEXTOS.desdeData(dataCurta(z, z.getFullYear() !== new Date(agora).getFullYear()), hora);
+}
+
+/**
+ * Há quanto tempo foi `instante` (spec 010, a sessão parada na lista de ligar): "agora" abaixo de
+ * 1 min, "há 5 min" abaixo de 1 h, "há 2 h" abaixo de 24 h e, depois, "há 3 dias". Sempre para
+ * baixo (59 min ainda é "há 59 min").
+ */
+export function textoHa(instante, agora) {
+  const min = Math.floor(Math.max(0, agora - instante) / M);
+  if (min < 1) return TEXTOS.haAgora;
+  if (min < 60) return TEXTOS.haMin(min);
+  const h = Math.floor(min / 60);
+  return h < 24 ? TEXTOS.haHoras(h) : TEXTOS.haDias(Math.floor(h / 24));
 }
 
 /**

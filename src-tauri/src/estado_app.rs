@@ -217,10 +217,22 @@ pub fn ler_varios(pasta: &str) -> Option<bool> {
 /// O "+ Novo timer…" pedido pela tela (spec 008): a pasta é achada com a trava, as subpastas dela
 /// são lidas sem a trava (`ler_varios`: a de rede e a do WSL parado, nunca), como no
 /// `conferir_regra`, e o pedido é montado com a trava de novo. Chamar fora da thread da interface.
-pub fn pedir_novo_timer(estado: &Estado, sessao_id: &str, pasta: Option<&str>, sempre: Option<bool>) -> Result<PedidoNovoTimer, String> {
+/// `nome` (spec 010): o digitado na busca do "Ligar a um timer" ("+ Novo timer “academia”"); sem
+/// ele, ou só com espaços, a sugestão pela pasta.
+pub fn pedir_novo_timer(
+    estado: &Estado,
+    sessao_id: &str,
+    pasta: Option<&str>,
+    sempre: Option<bool>,
+    nome: Option<&str>,
+) -> Result<PedidoNovoTimer, String> {
     let raiz = trava(estado).pasta_do_novo_timer(sessao_id, pasta)?;
     let lida = ler_varios(&raiz);
-    trava(estado).pedido_novo_timer(sessao_id, pasta, sempre, lida.map(|v| (raiz.as_str(), v)))
+    let mut pedido = trava(estado).pedido_novo_timer(sessao_id, pasta, sempre, lida.map(|v| (raiz.as_str(), v)))?;
+    if let Some(n) = nome.map(str::trim).filter(|n| !n.is_empty()) {
+        pedido.nome = n.to_string();
+    }
+    Ok(pedido)
 }
 
 /// A unidade de `pasta` é deste computador (spec 008): o disco fixo, o removível e o de RAM. A de
@@ -334,7 +346,7 @@ pub const CHAVE_ZERADO_AUTO: &str = "zerado_auto";
 pub struct PedidoNovoTimer {
     pub sessao_id: String,
     /// Nome sugerido: o último nome da pasta do projeto (num worktree, a raiz), como a sugestão
-    /// da pergunta.
+    /// da pergunta, ou o digitado na busca do "Ligar a um timer" (spec 010).
     pub nome: String,
     /// Onde a regra "sempre nesta pasta" fica: a raiz do projeto, como a regra de pasta grava.
     pub pasta: String,
@@ -1545,10 +1557,7 @@ impl Nucleo {
         let regra = self.motor.regras_pasta.iter().find(|r| r.id == regra_id).cloned().ok_or(ta("erro.regra_nao_encontrada"))?;
         let cwd = self.motor.sessoes.get(sessao_id).ok_or(ta("erro.sessao_nao_encontrada"))?.cwd.clone();
         if !nucleo::pastas::subpasta_valida(&regra.pasta, pasta, &cwd) {
-            return Err(format!(
-                "Escolha {} ou uma subpasta dela que tenha a pasta desta conversa.",
-                regra.pasta
-            ));
+            return Err(tfa("erro.subpasta_invalida", &[&regra.pasta]));
         }
         self.salvar_regra(pasta, regra.timer_id, Some(regra_id))
     }
@@ -3085,7 +3094,7 @@ pub(crate) mod testes {
         assert_eq!(s.rodando, 1);
         assert_eq!(s.perguntas.len(), 1);
         assert_eq!(s.perguntas[0].tipo, "conversa_nova");
-        assert_eq!(s.perguntas[0].texto, "Conversa nova: sub · contando em Projeto A pela pasta");
+        assert_eq!(s.perguntas[0].texto, "Sessão nova: sub · contando em Projeto A pela pasta");
         let valores: Vec<&str> = s.perguntas[0].opcoes.iter().map(|o| o.0.as_str()).collect();
         assert_eq!(valores, ["certo", "outro", "novo"]);
         assert_eq!(s.perguntas[0].sessao_id.as_deref(), Some("s2"));
@@ -3316,12 +3325,33 @@ pub(crate) mod testes {
         assert!(n.motor.perguntas.iter().any(|(_, p)| matches!(p, Pergunta::ConversaNova { .. })));
         assert!(n.pastas_a_ler(h(9, 0)).is_empty(), "o laço não lê a pasta da conversa nova");
         let e: Estado = Mutex::new(n);
-        let pedido = pedir_novo_timer(&e, "s1", None, None).unwrap();
+        let pedido = pedir_novo_timer(&e, "s1", None, None, None).unwrap();
         assert_eq!(pedido.pasta, x.to_string_lossy());
         assert!(pedido.pasta_mae, "o aviso de pasta-mãe");
         // a pasta sem vários projetos: sem o aviso
         std::fs::remove_dir_all(x.join("app")).unwrap();
-        assert!(!pedir_novo_timer(&e, "s1", None, None).unwrap().pasta_mae);
+        assert!(!pedir_novo_timer(&e, "s1", None, None, None).unwrap().pasta_mae);
+    }
+
+    /// Spec 010: o "+ Novo timer “academia”" da busca do "Ligar a um timer" leva o nome digitado;
+    /// sem nome, ou só com espaços, a sugestão pela pasta, como antes. O resto do pedido não muda.
+    #[test]
+    fn o_novo_timer_da_busca_leva_o_nome_digitado() {
+        let d = tempfile::tempdir().unwrap();
+        let pasta = d.path().join("app-web");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let mut n = nucleo(h(9, 0));
+        let mud = n.motor.evento(&ev(h(9, 0), "UserPromptSubmit", "s1", &pasta.to_string_lossy()));
+        n.aplicar(&mud).unwrap();
+        let e: Estado = Mutex::new(n);
+        let nome = |digitado: Option<&str>| pedir_novo_timer(&e, "s1", None, None, digitado).unwrap().nome;
+        assert_eq!(nome(Some("academia")), "academia");
+        assert_eq!(nome(Some("  Academia  ")), "Academia", "sem os espaços das pontas");
+        assert_eq!(nome(Some("  ")), "app-web", "só espaços: a sugestão pela pasta");
+        assert_eq!(nome(None), "app-web");
+        let com = pedir_novo_timer(&e, "s1", None, None, Some("academia")).unwrap();
+        let sem = pedir_novo_timer(&e, "s1", None, None, None).unwrap();
+        assert_eq!(PedidoNovoTimer { nome: sem.nome.clone(), ..com }, sem);
     }
 
     /// Spec 008: o `conferir_regra` recebe a leitura das subpastas feita antes da trava.
@@ -4508,7 +4538,7 @@ pub(crate) mod testes {
         assert_eq!(ler_varios(r"\\wsl.localhost\ParadaDoTesteI4\home\u\proj"), None);
         // o "+ Novo timer…" da sessão do WSL, pelo caminho do comando: a pasta não é lida
         let estado: Estado = Mutex::new(n);
-        let p = pedir_novo_timer(&estado, "w1", None, None).unwrap();
+        let p = pedir_novo_timer(&estado, "w1", None, None, None).unwrap();
         assert!(!p.pasta_mae, "{p:?}");
     }
 
@@ -4623,7 +4653,7 @@ pub(crate) mod testes {
         assert!(trechos.iter().filter(|t| t.sessao_id.as_deref() == Some("536b82")).all(|t| t.timer_id == Some(cliente_b)));
         let s = n.snapshot(h(11, 36) + 1_000).unwrap();
         assert_eq!(s.avisos.len(), 1);
-        assert_eq!(s.avisos[0].texto, "Ligada a Cliente B pela conversa anterior");
+        assert_eq!(s.avisos[0].texto, "Ligada a Cliente B pela sessão anterior");
         assert!(n.snapshot(h(11, 36) + 15_000).unwrap().avisos.is_empty(), "some em 15 s");
         // gravado: reaberto, segue herdada
         let gravada = n.banco.sessoes_desde(0).unwrap().into_iter().find(|s| s.id == "536b82").unwrap();

@@ -50,7 +50,7 @@ test('dica do total do dia com cinco ajustes: até 3 nomes e depois "+N"', () =>
 
 test('o cartão do Painel mostra o ajuste de hoje embaixo do nome', () => {
   const cliente_c = { ...timer(2, 'Cliente C', [], [{ ...aj(1, 30 * M), motivo: 'reunião' }]), zerado_em: 0 };
-  assert.match(cartaoTimer(cliente_c, 10 * H, false), /<div class="kx"><em class="mao" title="ajustado à mão: \+30 min · reunião">\+30 min à mão<\/em><\/div>/);
+  assert.match(cartaoTimer(cliente_c, 10 * H, false), /<div class="kx"><em class="mao" title="ajustado: \+30 min · reunião">ajuste \+30 min<\/em><\/div>/);
   // com a reunião rodando, a marca curta ao lado da etiqueta dela
   const reu = { ...cliente_c, manual_atividade_id: 2, trechos: [{ inicio: 9 * H, fim: null, origem: 'manual', atividade_id: 2 }] };
   assert.match(cartaoTimer(reu, 10 * H, false), /<div class="kx"><div class="kreu"[^]*<\/div><em class="mao"[^>]*>\+30 min<\/em><\/div>/);

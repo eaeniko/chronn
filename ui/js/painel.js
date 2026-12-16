@@ -438,20 +438,16 @@ function desenharTopoDaAba() {
 
 /**
  * Sem lugar no cabeçalho (rodada 22). Linha 2: antes de quebrar, as ações viram ícones (com o
- * texto na dica); só depois, se ainda não couber, a linha quebra. Linha 1: primeiro sai o "em
- * breve" do "Lançar o dia", depois o texto dele; o "+ Novo" mantém o texto sempre.
+ * texto na dica); só depois, se ainda não couber, a linha quebra. A linha 1 não muda: o "+ Novo"
+ * mantém o texto sempre (o "Lançar o dia", que encolhia antes, saiu na spec 011).
  */
 function ajustarCabecalho() {
   const top = $('.top');
   const telas = $('.top-l2 .telas');
   const acoes = $('.top-l2 .acoes');
-  const l1 = $('.top-l1');
-  if (!top || !telas || !acoes || !l1) return;
-  top.classList.remove('compacta', 'l1-apertada', 'l1-sem-texto');
+  if (!top || !telas || !acoes) return;
+  top.classList.remove('compacta');
   if (acoes.offsetTop > telas.offsetTop + 4) top.classList.add('compacta');
-  const sobra = () => l1.scrollWidth > l1.clientWidth + 1;
-  if (sobra()) top.classList.add('l1-apertada');
-  if (sobra()) top.classList.add('l1-sem-texto');
 }
 window.addEventListener('resize', ajustarCabecalho);
 
@@ -556,7 +552,7 @@ function andar() {
   const clk = atual && document.querySelector(`[data-relogio="${atual.id}"]`);
   if (clk) {
     const { hm, s } = relogioGrande(msDoTimer(atual, agora));
-    // o relógio grande é "HH:MM" (texto) + "<span>:SS</span>": troca só os dois textos
+    // o relógio grande é "H:MM" (texto) + "<span>:SS</span>": troca só os dois textos
     const seg = clk.querySelector('span');
     if (seg && clk.firstChild?.nodeType === Node.TEXT_NODE) {
       if (clk.firstChild.nodeValue !== hm) clk.firstChild.nodeValue = hm;
@@ -700,7 +696,7 @@ async function aoClicar(ev) {
     case 'outro': {
       // a de sessão nova (opção A): o "Sempre que for na pasta" vem desmarcado, como no dock
       const sempre = sempreDoBotao(alvo.dataset);
-      await ligarATimer(lerSnap, alvo.dataset.sessao, (sessaoId) => agir('pedir_novo_timer', { sessao_id: sessaoId, ...sempre }), {}, sempre);
+      await ligarATimer(lerSnap, alvo.dataset.sessao, (sessaoId, nome) => agir('pedir_novo_timer', { sessao_id: sessaoId, nome, ...sempre }), {}, sempre);
       break;
     }
     case 'novo-timer': {
@@ -1335,7 +1331,7 @@ async function verLigarSessao() {
   const reserva = sessaoDeReserva(p.sessao_id, { nome: p.nome, cwd: p.cwd, timer_id: p.timer_id });
   // o "Sempre que for na pasta" da pergunta do dock (rodada 27) vai junto, também ao "+ Novo timer…"
   const sempre = { sempre: p.sempre ?? null, pasta: p.pasta ?? null };
-  const aoNovo = p.com_novo ? (sessaoId) => agir('pedir_novo_timer', { sessao_id: sessaoId, ...sempre }) : null;
+  const aoNovo = p.com_novo ? (sessaoId, nome) => agir('pedir_novo_timer', { sessao_id: sessaoId, nome, ...sempre }) : null;
   quandoLivre(async () => {
     await ligarATimer(lerSnap, p.sessao_id, aoNovo, reserva, sempre);
     // o "Ligar a um timer" acabou quando não sobra diálogo (o "+ Novo timer…" de dentro dele é

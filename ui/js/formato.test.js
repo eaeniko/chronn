@@ -18,7 +18,7 @@ test('uniaoMs nao conta em dobro e estende aberto', () => {
 });
 test('posicaoNaLinha', () => { const d = 0; const r = posicaoNaLinha(d + 9*3600e3, d + 10*3600e3 + 6*M, d); assert.equal(Math.round(r.left), 9); assert.equal(Math.round(r.width), 10); });
 test('relogioGrande, horaMin e dataDoDia', () => {
-  assert.deepEqual(relogioGrande(58*M + 10e3), { hm: '00:58', s: '10' });
+  assert.deepEqual(relogioGrande(58*M + 10e3), { hm: '0:58', s: '10' }); // spec 011 (D22): sem o zero à esquerda
   assert.equal(horaMin(3600e3 + 32*M + 59e3), '1:32');
   assert.equal(dataDoDia('2026-11-17'), 'Terça, 17 nov');
 });

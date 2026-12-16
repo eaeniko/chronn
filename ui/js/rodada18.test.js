@@ -116,11 +116,11 @@ test('rodada 18: "Projetos recentes neste PC": o nome curto, o caminho na dica, 
   assert.match(h, /<select data-recente="0" aria-label="Timer de app-web"><option value="" selected>—<\/option><option value="1">Projeto X<\/option><option value="2">Reuniões &lt;1&gt;<\/option><\/select>/);
   assert.match(h, /<select data-recente="1"[^>]*><option value="">—<\/option><option value="1">Projeto X<\/option><option value="2" selected>/);
   // a pasta-mãe avisa (a conferência da rodada 15)
-  assert.match(h, /Esta pasta tem vários projetos dentro\. Toda conversa aberta nela vai para Reuniões &lt;1&gt;\./);
+  assert.match(h, /Esta pasta tem vários projetos dentro\. Toda sessão aberta nela vai para Reuniões &lt;1&gt;\./);
   // "Escolher outra pasta…" e o "Não achou?", sempre
   assert.match(h, /data-pu="outra">Escolher outra pasta…/);
   assert.ok(h.endsWith(`<p class="pu-nao-achou">${TEXTO_NAO_ACHOU}</p>`));
-  assert.equal(TEXTO_NAO_ACHOU, 'Não achou? Sem problema: na primeira conversa nova, o Chronn pergunta em qual timer contar e pode lembrar a pasta.');
+  assert.equal(TEXTO_NAO_ACHOU, 'Não achou? Sem problema: na primeira sessão nova, o Chronn pergunta em qual timer contar e pode lembrar a pasta.');
 });
 
 test('rodada 18: sem lista, só o texto, "Escolher outra pasta…" e o "Não achou?"', async () => {

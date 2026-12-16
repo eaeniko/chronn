@@ -5,7 +5,7 @@ import { campoGrupo, grupoDoForm, grupoComNome, NOVO_GRUPO, PALETA, textoDaFaixa
 test('rodada 15: pasta-mãe desmarca o "sempre nesta pasta" e avisa; marcar continua possível', () => {
   const h = campoRegra('G:\\Empresa\\Projeto', { pasta_mae: true }, 'Projeto A');
   assert.match(h, /<input type="checkbox" name="regra"><span>Sempre que for nesta pasta/);
-  assert.match(h, /<p class="dlg-aviso" role="note">Esta pasta tem vários projetos dentro\. Toda conversa aberta nela vai para Projeto A\.<\/p>/);
+  assert.match(h, /<p class="dlg-aviso" role="note">Esta pasta tem vários projetos dentro\. Toda sessão aberta nela vai para Projeto A\.<\/p>/);
   // sem pasta-mãe: marcado, sem aviso
   const normal = campoRegra('G:\\Projeto A', { pasta_mae: false }, 'Projeto A');
   assert.match(normal, /name="regra" checked/);
@@ -152,7 +152,7 @@ test('rodada 15: confirmar a regra numa pasta-mãe ou que já é de outro timer'
   const { confirmacaoDaRegra, corpoPastasDoTimer } = await import('./editar.js');
   assert.equal(confirmacaoDaRegra({ pasta_mae: false, outro_timer_nome: null }, 'Projeto A'), null);
   const mae = confirmacaoDaRegra({ pasta_mae: true }, 'Projeto A');
-  assert.deepEqual(mae, { textos: ['Esta pasta tem vários projetos dentro. Toda conversa aberta nela vai para Projeto A.'], botao: 'Pôr a regra assim mesmo' });
+  assert.deepEqual(mae, { textos: ['Esta pasta tem vários projetos dentro. Toda sessão aberta nela vai para Projeto A.'], botao: 'Pôr a regra assim mesmo' });
   const outro = confirmacaoDaRegra({ outro_timer_nome: 'Flow <x>' }, 'Projeto A');
   assert.deepEqual(outro, { textos: ['A regra desta pasta é de Flow &lt;x&gt;. Passar para Projeto A?'], botao: 'Passar para Projeto A' });
   const os2 = confirmacaoDaRegra({ pasta_mae: true, outro_timer_nome: 'Flow' }, 'Projeto A');
@@ -166,7 +166,7 @@ test('rodada 15: confirmar a regra numa pasta-mãe ou que já é de outro timer'
 test('rodada 15: o ✎ da sessão diz como ela entrou', async () => {
   const { comoEntrou } = await import('./editar.js');
   assert.equal(comoEntrou({ ligacao: 'regra', regra_pasta: 'G:/Projeto' }), 'pela pasta G:/Projeto');
-  assert.equal(comoEntrou({ ligacao: 'mao' }), 'ligada à mão');
+  assert.equal(comoEntrou({ ligacao: 'mao' }), 'ligada por você');
   assert.equal(comoEntrou({ ligacao: 'herdada', nome: 'Projeto: Cliente B' }), 'continuação de “Projeto: Cliente B”');
   assert.equal(comoEntrou({ ligacao: 'leitura' }), 'pela leitura');
   assert.equal(comoEntrou({ ligacao: 'deduzida' }), 'ligada antes desta versão do app');

@@ -20,15 +20,16 @@ const emOrdem = (trecho, marcas) => {
   assert.deepEqual([...p].sort((a, b) => a - b), p, String(marcas));
 };
 
-test('rodada 22: a linha 1 na ordem: nome, "+ Novo", "Lançar o dia", ? e ⚙; o total por último', () => {
-  emOrdem(L1, ['class="logo"', 'id="bt-novo"', 'id="bt-lancar"', 'id="bt-tour"', 'id="bt-ajustes"', 'class="sp"', 'class="day"', 'id="data"', 'id="total-dia"']);
-  // o "+ Novo" e o "Lançar o dia" juntos; o ? e o ⚙ juntos, depois de um respiro
-  assert.match(L1, /<div class="l1-criar">\s*<button class="novo principal" id="bt-novo"[\s\S]*?id="bt-lancar"[\s\S]*?<\/div>\s*<div class="l1-ajuda">/);
+test('rodada 22: a linha 1 na ordem: nome, "+ Novo", ? e ⚙; o total por último', () => {
+  // spec 011 (D20): o "Lançar o dia · em breve" saiu
+  emOrdem(L1, ['class="logo"', 'id="bt-novo"', 'id="bt-tour"', 'id="bt-ajustes"', 'class="sp"', 'class="day"', 'id="data"', 'id="total-dia"']);
+  // o "+ Novo" sozinho no grupo de criar; o ? e o ⚙ juntos, depois de um respiro
+  assert.match(L1, /<div class="l1-criar">\s*<button class="novo principal" id="bt-novo"[^\n]*<\/button>\s*<\/div>\s*<div class="l1-ajuda">/);
   // spec 018: os respiros nos tokens de espaço (32 e 16 px; eram 30 e 18)
   assert.match(CSS, /\.logo \{[^}]*margin-right: var\(--e-6\);/);
   assert.match(CSS, /\.l1-ajuda \{[^}]*margin-left: var\(--e-4\);/);
   // nada disso ficou na linha 2
-  for (const id of ['bt-novo', 'bt-lancar', 'bt-tour', 'bt-ajustes', 'total-dia']) assert.doesNotMatch(L2, new RegExp(`id="${id}"`), id);
+  for (const id of ['bt-novo', 'bt-tour', 'bt-ajustes', 'total-dia']) assert.doesNotMatch(L2, new RegExp(`id="${id}"`), id);
 });
 
 test('rodada 22: a área da hora tem só a data e o total', () => {
@@ -42,18 +43,15 @@ test('rodada 22: a área da hora tem só a data e o total', () => {
   assert.match(CSS, /\.day small \{ position: absolute; right: 0; bottom: 100%;/);
 });
 
-test('rodada 22: o "+ Novo" é o principal (preenchido, 36 px, ícone + texto); o "Lançar o dia", contorno com "em breve"', () => {
+test('rodada 22: o "+ Novo" é o principal (preenchido, 36 px, ícone + texto)', () => {
   assert.match(L1, /<button class="novo principal" id="bt-novo" data-acao="novo-menu"[^>]*aria-haspopup="menu"[^>]*><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="mais"><\/svg><span data-texto="novoRotulo">Novo<\/span><\/button>/);
   assert.match(CSS, /\.novo \{[^}]*height: 2\.25rem;/, '36 px, em rem (spec 018)');
   // spec 017: o principal é neutro, com o rótulo no --ac-on
   assert.match(CSS, /\.novo\.principal \{[^}]*background: var\(--acento\); color: var\(--ac-on\);/);
-  assert.match(CSS, /\.lancar \{[^}]*height: 2\.25rem;[^}]*border: 1px solid/);
-  assert.match(L1, /<button class="lancar" id="bt-lancar" disabled><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="lancar"><\/svg><span class="rot" data-texto="lancarDia">Lançar o dia<\/span><span class="breve" data-texto="emBreve">em breve<\/span><\/button>/);
-  // sem lugar na linha 1: primeiro sai o "em breve", depois o texto do "Lançar"; o "+ Novo" nunca
-  assert.match(CSS, /\.top\.l1-apertada \.lancar \.breve \{ display: none; \}/);
-  assert.match(CSS, /\.top\.l1-sem-texto \.lancar \.rot \{ display: none; \}/);
+  // spec 011 (D20): sem o "Lançar o dia" (nem o CSS dele e do encolher da linha 1); o "+ Novo" nunca encolhe
+  assert.doesNotMatch(CSS, /\.lancar\b|l1-apertada|l1-sem-texto/);
   assert.doesNotMatch(CSS, /l1-[a-z-]+ \.novo|compacta \.novo/);
-  assert.match(PAINEL, /if \(sobra\(\)\) top\.classList\.add\('l1-apertada'\);\s*if \(sobra\(\)\) top\.classList\.add\('l1-sem-texto'\);/);
+  assert.doesNotMatch(PAINEL, /sobra\(\)|l1-apertada|l1-sem-texto/);
   // os textos do cabeçalho vêm do TEXTOS (o HTML traz os mesmos, para a primeira pintura)
   for (const m of INDEX.matchAll(/data-texto="(\w+)">([^<]*)</g)) assert.equal(TEXTOS[m[1]], m[2], m[1]);
   for (const m of INDEX.matchAll(/title="([^"]*)" data-dica="(\w+)"/g)) assert.equal(TEXTOS[m[2]], m[1], m[2]);

@@ -50,9 +50,9 @@ const PT = {
   variosPlay: 'Vários ▶ ao mesmo tempo',
   variosPlayDica:
     'Desligado (o padrão), o ▶ num timer pausa o ▶ dos outros, para nenhum ▶ esquecido contar em dobro. O Claude e a sua leitura seguem contando em cada timer.',
-  playParaComClaude: 'Parar o ▶ quando o Claude termina e você sai da conversa',
+  playParaComClaude: 'Parar o ▶ quando o Claude termina e você sai da sessão',
   playParaComClaudeDica:
-    'Só no timer da conversa, e não na reunião. Desligado (o padrão), o ▶ é seu: para no ⏸, no ■ ou depois do tempo sem mouse e teclado.',
+    'Só no timer da sessão, e não na reunião. Desligado (o padrão), o ▶ é seu: para no ⏸, no ■ ou depois do tempo sem mouse e teclado.',
   // ---- os menus ⋯ do grupo e do timer, e o mover (rodada 21) ----
   mais: 'Mais',
   editar: 'Editar',
@@ -68,7 +68,7 @@ const PT = {
       : `${nome} foi para ${destino}.`,
   arquivarGrupoTitulo: (nome) => `Arquivar o grupo ${nome}?`,
   arquivarGrupoTexto: 'O grupo e os timers dele saem das listas. As horas ficam no histórico.',
-  zeradosTodosDoEspaco: (espaco) => `Todos os timers de ${espaco} zerados.`,
+  zeradosTodosDoEspaco: (espaco) => `Todos os timers de ${espaco} zerados. Nada foi apagado.`,
   dicaZerarTodosDoEspaco: (espaco) =>
     `Zerar todos os timers de ${espaco}: o número de cada um volta a 0:00 agora. Nada é apagado: o total do dia, a linha do tempo e o relatório ficam como estão`,
   // ---- o cabeçalho "opção A" (rodada 22, 0.3.1) ----
@@ -80,9 +80,6 @@ const PT = {
   telaAjustes: 'Ajustes',
   novoRotulo: 'Novo',
   novoDica: 'Novo timer, grupo ou espaço (tecla N)',
-  lancarDia: 'Lançar o dia',
-  emBreve: 'em breve',
-  lancarDiaDica: 'Lançar o dia: disponível numa próxima versão',
   tourDica: 'Tour de 1 minuto',
   tourRotulo: 'Ver o tour',
   ajustesDica: 'Ajustes',
@@ -188,9 +185,8 @@ const PT = {
   nadaParaEncerrar: 'Nada para encerrar',
   encerrar: 'Encerrar',
   textoEncerrado: 'encerrado · volta com uma mensagem sua ou com o play',
-  ajustadoAMao: (texto) => `ajustado à mão: ${texto}`,
-  aMao: 'à mão',
-  comAMao: (texto) => `${texto} à mão`,
+  ajustadoAMao: (texto) => `ajustado: ${texto}`,
+  comAMao: (texto) => `ajuste ${texto}`,
   nTimers: (n) => `${n} ${pl(n, 'timer', 'timers')}`,
   dicaZerar:
     'Zerar: o número volta a 0:00 agora e conta daqui em diante. Nada é apagado: o total do dia, a linha do tempo e o relatório ficam como estão',
@@ -202,7 +198,7 @@ const PT = {
   sessaoNovaSobre: 'Sessão nova do Claude',
   emQualTimer: 'Em qual timer contar?',
   rotuloSessao: 'Sessão',
-  rotuloVemDe: 'Vem de',
+  rotuloVemDe: 'Aberta em',
   rotuloPasta: 'Pasta',
   semNomeAinda: 'sem nome ainda',
   soEstaSessao: 'só esta sessão',
@@ -267,7 +263,6 @@ const PT = {
   semCard: 'Sem card definido',
   trocarCard: 'trocar card',
   usarOutroCard: 'usar outro card',
-  definirCard: 'definir card',
   verMudarSessao: 'Ver e mudar a sessão',
   verMudar: (nome) => `Ver e mudar ${nome}`,
   desligarSessao: 'Desligar a sessão',
@@ -279,7 +274,9 @@ const PT = {
   /** "45min" e "2h 01min" (total do dia e dos grupos). */
   durMin: (m) => `${m}min`,
   durHMin: (h, mm) => `${h}h ${mm}min`,
-  /** O ajuste à mão: "+15 min", "−1h 05min". */
+  /** "42 s": o primeiro minuto de um timer no dock recolhido (spec 011, D30). */
+  durSeg: (s) => `${s} s`,
+  /** O ajuste: "+15 min", "−1h 05min". */
   ajusteMin: (sinal, m) => `${sinal}${m} min`,
   ajusteHMin: (sinal, h, mm) => `${sinal}${h}h ${mm}min`,
   /** "1,2 MB": a vírgula decimal. */
@@ -287,7 +284,7 @@ const PT = {
   atividadeGenerica: 'atividade',
   oTimerTodo: 'O timer todo',
   soAtividade: (nome) => `Só ${nome}`,
-  desdeHoje: (hora) => `desde hoje ${hora}`,
+  desdeHoje: (hora) => `contando desde ${hora}`,
   desdeOntem: (hora) => `desde ontem ${hora}`,
   ontemHora: (hora) => `ontem ${hora}`,
   desdeData: (data, hora) => `desde ${data} ${hora}`,
@@ -310,7 +307,7 @@ const PT = {
   dissoHoje: (t) => `${t} hoje`,
   /** A etiqueta do que o timer está fazendo: curta (dock recolhido) e por extenso. */
   situacao: {
-    trabalhando: { curta: 'trabalhando', longa: 'Claude trabalhando' },
+    trabalhando: { curta: 'Claude', longa: 'Claude trabalhando' },
     lendo: { curta: 'lendo', longa: 'você lendo' },
     escrevendo: { curta: 'escrevendo', longa: 'você escrevendo' },
     esperando: { curta: 'esperando você', longa: 'esperando você' },
@@ -352,7 +349,7 @@ const PT = {
   dicaTarefa: (desde, ate) =>
     `Uma tarefa do Claude em segundo plano segue rodando desde ${desde}. Conta até ela terminar, no máximo até ${ate}.`,
   dicaTarefaAcabou: (desde) => `Uma tarefa do Claude em segundo plano rodou desde ${desde}. Conta até o Claude responder a ela.`,
-  dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na conversa, ▶ para ligar o timer, ou ■ para encerrar.`,
+  dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na sessão, ▶ para ligar o timer, ou ■ para encerrar.`,
   // ---- cartoes.js e foco.js ----
   destinoCard: (r) => `card: ${r}`,
   destinoCardPadrao: (r) => `card padrão: ${r}`,
@@ -374,7 +371,7 @@ const PT = {
   nenhumTimerAinda: 'Nenhum timer ainda.',
   legLigouSozinho: 'ligou sozinho',
   legDeuPlay: 'você deu play',
-  legAjustado: 'ajustado à mão',
+  legAjustado: 'ajustado',
   // ---- ajustes.js ----
   creditos: 'Criado por @eaeniko (Nikolai Cinotti)',
   /** Os créditos do Sobre: `autor` e `codigo` são os botões (HTML). */
@@ -411,7 +408,7 @@ const PT = {
   ajudaDica:
     '"Como começar" leva um minuto pelo essencial: os cartões, o Claude contando, as pastas e o dock. O tour completo passa por todas as partes da janela. Em cada tela, o ? do topo explica o que ela mostra.',
   tempos: [
-    ['uso_s', 'Uso recente', 'A leitura da conversa aberta no Claude só conta se houve mouse ou teclado neste tempo. Padrão: 3 min.', 1440],
+    ['uso_s', 'Uso recente', 'A leitura da sessão aberta no Claude só conta se houve mouse ou teclado neste tempo. Padrão: 3 min.', 1440],
     ['inatividade_s', 'Inatividade', 'Sem mouse e teclado por este tempo, o ▶ pausa. Padrão: 10 min.', 30],
     ['sessao_parada_s', 'Sessão parada', 'Claude trabalhando sem nenhum evento por este tempo vira parada. Padrão: 10 min.', 1440],
   ],
@@ -492,9 +489,9 @@ const PT = {
     ['confirmar', 'Confirmar sempre'],
     ['regra', 'Usar a regra direto'],
   ],
-  conversaNovaRotulo: 'Conversa nova numa pasta com regra',
+  conversaNovaRotulo: 'Sessão nova numa pasta com regra',
   conversaNovaDica:
-    'Confirmar sempre: a conversa já conta no timer da regra e o dock pergunta se está certo (Certo, Outro timer…, + Novo timer…); sem resposta, fica na regra. Usar a regra direto: só o aviso "Ligada a … pela pasta". Uma conversa continuada (o mesmo nome, na mesma pasta) segue o timer da anterior sem perguntar.',
+    'Confirmar sempre: a sessão já conta no timer da regra e o dock pergunta se está certo (Certo, Outro timer…, + Novo timer…); sem resposta, fica na regra. Usar a regra direto: só o aviso "Ligada a … pela pasta". Uma sessão continuada (o mesmo nome, na mesma pasta) segue o timer da anterior sem perguntar.',
   dockModoOps: [
     ['sempre', 'Sempre à vista'],
     ['perguntas', 'Só quando houver uma pergunta'],
@@ -534,12 +531,12 @@ const PT = {
   secoesRotulo: 'Seções dos ajustes',
   ajustesTitulo: 'Ajustes',
   salvo: 'Salvo',
-  botoesDock: 'Botões do dock',
+  botoesDockRecolhido: 'Botões do dock recolhido',
   umBotao: 'Um botão, em etapas',
   doisBotoes: 'Dois botões',
   dockSituacao: 'Mostrar o que cada timer está fazendo no dock',
   dockSituacaoDica:
-    'Claude trabalhando, você lendo (ou escrevendo na conversa) ou esperando você. Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
+    'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você. Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
   // ---- Ajustes → Dock: o espaço no dock recolhido (rodada 24) ----
   dockEspacoRotulo: 'Espaço no dock recolhido',
   dockEspacoOps: [
@@ -563,8 +560,8 @@ const PT = {
   leituraAppFalhando: (hora) => `falhando desde ${hora}`,
   leituraAppSemUso: 'ainda sem uso',
   leituraAppDica:
-    'O Chronn não está vendo a conversa aberta no app do Claude, e a leitura dele não conta. Os números ficam em diagnostico-leitura.json, na pasta de dados do Chronn, sem títulos nem textos.',
-  avisoLeituraApp: (hora) => `O Chronn não vê a conversa no app do Claude desde ${hora}: a leitura dele não está contando. Mais nos Ajustes, em Claude Code.`,
+    'O Chronn não está vendo a sessão aberta no app do Claude, e a leitura dele não conta. Os números ficam em diagnostico-leitura.json, na pasta de dados do Chronn, sem títulos nem textos.',
+  avisoLeituraApp: (hora) => `O Chronn não vê a sessão no app do Claude desde ${hora}: a leitura dele não está contando. Mais nos Ajustes, em Claude Code.`,
   // spec 036: os hooks que voltam sozinhos (o aviso no dock e os Ajustes)
   lugarWindows: 'Windows',
   hooksSairam: (l) => `Os hooks saíram do settings.json do ${l}: as sessões de lá não contam.`,
@@ -587,7 +584,7 @@ const PT = {
   corteDica: 'O trabalho antes deste horário conta para o dia anterior.',
   zerarNaVirada: 'Zerar sozinho na virada do dia',
   zerarNaViradaDica:
-    'No corte do dia, todos os timers voltam a 0:00. Desligado, cada timer só volta a 0:00 pelo ↺ Zerar (ou pelo "Zerar todos", no topo). O total do dia, o relatório e o "Lançar o dia" seguem por dia de qualquer jeito.',
+    'No corte do dia, todos os timers voltam a 0:00. Desligado, cada timer só volta a 0:00 pelo ↺ Zerar (ou pelo "Zerar todos", no topo). O total do dia e o relatório seguem por dia de qualquer jeito.',
   temposSecaoDica: 'Modo desenvolvedor. A inatividade vai de 1 a 30 min; os outros, de 1 min a 24 h.',
   arredondamento: 'Arredondamento',
   arredondamentoDica: 'Usado ao lançar o dia.',
@@ -652,9 +649,9 @@ const PT = {
   voltarBt: 'Voltar',
   criar: 'Criar',
   faixaEncerrado: (nome) => (nome ? `${nome} encerrado.` : 'Encerrado.'),
-  faixaZerado: (nome) => (nome ? `${nome} zerado.` : 'Zerado.'),
-  faixaZeradoAtividade: (timer, atividade) => `${timer ? `${timer}: ` : ''}só ${atividade} voltou a 0:00.`,
-  zeradosTodos: 'Todos os timers zerados.',
+  faixaZerado: (nome) => (nome ? `${nome} zerado. Nada foi apagado.` : 'Zerado. Nada foi apagado.'),
+  faixaZeradoAtividade: (timer, atividade) => `${timer ? `${timer}: ` : ''}só ${atividade} voltou a 0:00. Nada foi apagado.`,
+  zeradosTodos: 'Todos os timers zerados. Nada foi apagado.',
   maisOpcoes: 'Mais opções',
   novoGrupoOp: '+ Novo grupo…',
   nomeDoGrupoNovo: 'Nome do grupo novo',
@@ -671,7 +668,7 @@ const PT = {
   linkMudou: (nome) => `O link mudou: o nome "${nome}" saiu. Escreva de novo se ainda vale.`,
   arquivada: 'arquivada',
   atividade: 'Atividade',
-  hojeJaTem: (texto) => `Hoje já tem ${texto} à mão. Para desfazer, ajuste ao contrário.`,
+  hojeJaTem: (texto) => `Hoje já tem um ajuste de ${texto}. Para desfazer, ajuste ao contrário.`,
   ajustePara: (app) => `Para o que o ${app} não viu (uma reunião longe do PC) ou contou a mais.`,
   ajusteDe: 'de',
   atividadeDoAjuste: 'Atividade do ajuste',
@@ -692,7 +689,7 @@ const PT = {
   nomeDoCardPadrao: 'Nome do card padrão',
   arquivarOGrupo: 'Arquivar o grupo',
   arquivarOGrupoDica: 'O grupo e os timers dele saem das listas.',
-  avisoPastaMae: (timer) => `Esta pasta tem vários projetos dentro. Toda conversa aberta nela vai para ${timer}.`,
+  avisoPastaMae: (timer) => `Esta pasta tem vários projetos dentro. Toda sessão aberta nela vai para ${timer}.`,
   regraDeOutroMarcar: (outro, timer) => `A regra desta pasta é de ${outro}: marcar passa a regra para ${timer}.`,
   sempreNestaPasta: 'Sempre que for nesta pasta',
   sessaoNovaNaPasta: (pasta) => `Sessão nova do Claude na pasta ${pasta}: ela passa a contar no timer novo, desde o início.`,
@@ -718,10 +715,10 @@ const PT = {
   porARegra: 'Pôr a regra assim mesmo',
   trocarPasta: 'Trocar pasta…',
   tirar: 'Tirar',
-  nenhumaPasta: 'Nenhuma pasta. Uma conversa aberta numa pasta daqui entra sozinha neste timer.',
+  nenhumaPasta: 'Nenhuma pasta. Uma sessão aberta numa pasta daqui entra sozinha neste timer.',
   pastasDesteTimer: 'Pastas deste timer',
   acrescentarPasta: '+ Acrescentar pasta…',
-  pastasDesteTimerDica: 'Vale para as conversas novas: as que já estão ligadas ficam onde estão.',
+  pastasDesteTimerDica: 'Vale para as sessões novas: as que já estão ligadas ficam onde estão.',
   trocarAPastaDe: (nome) => `Trocar a pasta de ${nome}`,
   pastaPara: (nome) => `Pasta para ${nome}`,
   regraTirada: 'Regra de pasta tirada.',
@@ -735,18 +732,18 @@ const PT = {
     horas
       ? `O grupo e os timers dele saem das listas e não contam mais. As ${horas} ficam no histórico, e o tempo de hoje segue no total do dia.`
       : 'O grupo e os timers dele saem das listas e não contam mais.',
-  nConversas: (n) => `${n} ${pl(n, 'conversa', 'conversas')}`,
+  nConversas: (n) => `${n} ${pl(n, 'sessão', 'sessões')}`,
   conjE: ' e ',
   regraDaPasta: (pasta) => `a regra da pasta ${pasta}`,
   regrasDePastas: (n) => `as regras de ${n} pastas`,
   contamNele: (oque, varios) => `${oque} ${varios ? 'contam' : 'conta'} nele. O que fazer?`,
   contamNoGrupo: (oque, varios) => `${oque} ${varios ? 'contam' : 'conta'} nos timers dele. O que fazer?`,
   moverParaOutro: 'Mover para outro timer',
-  moverParaOutroDica: 'As conversas e as regras passam a contar lá, a partir de agora.',
+  moverParaOutroDica: 'As sessões e as regras passam a contar lá, a partir de agora.',
   timerDeDestino: 'Timer de destino',
   escolhaODestino: 'Escolha o timer de destino',
   naoContarMais: 'Não contar mais',
-  naoContarMaisDica: 'As regras saem; uma conversa nova na pasta pergunta em qual timer contar.',
+  naoContarMaisDica: 'As regras saem; uma sessão nova na pasta pergunta em qual timer contar.',
   faixaArquivado: (nome) => `${nome} arquivado.`,
   verArquivados: 'Ver os arquivados',
   faixaApagado: (nome) => `${nome} apagado.`,
@@ -757,7 +754,7 @@ const PT = {
   apagarAviso: (total, dias, periodo) =>
     `${total} em ${dias} ${pl(dias, 'dia', 'dias')} (${periodo}) somem do histórico. Os totais desses dias mudam, e o que já foi lançado deixa de bater.`,
   apagarArquiveAntes: 'Se a ideia é só tirar da frente, arquive: as horas ficam guardadas e ele volta quando você quiser.',
-  conversasFicamSemTimer: (n) => (n === 1 ? 'A conversa fica sem timer.' : `As ${n} conversas ficam sem timer.`),
+  conversasFicamSemTimer: (n) => (n === 1 ? 'A sessão fica sem timer.' : `As ${n} sessões ficam sem timer.`),
   regraSai: (pasta) => `A regra da pasta ${pasta} sai.`,
   regrasSaem: (n) => `As regras de ${n} pastas saem.`,
   arquivarOuApagar: 'Arquivar ou apagar',
@@ -777,13 +774,13 @@ const PT = {
   nadaArquivado: 'Nada arquivado',
   arquivadoAParte: 'arquivado à parte',
   incluiArquivados: (t) => `inclui ${t} de timers arquivados`,
-  ajustadoHoje: (texto, atividade) => `Ajustado à mão: ${texto}${atividade ? ` de ${atividade}` : ''} hoje.`,
+  ajustadoHoje: (texto, atividade) => `Ajustado: ${texto}${atividade ? ` de ${atividade}` : ''} hoje.`,
   ajustarHojeTimer: (nome) => `Ajustar hoje: ${nome}`,
   ajustar: 'Ajustar',
   digaMinutos: 'Diga quantos minutos.',
   descartarTitulo: (nome) => `Descartar o tempo de hoje de ${nome}?`,
   descartarTexto:
-    'O timer pausa e o tempo de hoje dele sai das contas e do total do dia, inclusive os ajustes à mão. Para só recomeçar o número de 0:00, sem apagar nada, use o ↺ Zerar. Dá para desfazer logo em seguida.',
+    'O timer pausa e o tempo de hoje dele sai das contas e do total do dia, inclusive os ajustes. Para só recomeçar o número de 0:00, sem apagar nada, use o ↺ Zerar. Dá para desfazer logo em seguida.',
   descartar: 'Descartar',
   descartado: (nome) => `Tempo de hoje de ${nome} descartado.`,
   nadaParaDescartar: 'Nada para descartar hoje.',
@@ -800,7 +797,7 @@ const PT = {
   bandeja: 'Bandeja',
   barraDeTarefas: 'Barra de tarefas',
   entrouPelaPasta: (pasta) => (pasta ? `pela pasta ${pasta}` : 'pela pasta'),
-  entrouAMao: 'ligada à mão',
+  entrouAMao: 'ligada por você',
   entrouContinuacao: (nome) => `continuação de “${nome}”`,
   entrouPelaLeitura: 'pela leitura',
   entrouAntes: 'ligada antes desta versão do app',
@@ -811,14 +808,14 @@ const PT = {
   trocarPorSubpasta: 'Trocar por uma subpasta…',
   apagarEstaRegra: 'Apagar esta regra',
   desligarSessaoDica:
-    'Desligar: a conversa fica sem timer e volta a perguntar na próxima mensagem; o tempo já contado fica onde está.',
-  regraValeNovas: 'A regra vale para as conversas novas: mexer nela não muda as já ligadas.',
+    'Desligar: a sessão fica sem timer e volta a perguntar na próxima mensagem; o tempo já contado fica onde está.',
+  regraValeNovas: 'A regra vale para as sessões novas: mexer nela não muda as já ligadas.',
   sessaoEm: (timer) => `Sessão em ${timer}`,
   subpastaParaRegra: 'Subpasta para a regra',
   regraAgoraVale: (pasta) => `A regra agora vale em ${pasta}.`,
   apagarEstaRegraTitulo: 'Apagar esta regra?',
   apagarRegraTexto: (pasta, timer) =>
-    `Conversas novas em ${pasta} deixam de entrar sozinhas em ${timer} e voltam a perguntar. As já ligadas ficam onde estão.`,
+    `Sessões novas em ${pasta} deixam de entrar sozinhas em ${timer} e voltam a perguntar. As já ligadas ficam onde estão.`,
   regraApagada: 'Regra de pasta apagada.',
   desdeInicioHoje: (timer) => `O tempo que a sessão contou hoje vem para ${timer}. Os dias anteriores ficam onde estão.`,
   desdeInicioTudo: (timer) => `O tempo que a sessão já contou vem para ${timer}.`,
@@ -838,6 +835,18 @@ const PT = {
   claudeNaoConectado: 'O Claude Code não está conectado',
   novoTimerOp: '+ Novo timer…',
   ligarAUmTimer: 'Ligar a um timer',
+  // spec 010: a busca das listas de ligar, a marca do espaço do contexto e a última atividade
+  buscarTimer: 'Buscar timer, grupo ou espaço',
+  buscarSessao: 'Buscar sessão ou pasta',
+  nenhumTimerCom: (q) => `Nenhum timer com “${q}”`,
+  novoTimerCom: (q) => `+ Novo timer “${q}”`,
+  nenhumaSessaoCom: (q) => `Nenhuma sessão com “${q}”`,
+  voceEstaAqui: 'você está aqui',
+  contaDestaSessao: 'conta desta sessão',
+  haAgora: 'agora',
+  haMin: (n) => `há ${n} min`,
+  haHoras: (n) => `há ${n} h`,
+  haDias: (n) => `há ${n} ${pl(n, 'dia', 'dias')}`,
   perfilDeTeste: 'Perfil de teste',
   marcaTeste: 'teste',
   // ---- dock.js ----
@@ -857,7 +866,7 @@ const PT = {
   naoMostrarDicas: 'Não mostrar mais dicas',
   // ---- dicas.js ----
   dicaClaudeContando: 'Este timer anda sozinho quando o Claude Code trabalha numa pasta ligada a ele.',
-  dicaPergunta: 'Uma conversa nova do Claude começou. Escolha aqui em qual timer ela conta.',
+  dicaPergunta: 'Uma sessão nova do Claude começou. Escolha aqui em qual timer ela conta.',
   dicaEsperando: 'O Claude terminou e o timer parou de contar. A etiqueta “esperando você” lembra que ele espera sua resposta.',
   dicaInatividade: (min) =>
     `Depois de ${min} min sem mexer no PC, os timers pausam e o app pergunta o que fazer com o tempo fora. Esse tempo muda em Ajustes → Tempos (no modo desenvolvedor).`,
@@ -873,7 +882,7 @@ const PT = {
         '“Claude” aparece quando o Claude Code trabalha numa pasta ligada ao timer. Há também “esperando você”, “segundo plano” e “▶ ligado · …”.',
       ],
       hoje: ['O total de hoje', 'Quanto você trabalhou hoje. Passe o mouse em cima para ver de onde vem o número.'],
-      perguntas: ['As perguntas', 'Numa conversa nova do Claude, o app pergunta em qual timer contar. A pergunta aparece aqui e no dock.'],
+      perguntas: ['As perguntas', 'Numa sessão nova do Claude, o app pergunta em qual timer contar. A pergunta aparece aqui e no dock.'],
       painel: ['O painel do timer', 'Mostra as sessões do Claude ligadas ao timer, cada uma com o ✎. O “Ajustar hoje” fica no editar do timer.'],
       dock: [
         'O dock',
@@ -889,7 +898,7 @@ const PT = {
         'Apps conectados contam sozinhos',
         'Um app conectado conta sozinho quando trabalha numa pasta do timer. Com o Claude Code, aparece a etiqueta “Claude”, e “esperando você” quando ele termina.',
       ],
-      pastas: ['As pastas', 'Uma conversa nova do Claude pergunta aqui em qual timer contar. A pasta de cada timer fica no editar timer, em “Pastas deste timer”.'],
+      pastas: ['As pastas', 'Uma sessão nova do Claude pergunta aqui em qual timer contar. A pasta de cada timer fica no editar timer, em “Pastas deste timer”.'],
       pastasSemClaude: [
         'O Claude Code ainda não está conectado: sem ele, os timers só contam pelo ▶. Conectado, cada pasta conta no timer dela.',
         'Conectar o Claude Code',
@@ -917,7 +926,7 @@ const PT = {
       linha: {
         trechos: ['Os trechos', 'Cada barra é um trecho de hoje, na hora em que aconteceu, por atividade.'],
         cores: ['As cores', 'A legenda diz o que cada cor e cada risco querem dizer: ligou sozinho, você deu play.'],
-        ajuste: ['O ± do ajuste', 'O ± marca o timer com tempo ajustado à mão hoje.'],
+        ajuste: ['O ± do ajuste', 'O ± marca o timer com um ajuste hoje.'],
       },
       ajustes: {
         dock: ['Dock e lembretes', 'Dock: quando ele aparece. Lembretes no dock: quanto tempo o “esperando você” e o pausado ficam à vista.'],
@@ -958,7 +967,7 @@ const PT = {
   puConectar: (app) => `Conecte os apps que você usa e o ${app} conta sozinho enquanto eles trabalham. Por enquanto: Claude Code.`,
   puPastas:
     'Cada app conectado trabalha numa pasta (por exemplo, a do projeto aberto no Claude Code). Ligue a pasta a um timer e o tempo dela conta lá sozinho.',
-  puNaoAchou: (app) => `Não achou? Sem problema: na primeira conversa nova, o ${app} pergunta em qual timer contar e pode lembrar a pasta.`,
+  puNaoAchou: (app) => `Não achou? Sem problema: na primeira sessão nova, o ${app} pergunta em qual timer contar e pode lembrar a pasta.`,
   puAvisoTeste: 'Perfil de teste: o Claude Code real não é alterado',
   puEscolhidaAgora: 'escolhida agora',
   puUsadoHoje: 'usado hoje',
@@ -1028,9 +1037,9 @@ const EN = {
   variosPlay: 'Several ▶ at the same time',
   variosPlayDica:
     'Off (the default), ▶ on one timer pauses the ▶ on the others, so a forgotten ▶ never counts twice. Claude and your reading keep counting on each timer.',
-  playParaComClaude: 'Stop the ▶ when Claude finishes and you leave the conversation',
+  playParaComClaude: 'Stop the ▶ when Claude finishes and you leave the session',
   playParaComClaudeDica:
-    'Only on the conversation’s timer, and not for meetings. Off (the default), the ▶ is yours: it stops with ⏸, ■ or after the time without mouse and keyboard.',
+    'Only on the session’s timer, and not for meetings. Off (the default), the ▶ is yours: it stops with ⏸, ■ or after the time without mouse and keyboard.',
   // ---- the ⋯ menus and moving ----
   mais: 'More',
   editar: 'Edit',
@@ -1045,7 +1054,7 @@ const EN = {
       : `${nome} moved to ${destino}.`,
   arquivarGrupoTitulo: (nome) => `Archive the group ${nome}?`,
   arquivarGrupoTexto: 'The group and its timers leave the lists. The hours stay in the history.',
-  zeradosTodosDoEspaco: (espaco) => `All timers in ${espaco} reset.`,
+  zeradosTodosDoEspaco: (espaco) => `All timers in ${espaco} reset. Nothing was deleted.`,
   dicaZerarTodosDoEspaco: (espaco) =>
     `Reset all timers in ${espaco}: each number goes back to 0:00 now. Nothing is deleted: the day total, the timeline and the report stay as they are`,
   // ---- header ----
@@ -1057,9 +1066,6 @@ const EN = {
   telaAjustes: 'Settings',
   novoRotulo: 'New',
   novoDica: 'New timer, group or space (N key)',
-  lancarDia: 'Log the day',
-  emBreve: 'soon',
-  lancarDiaDica: 'Log the day: coming in a future version',
   tourDica: '1-minute tour',
   tourRotulo: 'Take the tour',
   ajustesDica: 'Settings',
@@ -1161,9 +1167,8 @@ const EN = {
   nadaParaEncerrar: 'Nothing to end',
   encerrar: 'End',
   textoEncerrado: 'ended · comes back when you send a message or press play',
-  ajustadoAMao: (texto) => `adjusted by hand: ${texto}`,
-  aMao: 'by hand',
-  comAMao: (texto) => `${texto} by hand`,
+  ajustadoAMao: (texto) => `adjusted: ${texto}`,
+  comAMao: (texto) => `adjust ${texto}`,
   nTimers: (n) => `${n} ${pl(n, 'timer', 'timers')}`,
   dicaZerar:
     'Reset: the number goes back to 0:00 now and counts from here on. Nothing is deleted: the day total, the timeline and the report stay as they are',
@@ -1174,7 +1179,7 @@ const EN = {
   sessaoNovaSobre: 'New Claude session',
   emQualTimer: 'Which timer should count it?',
   rotuloSessao: 'Session',
-  rotuloVemDe: 'From',
+  rotuloVemDe: 'Opened in',
   rotuloPasta: 'Folder',
   semNomeAinda: 'no name yet',
   soEstaSessao: 'just this session',
@@ -1237,7 +1242,6 @@ const EN = {
   semCard: 'No Zoho card set',
   trocarCard: 'change card',
   usarOutroCard: 'use another card',
-  definirCard: 'set Zoho card',
   verMudarSessao: 'View and change the session',
   verMudar: (nome) => `View and change ${nome}`,
   desligarSessao: 'Unlink the session',
@@ -1248,13 +1252,14 @@ const EN = {
   // ---- formato.js ----
   durMin: (m) => `${m}m`,
   durHMin: (h, mm) => `${h}h ${mm}m`,
+  durSeg: (s) => `${s}s`,
   ajusteMin: (sinal, m) => `${sinal}${m} min`,
   ajusteHMin: (sinal, h, mm) => `${sinal}${h}h ${mm}m`,
   decimal: '.',
   atividadeGenerica: 'activity',
   oTimerTodo: 'The whole timer',
   soAtividade: (nome) => `Only ${nome}`,
-  desdeHoje: (hora) => `since today ${hora}`,
+  desdeHoje: (hora) => `counting since ${hora}`,
   desdeOntem: (hora) => `since yesterday ${hora}`,
   ontemHora: (hora) => `yesterday ${hora}`,
   desdeData: (data, hora) => `since ${data} ${hora}`,
@@ -1272,7 +1277,7 @@ const EN = {
   emParalelo: (t) => `${t} in parallel`,
   dissoHoje: (t) => `${t} today`,
   situacao: {
-    trabalhando: { curta: 'working', longa: 'Claude working' },
+    trabalhando: { curta: 'Claude', longa: 'Claude working' },
     lendo: { curta: 'reading', longa: 'you reading' },
     escrevendo: { curta: 'writing', longa: 'you writing' },
     esperando: { curta: 'waiting for you', longa: 'waiting for you' },
@@ -1309,7 +1314,7 @@ const EN = {
     `${nome}: a background task is still running; Claude continues when it finishes. ▶ to start the timer, or ■ to end.`,
   dicaTarefa: (desde, ate) => `A Claude background task has been running since ${desde}. It counts until it ends, at most until ${ate}.`,
   dicaTarefaAcabou: (desde) => `A Claude background task ran from ${desde}. It counts until Claude answers it.`,
-  dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the conversation, ▶ to start the timer, or ■ to end.`,
+  dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the session, ▶ to start the timer, or ■ to end.`,
   // ---- cartoes.js and foco.js ----
   destinoCard: (r) => `Zoho card: ${r}`,
   destinoCardPadrao: (r) => `default Zoho card: ${r}`,
@@ -1330,7 +1335,7 @@ const EN = {
   nenhumTimerAinda: 'No timers yet.',
   legLigouSozinho: 'started on its own',
   legDeuPlay: 'you pressed play',
-  legAjustado: 'adjusted by hand',
+  legAjustado: 'adjusted',
   // ---- ajustes.js ----
   creditos: 'Created by @eaeniko (Nikolai Cinotti)',
   creditosHtml: (autor, codigo) => `Created by ${autor} (Nikolai Cinotti) · ${codigo}`,
@@ -1366,7 +1371,7 @@ const EN = {
   ajudaDica:
     '“Getting started” takes a minute through the essentials: the cards, Claude counting, the folders and the dock. The full tour goes through every part of the window. On each screen, the ? at the top explains what it shows.',
   tempos: [
-    ['uso_s', 'Recent use', 'Reading the conversation open in Claude only counts if there was mouse or keyboard within this time. Default: 3 min.', 1440],
+    ['uso_s', 'Recent use', 'Reading the session open in Claude only counts if there was mouse or keyboard within this time. Default: 3 min.', 1440],
     ['inatividade_s', 'Inactivity', 'With no mouse or keyboard for this long, the ▶ pauses. Default: 10 min.', 30],
     ['sessao_parada_s', 'Stopped session', 'Claude working with no event for this long is marked as stopped. Default: 10 min.', 1440],
   ],
@@ -1446,9 +1451,9 @@ const EN = {
     ['confirmar', 'Always confirm'],
     ['regra', 'Use the rule directly'],
   ],
-  conversaNovaRotulo: 'New conversation in a folder with a rule',
+  conversaNovaRotulo: 'New session in a folder with a rule',
   conversaNovaDica:
-    'Always confirm: the conversation already counts in the rule’s timer and the dock asks if that’s right (OK, Another timer…, + New timer…); with no answer, it stays on the rule. Use the rule directly: only the notice “Linked to … by folder”. A continued conversation (same name, same folder) follows the previous one’s timer without asking.',
+    'Always confirm: the session already counts in the rule’s timer and the dock asks if that’s right (OK, Another timer…, + New timer…); with no answer, it stays on the rule. Use the rule directly: only the notice “Linked to … by folder”. A continued session (same name, same folder) follows the previous one’s timer without asking.',
   dockModoOps: [
     ['sempre', 'Always visible'],
     ['perguntas', 'Only when there’s a question'],
@@ -1488,12 +1493,12 @@ const EN = {
   secoesRotulo: 'Settings sections',
   ajustesTitulo: 'Settings',
   salvo: 'Saved',
-  botoesDock: 'Dock buttons',
+  botoesDockRecolhido: 'Collapsed dock buttons',
   umBotao: 'One button, in steps',
   doisBotoes: 'Two buttons',
   dockSituacao: 'Show what each timer is doing on the dock',
   dockSituacaoDica:
-    'Claude working, you reading (or writing in the conversation) or waiting for you. A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
+    'Claude working, you reading (or writing in the session) or waiting for you. A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
   // ---- Settings → Dock: the space on the collapsed dock (round 24) ----
   dockEspacoRotulo: 'Space on the collapsed dock',
   dockEspacoOps: [
@@ -1517,8 +1522,8 @@ const EN = {
   leituraAppFalhando: (hora) => `failing since ${hora}`,
   leituraAppSemUso: 'not used yet',
   leituraAppDica:
-    'Chronn can’t see the open conversation in the Claude app, so reading there isn’t counted. The numbers are in diagnostico-leitura.json, in Chronn’s data folder, with no titles or text.',
-  avisoLeituraApp: (hora) => `Chronn can’t see the conversation in the Claude app since ${hora}: reading there isn’t being counted. More in Settings, under Claude Code.`,
+    'Chronn can’t see the open session in the Claude app, so reading there isn’t counted. The numbers are in diagnostico-leitura.json, in Chronn’s data folder, with no titles or text.',
+  avisoLeituraApp: (hora) => `Chronn can’t see the session in the Claude app since ${hora}: reading there isn’t being counted. More in Settings, under Claude Code.`,
   // spec 036
   lugarWindows: 'Windows',
   hooksSairam: (l) => `The hooks left the settings.json in ${l}: sessions there don’t count.`,
@@ -1541,7 +1546,7 @@ const EN = {
   corteDica: 'Work before this time counts toward the previous day.',
   zerarNaVirada: 'Reset on its own when the day rolls over',
   zerarNaViradaDica:
-    'At the day cutoff, every timer goes back to 0:00. Off, each timer only goes back to 0:00 with ↺ Reset (or “Reset all”, at the top). The day total, the report and “Log the day” go by day either way.',
+    'At the day cutoff, every timer goes back to 0:00. Off, each timer only goes back to 0:00 with ↺ Reset (or “Reset all”, at the top). The day total and the report go by day either way.',
   temposSecaoDica: 'Developer mode. Inactivity goes from 1 to 30 min; the others, from 1 min to 24 h.',
   arredondamento: 'Rounding',
   arredondamentoDica: 'Used when logging the day.',
@@ -1605,9 +1610,9 @@ const EN = {
   voltarBt: 'Back',
   criar: 'Create',
   faixaEncerrado: (nome) => (nome ? `${nome} ended.` : 'Ended.'),
-  faixaZerado: (nome) => (nome ? `${nome} reset.` : 'Reset.'),
-  faixaZeradoAtividade: (timer, atividade) => `${timer ? `${timer}: ` : ''}only ${atividade} went back to 0:00.`,
-  zeradosTodos: 'All timers reset.',
+  faixaZerado: (nome) => (nome ? `${nome} reset. Nothing was deleted.` : 'Reset. Nothing was deleted.'),
+  faixaZeradoAtividade: (timer, atividade) => `${timer ? `${timer}: ` : ''}only ${atividade} went back to 0:00. Nothing was deleted.`,
+  zeradosTodos: 'All timers reset. Nothing was deleted.',
   maisOpcoes: 'More options',
   novoGrupoOp: '+ New group…',
   nomeDoGrupoNovo: 'New group name',
@@ -1624,7 +1629,7 @@ const EN = {
   linkMudou: (nome) => `The link changed: the name “${nome}” was removed. Type it again if it still applies.`,
   arquivada: 'archived',
   atividade: 'Activity',
-  hojeJaTem: (texto) => `Today already has ${texto} by hand. To undo, adjust the other way.`,
+  hojeJaTem: (texto) => `Today already has an adjustment of ${texto}. To undo, adjust the other way.`,
   ajustePara: (app) => `For what ${app} didn’t see (a meeting away from the PC) or counted too much.`,
   ajusteDe: 'on',
   atividadeDoAjuste: 'Adjustment activity',
@@ -1645,7 +1650,7 @@ const EN = {
   nomeDoCardPadrao: 'Default Zoho card name',
   arquivarOGrupo: 'Archive the group',
   arquivarOGrupoDica: 'The group and its timers leave the lists.',
-  avisoPastaMae: (timer) => `This folder has several projects inside. Every conversation opened in it goes to ${timer}.`,
+  avisoPastaMae: (timer) => `This folder has several projects inside. Every session opened in it goes to ${timer}.`,
   regraDeOutroMarcar: (outro, timer) => `This folder’s rule belongs to ${outro}: checking moves the rule to ${timer}.`,
   sempreNestaPasta: 'Always for this folder',
   sessaoNovaNaPasta: (pasta) => `New Claude session in the folder ${pasta}: it starts counting in the new timer, from the beginning.`,
@@ -1671,10 +1676,10 @@ const EN = {
   porARegra: 'Set the rule anyway',
   trocarPasta: 'Change folder…',
   tirar: 'Remove',
-  nenhumaPasta: 'No folders. A conversation opened in a folder listed here enters this timer on its own.',
+  nenhumaPasta: 'No folders. A session opened in a folder listed here enters this timer on its own.',
   pastasDesteTimer: 'This timer’s folders',
   acrescentarPasta: '+ Add folder…',
-  pastasDesteTimerDica: 'Applies to new conversations: those already linked stay where they are.',
+  pastasDesteTimerDica: 'Applies to new sessions: those already linked stay where they are.',
   trocarAPastaDe: (nome) => `Change the folder of ${nome}`,
   pastaPara: (nome) => `Folder for ${nome}`,
   regraTirada: 'Folder rule removed.',
@@ -1688,18 +1693,18 @@ const EN = {
     horas
       ? `The group and its timers leave the lists and stop counting. The ${horas} stay in the history, and today’s time stays in the day total.`
       : 'The group and its timers leave the lists and stop counting.',
-  nConversas: (n) => `${n} ${pl(n, 'conversation', 'conversations')}`,
+  nConversas: (n) => `${n} ${pl(n, 'session', 'sessions')}`,
   conjE: ' and ',
   regraDaPasta: (pasta) => `the rule for the folder ${pasta}`,
   regrasDePastas: (n) => `the rules for ${n} folders`,
   contamNele: (oque, varios) => `${oque} ${varios ? 'count' : 'counts'} in it. What should happen?`,
   contamNoGrupo: (oque, varios) => `${oque} ${varios ? 'count' : 'counts'} in its timers. What should happen?`,
   moverParaOutro: 'Move to another timer',
-  moverParaOutroDica: 'The conversations and the rules count there from now on.',
+  moverParaOutroDica: 'The sessions and the rules count there from now on.',
   timerDeDestino: 'Destination timer',
   escolhaODestino: 'Choose the destination timer',
   naoContarMais: 'Stop counting them',
-  naoContarMaisDica: 'The rules go away; a new conversation in the folder asks which timer to count in.',
+  naoContarMaisDica: 'The rules go away; a new session in the folder asks which timer to count in.',
   faixaArquivado: (nome) => `${nome} archived.`,
   verArquivados: 'See archived',
   faixaApagado: (nome) => `${nome} deleted.`,
@@ -1710,7 +1715,7 @@ const EN = {
   apagarAviso: (total, dias, periodo) =>
     `${total} over ${dias} ${pl(dias, 'day', 'days')} (${periodo}) leave the history. The totals of those days change, and what was already logged will no longer match.`,
   apagarArquiveAntes: 'If you only want it out of the way, archive it: the hours stay saved and it comes back whenever you want.',
-  conversasFicamSemTimer: (n) => (n === 1 ? 'The conversation will have no timer.' : `The ${n} conversations will have no timer.`),
+  conversasFicamSemTimer: (n) => (n === 1 ? 'The session will have no timer.' : `The ${n} sessions will have no timer.`),
   regraSai: (pasta) => `The rule for the folder ${pasta} goes away.`,
   regrasSaem: (n) => `The rules for ${n} folders go away.`,
   arquivarOuApagar: 'Archive or delete',
@@ -1730,13 +1735,13 @@ const EN = {
   nadaArquivado: 'Nothing archived',
   arquivadoAParte: 'archived on its own',
   incluiArquivados: (t) => `includes ${t} from archived timers`,
-  ajustadoHoje: (texto, atividade) => `Adjusted by hand: ${texto}${atividade ? ` of ${atividade}` : ''} today.`,
+  ajustadoHoje: (texto, atividade) => `Adjusted: ${texto}${atividade ? ` of ${atividade}` : ''} today.`,
   ajustarHojeTimer: (nome) => `Adjust today: ${nome}`,
   ajustar: 'Adjust',
   digaMinutos: 'Enter the number of minutes.',
   descartarTitulo: (nome) => `Discard today’s time for ${nome}?`,
   descartarTexto:
-    'The timer pauses and its time today leaves the counts and the day total, including the adjustments by hand. To just restart the number at 0:00, without deleting anything, use ↺ Reset. You can undo right after.',
+    'The timer pauses and its time today leaves the counts and the day total, including the adjustments. To just restart the number at 0:00, without deleting anything, use ↺ Reset. You can undo right after.',
   descartar: 'Discard',
   descartado: (nome) => `Today’s time for ${nome} discarded.`,
   nadaParaDescartar: 'Nothing to discard today.',
@@ -1753,7 +1758,7 @@ const EN = {
   bandeja: 'Tray',
   barraDeTarefas: 'Taskbar',
   entrouPelaPasta: (pasta) => (pasta ? `by the folder ${pasta}` : 'by the folder'),
-  entrouAMao: 'linked by hand',
+  entrouAMao: 'linked by you',
   entrouContinuacao: (nome) => `continuation of “${nome}”`,
   entrouPelaLeitura: 'by reading',
   entrouAntes: 'linked before this version of the app',
@@ -1764,14 +1769,14 @@ const EN = {
   trocarPorSubpasta: 'Switch to a subfolder…',
   apagarEstaRegra: 'Delete this rule',
   desligarSessaoDica:
-    'Unlink: the conversation has no timer and asks again on the next message; the time already counted stays where it is.',
-  regraValeNovas: 'The rule applies to new conversations: changing it doesn’t affect those already linked.',
+    'Unlink: the session has no timer and asks again on the next message; the time already counted stays where it is.',
+  regraValeNovas: 'The rule applies to new sessions: changing it doesn’t affect those already linked.',
   sessaoEm: (timer) => `Session in ${timer}`,
   subpastaParaRegra: 'Subfolder for the rule',
   regraAgoraVale: (pasta) => `The rule now applies in ${pasta}.`,
   apagarEstaRegraTitulo: 'Delete this rule?',
   apagarRegraTexto: (pasta, timer) =>
-    `New conversations in ${pasta} stop entering ${timer} on their own and ask again. Those already linked stay where they are.`,
+    `New sessions in ${pasta} stop entering ${timer} on their own and ask again. Those already linked stay where they are.`,
   regraApagada: 'Folder rule deleted.',
   desdeInicioHoje: (timer) => `The time the session counted today comes to ${timer}. Earlier days stay where they are.`,
   desdeInicioTudo: (timer) => `The time the session already counted comes to ${timer}.`,
@@ -1791,6 +1796,18 @@ const EN = {
   claudeNaoConectado: 'Claude Code isn’t connected',
   novoTimerOp: '+ New timer…',
   ligarAUmTimer: 'Link to a timer',
+  // spec 010: a busca das listas de ligar, a marca do espaço do contexto e a última atividade
+  buscarTimer: 'Search timer, group or space',
+  buscarSessao: 'Search session or folder',
+  nenhumTimerCom: (q) => `No timer matching “${q}”`,
+  novoTimerCom: (q) => `+ New timer “${q}”`,
+  nenhumaSessaoCom: (q) => `No session matching “${q}”`,
+  voceEstaAqui: 'you’re here',
+  contaDestaSessao: 'this session’s account',
+  haAgora: 'now',
+  haMin: (n) => `${n} min ago`,
+  haHoras: (n) => `${n} h ago`,
+  haDias: (n) => `${n} ${pl(n, 'day', 'days')} ago`,
   perfilDeTeste: 'Test profile',
   marcaTeste: 'test',
   // ---- dock.js ----
@@ -1810,7 +1827,7 @@ const EN = {
   naoMostrarDicas: 'Don’t show tips anymore',
   // ---- dicas.js ----
   dicaClaudeContando: 'This timer runs on its own when Claude Code works in a folder linked to it.',
-  dicaPergunta: 'A new Claude conversation started. Choose here which timer it counts in.',
+  dicaPergunta: 'A new Claude session started. Choose here which timer it counts in.',
   dicaEsperando: 'Claude finished and the timer stopped counting. The “waiting for you” label reminds you it’s waiting for your answer.',
   dicaInatividade: (min) =>
     `After ${min} min without touching the PC, the timers pause and the app asks what to do with the time away. You can change it in Settings → Times (in developer mode).`,
@@ -1826,7 +1843,7 @@ const EN = {
         '“Claude” shows when Claude Code works in a folder linked to the timer. There’s also “waiting for you”, “background” and “▶ on · …”.',
       ],
       hoje: ['Today’s total', 'How much you worked today. Hover over it to see where the number comes from.'],
-      perguntas: ['The questions', 'On a new Claude conversation, the app asks which timer to count it in. The question shows here and on the dock.'],
+      perguntas: ['The questions', 'On a new Claude session, the app asks which timer to count it in. The question shows here and on the dock.'],
       painel: ['The timer panel', 'Shows the Claude sessions linked to the timer, each with its ✎. “Adjust today” is in the timer editor.'],
       dock: [
         'The dock',
@@ -1842,7 +1859,7 @@ const EN = {
         'Connected apps count on their own',
         'A connected app counts on its own when it works in a timer’s folder. With Claude Code, the “Claude” label shows, and “waiting for you” when it finishes.',
       ],
-      pastas: ['Folders', 'A new Claude conversation asks here which timer to count in. Each timer’s folder is in the timer editor, under “This timer’s folders”.'],
+      pastas: ['Folders', 'A new Claude session asks here which timer to count in. Each timer’s folder is in the timer editor, under “This timer’s folders”.'],
       pastasSemClaude: [
         'Claude Code isn’t connected yet: without it, the timers only count with ▶. Once connected, each folder counts in its timer.',
         'Connect Claude Code',
@@ -1870,7 +1887,7 @@ const EN = {
       linha: {
         trechos: ['The segments', 'Each bar is a segment of today, at the time it happened, by activity.'],
         cores: ['The colors', 'The legend says what each color and stripe mean: started on its own, you pressed play.'],
-        ajuste: ['The ± adjustment', 'The ± marks a timer with time adjusted by hand today.'],
+        ajuste: ['The ± adjustment', 'The ± marks a timer with an adjustment today.'],
       },
       ajustes: {
         dock: ['Dock and reminders', 'Dock: when it shows. Dock reminders: how long “waiting for you” and paused stay in view.'],
@@ -1911,7 +1928,7 @@ const EN = {
   puConectar: (app) => `Connect the apps you use and ${app} counts on its own while they work. For now: Claude Code.`,
   puPastas:
     'Each connected app works in a folder (for example, the project open in Claude Code). Link the folder to a timer and its time counts there on its own.',
-  puNaoAchou: (app) => `Didn’t find it? No problem: on the first new conversation, ${app} asks which timer to count in and can remember the folder.`,
+  puNaoAchou: (app) => `Didn’t find it? No problem: on the first new session, ${app} asks which timer to count in and can remember the folder.`,
   puAvisoTeste: 'Test profile: the real Claude Code isn’t changed',
   puEscolhidaAgora: 'chosen now',
   puUsadoHoje: 'used today',

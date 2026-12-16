@@ -74,13 +74,13 @@ test('salvar grupo e timer leva os nomes dos links (sem eles, sumiriam)', () => 
   assert.equal(timerParaSalvar({ id: 3, espaco_id: 2 }).espaco_id, 2);
   assert.equal(timerParaSalvar({ id: 3, atividade_padrao_id: 3 }).atividade_padrao_id, 3, 'a atividade padrão não some ao salvar');
 });
-test('ajuste à mão: marca no painel do timer e o "Ajustar hoje"', () => {
+test('ajuste: marca no painel do timer e o "Ajustar hoje" (spec 011: nunca "à mão")', () => {
   const t = { ajuste_ms: 15 * 60e3, ajustes: [{ id: 1, delta_ms: 15 * 60e3, motivo: 'reunião <sem> timer' }] };
-  assert.deepEqual(ajusteDoTimer(t), { texto: '+15 min', dica: 'ajustado à mão: +15 min · reunião <sem> timer' });
+  assert.deepEqual(ajusteDoTimer(t), { texto: '+15 min', dica: 'ajustado: +15 min · reunião <sem> timer' });
   assert.equal(ajusteDoTimer({ ajuste_ms: 0, ajustes: [] }), null);
-  assert.match(marcaAjuste(t), /<div class="mao" title="ajustado à mão: \+15 min · reunião &lt;sem&gt; timer">ajustado à mão: \+15 min<\/div>/);
+  assert.match(marcaAjuste(t), /<div class="mao" title="ajustado: \+15 min · reunião &lt;sem&gt; timer">ajustado: \+15 min<\/div>/);
   assert.equal(marcaAjuste({}), '');
-  assert.match(campoAjuste(t), /Hoje já tem \+15 min à mão/);
+  assert.match(campoAjuste(t), /Hoje já tem um ajuste de \+15 min/);
   assert.match(campoAjuste({}), /name="aj_sinal"[\s\S]*name="aj_min"[\s\S]*name="aj_motivo" maxlength="80"/);
   const form = (sinal, min, motivo = '') => ({ elements: { aj_sinal: { value: sinal }, aj_min: { value: min, focus() {} }, aj_motivo: { value: motivo } } });
   assert.equal(ajusteDoForm(form('+', '')), null);
@@ -227,7 +227,7 @@ test('rodada 15: conversa nova numa pasta com regra, confirmar sempre por padrã
   const { campoConversaNova, CONVERSA_NOVA } = await import('./ajustes.js');
   assert.deepEqual(CONVERSA_NOVA.map((o) => o[1]), ['Confirmar sempre', 'Usar a regra direto']);
   const padrao = campoConversaNova(undefined);
-  assert.match(padrao, /Conversa nova numa pasta com regra/);
+  assert.match(padrao, /Sessão nova numa pasta com regra/);
   assert.match(padrao, /value="confirmar" checked/);
   assert.doesNotMatch(padrao, /value="regra" checked/);
   assert.match(campoConversaNova('regra'), /value="regra" checked/);

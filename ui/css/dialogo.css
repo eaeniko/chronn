@@ -210,6 +210,9 @@ details.mais > summary:focus-visible { outline: 2px solid var(--foco); outline-o
 }
 .it:hover:not(:disabled) { background: var(--pn2); }
 .it:disabled { cursor: default; opacity: .55; }
+/* spec 011, D32: na lista que rola, o anel de foco por dentro do item (por fora, o overflow da .lista
+   cortava os lados e o primeiro e o último itens); vale também para o item ativo da busca */
+.lista .it:focus-visible { outline-offset: -2px; }
 .it-n { font-weight: 550; color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .it-e { font-size: var(--f-12); color: var(--mu); white-space: nowrap; }
 .it-p { grid-column: 1 / -1; font-size: var(--f-12); color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -223,6 +226,19 @@ details.mais > summary:focus-visible { outline: 2px solid var(--foco); outline-o
 .it-outras-t { margin-top: var(--e-2); }
 /* "+ Novo timer…" no fim do "Ligar a um timer" */
 .it-novo .it-n { color: var(--acento); }
+/* spec 010: a busca no topo das listas de ligar (como os campos dos diálogos), o item ativo do ↑/↓
+   (o Enter escolhe ele; o foco fica no campo) e a marca do espaço do contexto ao lado do nome */
+.busca {
+  font: inherit; color: var(--tx); background: var(--bg); border: 1px solid var(--bd); border-radius: var(--r-md);
+  padding: var(--e-2); width: 100%; min-width: 0;
+}
+.busca::placeholder { color: var(--mu); }
+/* o × do navegador no campo de busca vem azul no claro, fora dos tokens: sai (Ctrl+A e apagar limpam) */
+.busca::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.dlg .busca:focus { border-color: color-mix(in srgb, var(--foco) 60%, var(--bd)); outline: none; }
+.it.ativo { background: var(--pn2); box-shadow: inset 0 0 0 1px var(--foco); }
+.lista-marca { font-size: var(--f-12); font-weight: 500; color: var(--mu); }
+.lista > .dlg-p { padding: var(--e-2); }
 
 /* faixa no rodapé */
 .faixa {

@@ -391,3 +391,26 @@ export function gruposPorEspaco(snap) {
     .map((e) => ({ espaco: e, grupos: gruposDaAba(snap, e.id) }))
     .filter((x) => x.grupos.length);
 }
+
+/**
+ * O espaço do contexto de uma sessão (spec 010, as listas de ligar): `{ id, de }`. Com 2 ou mais
+ * espaços, o da conta da sessão, se é um espaço não arquivado (`de: 'conta'`); senão, o da aba
+ * aberta (`de: 'aba'`); na aba "Todos", ou com um espaço só, nenhum (`{ id: null, de: null }`).
+ */
+export function espacoDoContexto(snap, sessao) {
+  if (!comAbas(snap)) return { id: null, de: null };
+  const conta = sessao?.conta_espaco ?? null;
+  if (conta !== null && espacosAtivos(snap).some((e) => e.id === conta)) return { id: conta, de: 'conta' };
+  const aba = abaAtual(snap);
+  return aba !== null ? { id: aba, de: 'aba' } : { id: null, de: null };
+}
+
+/**
+ * Os grupos por espaço (`gruposPorEspaco`) com o espaço `espacoId` na frente e os outros na ordem
+ * de hoje (spec 010, opção B: tudo aberto). Nulo, ou fora da lista: como `gruposPorEspaco`.
+ */
+export function gruposPorContexto(snap, espacoId) {
+  const v = gruposPorEspaco(snap);
+  const i = espacoId === null || espacoId === undefined ? -1 : v.findIndex((x) => x.espaco?.id === espacoId);
+  return i <= 0 ? v : [v[i], ...v.slice(0, i), ...v.slice(i + 1)];
+}

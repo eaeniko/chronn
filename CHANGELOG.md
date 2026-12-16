@@ -3,6 +3,27 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.5] - 2026-12-15
+
+### Changed
+- "Link to a timer" and "Link a session" start with the space you are in, marked "you're here"
+  or "this session's account", and both lists have a search box that works from the keyboard
+  (↑/↓, Enter, Esc). When nothing matches, "+ New timer “gym”" opens a new timer with that name.
+- A stopped session shows when it was last active ("stopped · 2 h ago"), so two sessions with
+  the same name are easy to tell apart.
+- "Always for this folder" sits above the buttons, so you see it before you choose.
+- Under a minute, the collapsed dock shows seconds ("42 s") instead of "0:00".
+- The collapsed dock buttons setting has a visible title, and "Log the day" leaves the top bar
+  until it can actually post.
+- The timer panel shows the Zoho block only when a card is linked, and the big clock uses the
+  same format as the card.
+- Clearer words across the app, in both languages: "session" everywhere (only the Chat keeps
+  "conversation"), "adjust +15 min", "linked by you", "Opened in", "counting since 00:00", and
+  "Reset. Nothing was deleted."
+
+### Fixed
+- The keyboard focus ring is no longer cut off at the edges of lists.
+
 ## [0.6.4] - 2026-12-15
 
 ### Changed

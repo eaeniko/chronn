@@ -168,7 +168,7 @@ test('rodada 23: as datas e os dias da semana pelo Intl, nos dois idiomas', () =
   assert.equal(desdeTexto(antes, agora), 'desde 15/11 10:05');
   assert.equal(desdeTexto(outroAno, agora), 'desde 15/11/2025 10:05');
   em('en', () => {
-    assert.equal(desdeTexto(agora - 60 * 60_000, agora), 'since today 09:00');
+    assert.equal(desdeTexto(agora - 60 * 60_000, agora), 'counting since 09:00');
     assert.equal(desdeTexto(ontem, agora), 'since yesterday 14:20');
     assert.equal(desdeTexto(antes, agora), 'since Nov 15 10:05');
     assert.equal(desdeTexto(outroAno, agora), 'since Nov 15, 2025 10:05');

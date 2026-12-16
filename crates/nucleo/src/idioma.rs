@@ -184,7 +184,7 @@ const PT: &[(&str, &str)] = &[
     ("pg.escolher_o_timer", "Escolher o timer…"),
     ("erro.pasta_fora_da_lista", "Essa pasta não é uma das pastas desta sessão."),
     ("pg.timer_da_regra", "o timer da regra"),
-    ("pg.conversa_nova", "Conversa nova: {0} · contando em {1} pela pasta"),
+    ("pg.conversa_nova", "Sessão nova: {0} · contando em {1} pela pasta"),
     ("pg.certo", "Certo"),
     ("pg.ligado", "ligado"),
     ("pg.ligados", "ligados"),
@@ -198,7 +198,7 @@ const PT: &[(&str, &str)] = &[
     ("pg.desde_o_corte", " desde {0} ({1})"),
     // os avisos de ligada sozinha
     ("aviso.pela_pasta", "Ligada a {0} pela pasta"),
-    ("aviso.pela_conversa", "Ligada a {0} pela conversa anterior"),
+    ("aviso.pela_conversa", "Ligada a {0} pela sessão anterior"),
     // a bandeja e os títulos
     ("bandeja.abrir", "Abrir"),
     ("bandeja.pausar_tudo", "Pausar tudo"),
@@ -247,7 +247,7 @@ const PT: &[(&str, &str)] = &[
     ("erro.desarquive_o_espaco", "Desarquive antes o espaço {0} (em Grupos e regras)"),
     ("erro.ja_arquivado", "Já está arquivado"),
     ("erro.nao_arquivado", "Não está arquivado"),
-    ("erro.destino_invalido", "Escolha outro timer para as conversas"),
+    ("erro.destino_invalido", "Escolha outro timer para as sessões"),
     ("erro.tem_horas", "Tem horas guardadas: confirme com o nome para apagar"),
     ("erro.nome_nao_confere", "O nome digitado não confere"),
     ("erro.backup_antes_de_apagar", "Não apaguei: o backup de antes falhou ({0})"),
@@ -264,7 +264,7 @@ const PT: &[(&str, &str)] = &[
     ("tempo.inatividade", "inatividade"),
     ("tempo.sessao_parada", "sessão parada"),
     ("erro.pasta_larga", "Uma regra não pode ficar na raiz de um drive nem na pasta do usuário: pegaria tudo o que está embaixo."),
-    ("erro.pasta_ignorada", "Esta pasta está em \"Pastas que nunca contam\": as conversas nela não contam."),
+    ("erro.pasta_ignorada", "Esta pasta está em \"Pastas que nunca contam\": as sessões nela não contam."),
     ("erro.ler", "não consegui ler: {0}"),
     ("erro.json", "JSON inválido, nada foi alterado: {0}"),
     ("erro.json_raiz", "JSON inválido, nada foi alterado: a raiz não é um objeto"),
@@ -296,6 +296,7 @@ const PT: &[(&str, &str)] = &[
     ("erro.regra_nao_encontrada", "Regra não encontrada"),
     ("erro.pasta_ja_e_de", "A pasta já é de {0}."),
     ("erro.sessao_nao_encontrada", "Sessão não encontrada"),
+    ("erro.subpasta_invalida", "Escolha {0} ou uma subpasta dela que tenha a pasta desta sessão."),
     // o app que não abriu (spec 008): a caixa do Windows, no idioma do Windows
     ("abrir.dados", "O {app} não conseguiu abrir os seus dados.\n\n{0}\n\nArquivo: {1}\n\nAbrir a pasta dos backups?"),
     ("abrir.travado", "O arquivo está aberto em outro programa."),
@@ -347,7 +348,7 @@ const EN: &[(&str, &str)] = &[
     ("pg.escolher_o_timer", "Choose the timer…"),
     ("erro.pasta_fora_da_lista", "That folder isn’t one of this session’s folders."),
     ("pg.timer_da_regra", "the rule’s timer"),
-    ("pg.conversa_nova", "New conversation: {0} · counting in {1} by folder"),
+    ("pg.conversa_nova", "New session: {0} · counting in {1} by folder"),
     ("pg.certo", "OK"),
     ("pg.ligado", "running"),
     ("pg.ligados", "running"),
@@ -360,7 +361,7 @@ const EN: &[(&str, &str)] = &[
     ("pg.retomar", "Resume"),
     ("pg.desde_o_corte", " from {0} ({1})"),
     ("aviso.pela_pasta", "Linked to {0} by folder"),
-    ("aviso.pela_conversa", "Linked to {0} by the previous conversation"),
+    ("aviso.pela_conversa", "Linked to {0} by the previous session"),
     ("bandeja.abrir", "Open"),
     ("bandeja.pausar_tudo", "Pause all"),
     ("bandeja.dock_agora", "Show the dock now"),
@@ -407,7 +408,7 @@ const EN: &[(&str, &str)] = &[
     ("erro.desarquive_o_espaco", "Unarchive the space {0} first (in Groups and rules)"),
     ("erro.ja_arquivado", "It is already archived"),
     ("erro.nao_arquivado", "It is not archived"),
-    ("erro.destino_invalido", "Choose another timer for the conversations"),
+    ("erro.destino_invalido", "Choose another timer for the sessions"),
     ("erro.tem_horas", "It has saved hours: confirm with the name to delete"),
     ("erro.nome_nao_confere", "The name you typed doesn’t match"),
     ("erro.backup_antes_de_apagar", "Nothing deleted: the backup before it failed ({0})"),
@@ -424,7 +425,7 @@ const EN: &[(&str, &str)] = &[
     ("tempo.inatividade", "inactivity"),
     ("tempo.sessao_parada", "stopped session"),
     ("erro.pasta_larga", "A rule can’t sit at the root of a drive or in the user folder: it would catch everything below."),
-    ("erro.pasta_ignorada", "This folder is in “Folders that never count”: conversations in it don’t count."),
+    ("erro.pasta_ignorada", "This folder is in “Folders that never count”: sessions in it don’t count."),
     ("erro.ler", "couldn’t read: {0}"),
     ("erro.json", "Invalid JSON, nothing was changed: {0}"),
     ("erro.json_raiz", "Invalid JSON, nothing was changed: the root isn’t an object"),
@@ -456,6 +457,7 @@ const EN: &[(&str, &str)] = &[
     ("erro.regra_nao_encontrada", "Rule not found"),
     ("erro.pasta_ja_e_de", "The folder already belongs to {0}."),
     ("erro.sessao_nao_encontrada", "Session not found"),
+    ("erro.subpasta_invalida", "Choose {0} or a subfolder of it that contains this session’s folder."),
     ("abrir.dados", "{app} couldn't open your data.\n\n{0}\n\nFile: {1}\n\nOpen the backups folder?"),
     ("abrir.travado", "The file is open in another program."),
     ("abrir.estragado", "The file looks damaged. You can restore a backup."),
@@ -515,5 +517,23 @@ mod testes {
         assert_eq!(lista(Idioma::En, &n), "A, B and C");
         assert_eq!(nome_padrao(Idioma::En, "padrao.reuniao"), "Meeting");
         assert_eq!(tf(Idioma::En, "erro.backup_nao_e_banco", &[]), format!("the backup isn’t a {APP_NOME} database"));
+    }
+
+    /// Spec 011: todo texto que a pessoa lê diz "sessão" (en "session"); "conversa" (en
+    /// "conversation") só no Chat. As chaves (`pg.conversa_nova`, `aviso.pela_conversa`) ficam.
+    #[test]
+    fn conversa_so_no_chat() {
+        let com = |t: &'static [(&'static str, &'static str)], palavra: &str| {
+            t.iter().filter(|(_, v)| v.to_lowercase().contains(palavra)).map(|(k, _)| *k).collect::<Vec<&str>>()
+        };
+        assert_eq!(com(PT, "convers"), ["sessao.chat_sem_nome"]);
+        assert_eq!(com(EN, "conversation"), ["sessao.chat_sem_nome"]);
+        assert_eq!(tf(Idioma::Pt, "pg.conversa_nova", &["sub", "Site"]), "Sessão nova: sub · contando em Site pela pasta");
+        assert_eq!(tf(Idioma::En, "pg.conversa_nova", &["sub", "Site"]), "New session: sub · counting in Site by folder");
+        assert_eq!(tf(Idioma::Pt, "aviso.pela_conversa", &["Site"]), "Ligada a Site pela sessão anterior");
+        assert_eq!(tf(Idioma::En, "aviso.pela_conversa", &["Site"]), "Linked to Site by the previous session");
+        // o "Trocar por uma subpasta…" do ✎ da sessão (era um texto fixo, só em português)
+        assert_eq!(tf(Idioma::Pt, "erro.subpasta_invalida", &["D:\\proj"]), "Escolha D:\\proj ou uma subpasta dela que tenha a pasta desta sessão.");
+        assert_eq!(tf(Idioma::En, "erro.subpasta_invalida", &["D:\\proj"]), "Choose D:\\proj or a subfolder of it that contains this session’s folder.");
     }
 }

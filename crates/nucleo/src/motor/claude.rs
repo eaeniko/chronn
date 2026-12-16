@@ -591,7 +591,7 @@ impl Motor {
     /// mudam de timer so a partir do inicio do dia de trabalho corrente: os dias anteriores nunca
     /// mudam sozinhos (podem ja ter sido lancados). Sem trecho hoje, so o timer da sessao muda (as
     /// proximas horas). A pergunta "Sessao nova…" dela, se havia, sai. `avisar`: o dock mostra
-    /// "Ligada a X pela conversa anterior" (nao ao abrir o app).
+    /// "Ligada a X pela sessão anterior" (nao ao abrir o app).
     pub fn herdar(&mut self, sessao_id: &str, agora: Ms, avisar: bool, vale: impl Fn(i64) -> bool) -> Vec<Mudanca> {
         let Some(timer_id) = self.heranca(sessao_id, agora, vale) else {
             return vec![];

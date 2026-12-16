@@ -144,7 +144,7 @@ export function iconeSobre(c) {
 export const varsDaCor = (nome, c) => `${nome}:${cor(c)};${nome}-sobre:${iconeSobre(c)}`;
 
 /**
- * Ajuste à mão de hoje do timer: { texto: "+15 min", dica: "ajustado à mão: +15 min · reunião" },
+ * Ajuste de hoje do timer: { texto: "+15 min", dica: "ajustado: +15 min · reunião" },
  * ou nulo sem ajuste (ou se os ajustes se anulam).
  */
 export function ajusteDoTimer(timer) {
@@ -156,7 +156,7 @@ export function ajusteDoTimer(timer) {
 }
 
 /**
- * "ajustado à mão: +15 min" (painel do timer), com os motivos na dica: os ajustes de hoje que
+ * "ajustado: +15 min" (painel do timer), com os motivos na dica: os ajustes de hoje que
  * entram no número do timer (os feitos depois do zerar).
  */
 export function marcaAjuste(timer) {
@@ -343,7 +343,7 @@ export function marcaEncerrado(timer) {
 }
 
 /**
- * A marca de ajuste no cartão do Painel ("+30 min à mão", com os motivos na dica), como na visão
+ * A marca de ajuste no cartão do Painel ("ajuste +30 min", com os motivos na dica), como na visão
  * Cartões: os ajustes de hoje que entram no número (rodada 12). `curta` ("+30 min"): ao lado da
  * etiqueta da reunião, onde não cabe o resto.
  */
@@ -486,7 +486,7 @@ ${marcaAjuste(timer)}
 ${controles(timer, agora)}`;
 }
 
-/** "desde hoje 09:00" embaixo do relógio grande (vazio sem zerar); anda com o relógio (`data-desde`). */
+/** "contando desde 09:00" embaixo do relógio grande (vazio sem zerar); anda com o relógio (`data-desde`). */
 export function etiquetaDesde(timer, agora) {
   return `<div class="desde" data-desde="${timer.id}">${esc(desdeTexto(timer.zerado_em, agora, corteMin))}</div>`;
 }
@@ -648,12 +648,13 @@ const marcasDaPasta = (x) =>
 /**
  * A pergunta "Em qual timer contar?" de uma sessão nova (opção A, aprovada em 21/11): em cima,
  * pequeno, "Sessão nova do Claude"; embaixo, maior, a pergunta; um bloco com as linhas Sessão (o
- * nome em destaque), Vem de (a origem) e Pasta (a de agora, curta, com o caminho inteiro na
+ * nome em destaque), Aberta em (a origem) e Pasta (a de agora, curta, com o caminho inteiro na
  * dica; o Chat não tem). Os botões: o principal ("Contar em X" com "só esta sessão", ou
  * "Escolher o timer…" sem sugestão), "Outro timer…" (só com sugestão), "+ Novo timer…" e o "Não
- * contar" discreto. Embaixo, separado por uma linha (o Chat não tem): a caixa "Sempre que for na
- * pasta", desmarcada, e, marcada, a lista das pastas da sessão (da onde começou até a de agora).
- * Com a caixa marcada, o principal responde `ligar:<t>:pasta:<caminho>` e os outros levam a pasta.
+ * contar" discreto. Entre as linhas e os botões (spec 011, D28; o Chat não tem): a caixa "Sempre
+ * que for na pasta", desmarcada, e, marcada, a lista das pastas da sessão (da onde começou até a de
+ * agora), para a pessoa decidir a regra antes de escolher o timer. Com a caixa marcada, o principal
+ * responde `ligar:<t>:pasta:<caminho>` e os outros levam a pasta.
  */
 export function perguntaSessaoNova(p) {
   const { sempre, pasta } = escolhaDaPergunta(p);
@@ -702,7 +703,7 @@ export function perguntaSessaoNova(p) {
   const varios = sempre && Boolean(pastas.find((x) => x.pasta === pasta.pasta)?.varios);
   const deCima = !varios && sempre && pastas.length > 1 && pasta.pasta === pastas[0].pasta;
   const aviso = varios ? TEXTOS.avisoVariosProjetos : deCima ? TEXTOS.ajudaPastaDeCima : '';
-  const rodape = pastas.length
+  const sempreNaPasta = pastas.length
     ? `<div class="sn-sempre" data-tauri-drag-region="false">
 <label class="sn-caixa"><input type="checkbox" data-pg-sempre data-pergunta="${p.id}" data-pasta="${esc(pasta.pasta)}"${sempre ? ' checked' : ''}><span>${esc(TEXTOS.sempreQueForNaPasta)}</span></label>${lista}
 <small class="sn-ajuda">${esc(TEXTOS.ajudaSempreNaPasta)}${aviso ? ` <b>${esc(aviso)}</b>` : ''}</small></div>`
@@ -710,14 +711,14 @@ export function perguntaSessaoNova(p) {
       p.pasta_larga
       ? `<div class="sn-sempre" data-tauri-drag-region="false"><small class="sn-ajuda"><b>${esc(TEXTOS.avisoPastaLarga)}</b></small></div>`
       : '';
-  return `<div class="sn-sobre">${esc(TEXTOS.sessaoNovaSobre)}</div><div class="sn-titulo">${esc(TEXTOS.emQualTimer)}</div><dl class="sn-info">${linhas}</dl><div class="o sn-o">${botoes}</div>${rodape}`;
+  return `<div class="sn-sobre">${esc(TEXTOS.sessaoNovaSobre)}</div><div class="sn-titulo">${esc(TEXTOS.emQualTimer)}</div><dl class="sn-info">${linhas}</dl>${sempreNaPasta}<div class="o sn-o">${botoes}</div>`;
 }
 
 // ---- a pergunta da conta nova no dock (rodada 28, opção B) ----
 
 /**
  * "De qual espaço é esta conta?" (rodada 28): em cima, pequeno, "Conta nova do Claude"; o título;
- * as linhas "Vem de" (a origem do evento) e "Pasta" (a pasta curta; no Chat, não aparece), para
+ * as linhas "Aberta em" (a origem do evento) e "Pasta" (a pasta curta; no Chat, não aparece), para
  * ajudar a reconhecer a conta; um botão por espaço, com a cor dele, e o "Depois", discreto.
  * O cartão é o da sessão nova (`sn`), com a mesma grade de botões.
  */
@@ -793,12 +794,22 @@ export function textoDoCard(timer, grupo) {
   return { texto: TEXTOS.semCard, herdado: true };
 }
 
-/** "Onde estas horas vão": o card do timer (ou o padrão do grupo) e as sessões ligadas. */
+/** Se o timer tem para onde mandar as horas: o card dele ou o destino do grupo (spec 011, D22). */
+export const temCard = (timer, grupo) => Boolean(timer.link_card || destinoDoGrupo(grupo));
+
+/**
+ * "Onde estas horas vão": o card do timer (ou o padrão do grupo) e as sessões ligadas. O título e a
+ * linha do card só com card (spec 011, D22): sem card, quem quiser define pelo ✎, que tem o campo.
+ * As sessões e o "+ Ligar uma sessão" ficam sempre.
+ */
 export function destino(timer, grupo) {
   const c = textoDoCard(timer, grupo);
-  const acao = timer.link_card ? TEXTOS.trocarCard : destinoDoGrupo(grupo) ? TEXTOS.usarOutroCard : TEXTOS.definirCard;
-  const card = `<div class="l${c.herdado ? ' inh' : ''}"><span class="sn">${esc(c.texto)}</span>
-  <button class="em" data-acao="editar" data-timer="${timer.id}">${acao}</button></div>`;
+  const acao = timer.link_card ? TEXTOS.trocarCard : TEXTOS.usarOutroCard;
+  const card = temCard(timer, grupo)
+    ? `<h5>${TEXTOS.ondeAsHorasVao}</h5>
+  <div class="l${c.herdado ? ' inh' : ''}"><span class="sn">${esc(c.texto)}</span>
+  <button class="em" data-acao="editar" data-timer="${timer.id}">${acao}</button></div>`
+    : '';
   const sessoes = timer.sessoes
     .map(
       (s) => `<div class="l s"><span class="sn" title="${esc(s.cwd)}">${esc(s.nome)}</span><em>${esc(estadoDaSessao(s.estado))}</em>
@@ -807,7 +818,6 @@ export function destino(timer, grupo) {
     )
     .join('');
   return `<div class="dest">
-  <h5>${TEXTOS.ondeAsHorasVao}</h5>
   ${card}
   ${sessoes ? `<h5 class="h5-ses">${TEXTOS.sessoesLigadas}</h5>${sessoes}` : ''}
   <button class="l add" data-acao="ligar-sessao" data-timer="${timer.id}">${TEXTOS.ligarSessaoMais}</button>

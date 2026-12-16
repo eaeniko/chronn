@@ -40,7 +40,7 @@ export function diaCurto(dia) {
 /** As horas guardadas para o texto ("12h 40min"), ou vazio sem nenhuma. */
 const horasDe = (uso) => (uso?.total_ms >= 60_000 ? curto(uso.total_ms) : '');
 
-/** "3 conversas e a regra da pasta D:\proj" (HTML), ou vazio sem nenhuma das duas. */
+/** "3 sessões e a regra da pasta D:\proj" (HTML), ou vazio sem nenhuma das duas. */
 export function oQueContaNele(uso) {
   const partes = [];
   if (uso?.conversas) partes.push(`<b>${esc(TEXTOS.nConversas(uso.conversas))}</b>`);
@@ -50,7 +50,7 @@ export function oQueContaNele(uso) {
   return partes.join(TEXTOS.conjE);
 }
 
-/** "As 3 conversas ficam sem timer. A regra da pasta D:\proj sai." (HTML), ou vazio. */
+/** "As 3 sessões ficam sem timer. A regra da pasta D:\proj sai." (HTML), ou vazio. */
 export function oQueAconteceAoApagar(uso) {
   const partes = [];
   if (uso?.conversas) partes.push(esc(TEXTOS.conversasFicamSemTimer(uso.conversas)));

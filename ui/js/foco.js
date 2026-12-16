@@ -11,6 +11,7 @@ import {
   chaveGrupo,
   controles,
   destino,
+  temCard,
   textoDoCard,
   marcaAjuste,
   marcaEncerrado,
@@ -48,14 +49,17 @@ function lista(snap, agora, fechados, selecionado) {
 </nav>`;
 }
 
-/** Trechos do dia do timer, do mais cedo ao mais tarde, e depois os ajustes à mão. */
+/**
+ * Trechos do dia do timer, do mais cedo ao mais tarde, e depois os ajustes: "ajuste" em negrito, o
+ * motivo e a atividade (quando não é a padrão do timer), e quanto (spec 011: nunca "à mão").
+ */
 function trechos(timer, meiaNoite, agora) {
   const v = [...timer.trechos].sort((a, b) => a.inicio - b.inicio);
   const ajustes = (timer.ajustes ?? [])
     .map((a) => {
       const at = (a.atividade_id ?? 1) !== (timer.atividade_padrao_id ?? 1) ? atividadePorId(a.atividade_id) : null;
-      const nome = at ? ` · ${esc(minusculas(at.nome))}` : '';
-      return `<div class="sg sg-mao"><b>${TEXTOS.aMao}</b><span>${esc(a.motivo ?? TEXTOS.ajuste)}${nome}</span><em class="mono">${esc(textoDoAjuste(a.delta_ms))}</em></div>`;
+      const sobre = [a.motivo, at ? minusculas(at.nome) : null].filter(Boolean).join(' · ');
+      return `<div class="sg sg-mao"><b>${TEXTOS.ajuste}</b><span>${esc(sobre)}</span><em class="mono">${esc(textoDoAjuste(a.delta_ms))}</em></div>`;
     })
     .join('');
   if (!v.length && !ajustes) return `<p class="vazio">${TEXTOS.nadaContadoHojePonto}</p>`;
@@ -77,7 +81,7 @@ function principal(timer, grupo, meiaNoite, agora) {
   const motivo = timer.rodando && timer.motivo ? `<i></i>${motivoNaTela(timer, agora)}` : textoLembrete(timer, agora) || marcaEncerrado(timer);
   const caminho = grupo && grupo.id !== null ? `<span class="pt">${esc(grupo.nome)}</span>` : '';
   return `<div class="fm" data-rolagem="foco-relogio" style="${varsDaCor('--c', timer.cor)}">
-  <div class="ft"><i></i><span class="nm">${esc(timer.nome)}</span>${caminho}<span class="sp"></span><span class="chip">${esc(textoDoCard(timer, grupo).texto)}</span></div>
+  <div class="ft"><i></i><span class="nm">${esc(timer.nome)}</span>${caminho}<span class="sp"></span>${temCard(timer, grupo) ? `<span class="chip">${esc(textoDoCard(timer, grupo).texto)}</span>` : ''}</div>
   <div class="clk mono" data-relogio="${timer.id}">${hm}<span>:${s}</span></div>
   ${etiquetaDesde(timer, agora)}
   <div class="why">${motivo}</div>

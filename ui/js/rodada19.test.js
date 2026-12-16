@@ -209,7 +209,7 @@ test('rodada 19 §3: o menu do ↺ com uma atividade (zera direto) e com várias
   assert.match(p, /if \(itens\.length\) alternarMenuZerar\(alvo, timer, itens\);\s*else await zerarTimer\(id\);/);
   assert.match(p, /agir\('zerar_atividade', \{ timer_id: id, atividade_id: atividade \}\)/);
   assert.match(p, /faixaZerado\(z, textoDaFaixaZeradoAtividade\(nome, nomeAt\)\)/);
-  assert.equal(textoDaFaixaZeradoAtividade('Cliente A', 'Reunião'), 'Cliente A: só Reunião voltou a 0:00.');
+  assert.equal(textoDaFaixaZeradoAtividade('Cliente A', 'Reunião'), 'Cliente A: só Reunião voltou a 0:00. Nada foi apagado.');
   assert.equal(DESFAZER_ZERAR_MS, 10_000, 'o Desfazer por 10 s, como o do ↺');
 });
 

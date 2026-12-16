@@ -160,7 +160,7 @@ test('rodada 20 §1: o total do dia é o da aba; a dica traz o geral e o de cada
   assert.equal(textoZerarTodos(s, 2), 'Zerar todos (Pessoal)');
   assert.equal(textoZerarTodos(s, null), 'Zerar todos');
   assert.equal(textoPausarTudo(s, 1), 'Pausar tudo (Trabalho)');
-  assert.equal(textoZeradosDaAba(s, 2), 'Todos os timers de Pessoal zerados.');
+  assert.equal(textoZeradosDaAba(s, 2), 'Todos os timers de Pessoal zerados. Nada foi apagado.');
   assert.equal(textoZeradosDaAba(s, null), null);
   assert.match(barraRodando(1, textoPausarTudo(s, 2), 2), /data-acao="pausar-tudo" data-espaco="2">Pausar tudo \(Pessoal\)</);
   // e vão ao núcleo com o espaço da aba

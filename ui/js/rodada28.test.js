@@ -42,10 +42,10 @@ const pergunta = (o = {}) => ({
   ...o,
 });
 
-test('a pergunta da conta nova: o sobre, o título, Vem de e Pasta, um botão por espaço com a cor e o Depois discreto', () => {
+test('a pergunta da conta nova: o sobre, o título, Aberta em e Pasta, um botão por espaço com a cor e o Depois discreto', () => {
   const h = perguntaContaNova(pergunta());
   assert.match(h, /<div class="sn-sobre">Conta nova do Claude<\/div><div class="sn-titulo">De qual espaço é esta conta\?<\/div>/);
-  assert.match(h, /<dt>Vem de<\/dt><dd>terminal<\/dd>/);
+  assert.match(h, /<dt>Aberta em<\/dt><dd>terminal<\/dd>/);
   assert.match(h, /<dt>Pasta<\/dt><dd class="sn-pasta mono" title="D:\\Projetos\\site">Projetos\\site<\/dd>/);
   assert.match(h, /<button class="cn-esp" title="Trabalho" style="--c:#5b8def" data-acao="responder" data-pergunta="4503599627370503" data-valor="conta:a1b2c3d4e5f60718:espaco:1"><i><\/i><span>Trabalho<\/span><\/button>/);
   assert.match(h, /class="cn-esp" title="Pessoal" style="--c:#e86bd0"/);
@@ -69,7 +69,7 @@ test('a pergunta da conta nova: o sobre, o título, Vem de e Pasta, um botão po
   // em inglês
   const en = em('en', () => perguntaContaNova(pergunta()));
   assert.match(en, /New Claude account<\/div><div class="sn-titulo">Which space is this account in\?/);
-  assert.match(en, /<dt>From<\/dt><dd>terminal<\/dd>/);
+  assert.match(en, /<dt>Opened in<\/dt><dd>terminal<\/dd>/);
 });
 
 const s = (id, timer_id, conta_espaco, conta = conta_espaco === null ? null : `c${conta_espaco}`) => ({ id, nome: id, cwd: '', estado: 'parada', timer_id, origem: 'cli', conta, conta_espaco });

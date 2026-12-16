@@ -58,7 +58,7 @@ const cliente_a = (extra = {}) => ({
 });
 
 test('"desde …": hoje, ontem, outra data e outro ano', () => {
-  assert.equal(desdeTexto(local(18, 9, 0), AGORA), 'desde hoje 09:00');
+  assert.equal(desdeTexto(local(18, 9, 0), AGORA), 'contando desde 09:00');
   assert.equal(desdeTexto(local(17, 14, 20), AGORA), 'desde ontem 14:20');
   assert.equal(desdeTexto(local(15, 10, 5), AGORA), 'desde 15/11 10:05');
   assert.equal(desdeTexto(new Date(2025, 11, 31, 23, 59).getTime(), AGORA), 'desde 31/12/2025 23:59');
@@ -73,12 +73,12 @@ test('"desde hoje/ontem" segue o dia de trabalho (o corte), não o calendário',
   // 01:30 de 19/11 é do dia de trabalho 18: às 10:00 do 19 é "ontem"
   assert.equal(desdeTexto(local(19, 1, 30), local(19, 10, 0), C), 'desde ontem 01:30');
   // e às 02:00 do 19 (ainda o dia 18), "hoje"
-  assert.equal(desdeTexto(local(19, 1, 30), local(19, 2, 0), C), 'desde hoje 01:30');
+  assert.equal(desdeTexto(local(19, 1, 30), local(19, 2, 0), C), 'contando desde 01:30');
   // 03:10 do 18 e 02:50 do 18 (dia 17), vistos às 10:00 do 19
   assert.equal(desdeTexto(local(18, 3, 10), local(19, 10, 0), C), 'desde ontem 03:10');
   assert.equal(desdeTexto(local(18, 2, 50), local(19, 10, 0), C), 'desde 18/11 02:50', 'anteontem: a data do relógio');
   // sem corte (o padrão), o calendário
-  assert.equal(desdeTexto(local(19, 1, 30), local(19, 10, 0)), 'desde hoje 01:30');
+  assert.equal(desdeTexto(local(19, 1, 30), local(19, 10, 0)), 'contando desde 01:30');
   // o corte do snapshot chega à dica dos cartões e do dock
   usarCorte(C);
   const t = cliente_a({ zerado_em: local(19, 1, 30) });
@@ -118,8 +118,8 @@ test('zerado hoje: o trecho que atravessa o zerar conta a partir dele, e os ajus
   assert.equal(msDoTimer(t, AGORA), 45 * M + H);
   // o dia não olha o zerar: 2h de trechos e os dois ajustes
   assert.equal(msDeHoje(t, AGORA), 2 * H + 45 * M);
-  // o "ajustado à mão" do painel do timer mostra o que entra no número
-  assert.match(marcaAjuste(t), /ajustado à mão: \+15 min/);
+  // o "ajustado" do painel do timer mostra o que entra no número
+  assert.match(marcaAjuste(t), /ajustado: \+15 min/);
   // zerado agora com tudo rodando: 0:00
   assert.equal(msDoTimer(cliente_a({ zerado_em: AGORA, acumulado_antes: [] }), AGORA), 0);
   // trecho que acabou antes do zerar some do número
@@ -159,7 +159,7 @@ test('a soma do grupo no período e o tempo real na dica', () => {
 
 test('"desde …" no painel do timer, na dica dos cartões e do dock', () => {
   const t = cliente_a();
-  assert.match(relogioFoco(t, AGORA), /<div class="clk mono" data-relogio="7">06:00<span>:00<\/span><\/div>\n<div class="desde" data-desde="7">desde ontem 14:20<\/div>/);
+  assert.match(relogioFoco(t, AGORA), /<div class="clk mono" data-relogio="7">6:00<span>:00<\/span><\/div>\n<div class="desde" data-desde="7">desde ontem 14:20<\/div>/);
   assert.match(cartaoTimer(t, AGORA, false), /<span class="tm mono" data-tempo="7" title="desde ontem 14:20, [^"]+ hoje">6:00:00<\/span>/);
   // US 003.3: o "desde ontem" à vista no cartão, com dias de antes no número
   assert.match(cartaoTimer(t, AGORA, false), /<div class="desde kd" data-desde-k="7">desde ontem 14:20<\/div>/);
@@ -174,7 +174,7 @@ test('↺ Zerar sem diálogo, "Zerar todos" e o descarte de hoje no "Ajustar hoj
   const so = cliente_a({ trechos: cliente_a().trechos.filter((t) => t.atividade_id === TRABALHO), acumulado_antes: [] });
   const c = controles(so, AGORA);
   assert.match(c, /<button data-acao="zerar" data-timer="7" title="Zerar: o número volta a 0:00 agora[^"]*Nada é apagado[^"]*" aria-label="Zerar Cliente A"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="zerar">[^<]*(?:<(?!\/svg>)[^<]*)*<\/svg><\/button>/);
-  assert.equal(textoDaFaixaZerado('Cliente A'), 'Cliente A zerado.');
-  assert.equal(TEXTO_ZERADOS_TODOS, 'Todos os timers zerados.');
+  assert.equal(textoDaFaixaZerado('Cliente A'), 'Cliente A zerado. Nada foi apagado.');
+  assert.equal(TEXTO_ZERADOS_TODOS, 'Todos os timers zerados. Nada foi apagado.');
   assert.match(campoAjuste(cliente_a(), ATIVIDADES), /<button type="button" class="am-desc" data-descartar>Descartar o tempo de hoje…<\/button>\n<\/fieldset>/);
 });

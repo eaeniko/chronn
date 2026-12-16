@@ -154,11 +154,11 @@ test('Ajustes: o "Total do dia" (Painel) e a seção do ▶, nos dois idiomas', 
   assert.match(p, /name="varios_play" >/, 'desligado por padrão');
   assert.match(p, /name="parar_play_claude" >/, 'desligado por padrão');
   assert.match(p, /Vários ▶ ao mesmo tempo/);
-  assert.match(p, /Parar o ▶ quando o Claude termina e você sai da conversa/);
+  assert.match(p, /Parar o ▶ quando o Claude termina e você sai da sessão/);
   assert.match(htmlPlay({ varios_play: true, parar_play_claude: true }), /name="varios_play" checked[^]*name="parar_play_claude" checked/);
   em('en', () => {
     assert.match(campoTotalTopo('os_dois'), /Day total[^]*Both[^]*Sum of the timers \(to log\)/);
-    assert.match(htmlPlay({}), /Several ▶ at the same time[^]*Stop the ▶ when Claude finishes and you leave the conversation/);
+    assert.match(htmlPlay({}), /Several ▶ at the same time[^]*Stop the ▶ when Claude finishes and you leave the session/);
   });
   const a = fonte('ajustes.js');
   assert.match(a, /secao\('play', TEXTOS\.secoes\.play, htmlPlay\(c\)\)/);

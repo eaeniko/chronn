@@ -122,7 +122,7 @@ pub struct AvisoDto {
     pub sessao_nome: String,
     pub cwd: String,
     pub timer_id: i64,
-    /// "Ligada a Flow pela pasta" ou "Ligada a Cliente B pela conversa anterior".
+    /// "Ligada a Flow pela pasta" ou "Ligada a Cliente B pela sessão anterior".
     pub texto: String,
     /// Até quando o aviso fica (ms desde 1970).
     pub ate: Ms,
@@ -258,6 +258,8 @@ pub struct SessaoDto {
     pub timer_id: Option<i64>,
     /// Quando a sessão começou: ao mover uma sessão que começou há pouco, o padrão é "desde o início".
     pub criada_em: Ms,
+    /// A última atividade dela (spec 010): a lista de ligar diz "parada · há 2 h".
+    pub ultimo_evento: Ms,
     /// Como ela entrou no timer (rodada 15, o ✎ da sessão): "regra", "mao", "herdada", "deduzida".
     pub ligacao: Option<String>,
     /// Ligada pela regra de pasta: a regra (a que vale para a pasta dela, do mesmo timer).
@@ -504,6 +506,7 @@ fn sessao_dto_com(i: Idioma, s: &Sessao, estado: EstadoSessao, regras: &[crate::
         estado: estado.as_str().to_string(),
         timer_id: s.timer_id,
         criada_em: s.criada_em,
+        ultimo_evento: s.ultimo_evento,
         ligacao: s.ligacao.map(|l| l.as_str().to_string()),
         regra_id: regra.map(|r| r.id),
         regra_pasta: regra.map(|r| r.pasta.clone()),
@@ -1226,6 +1229,8 @@ mod testes {
         assert_eq!(projeto_a.sessoes[0].id, "s1");
         assert_eq!(projeto_a.sessoes[0].nome, "Projeto A");
         assert_eq!(projeto_a.sessoes[0].estado, "trabalhando");
+        // spec 010: a última atividade da sessão vai junto
+        assert_eq!(projeto_a.sessoes[0].ultimo_evento, h(9, 0));
         let o = timers.iter().find(|x| x.id == outro).unwrap();
         assert!(!o.rodando);
         assert_eq!(o.motivo, None);
@@ -2104,5 +2109,28 @@ mod testes {
         assert_eq!(nome_da_sessao(Idioma::En, &s("chat:0a1b", "", None)), "Chat conversation");
         assert_eq!(nome_da_sessao(Idioma::En, &s("chat:0a1b", "", Some("Receita"))), "Receita");
         assert_eq!(nome_da_sessao(Idioma::Pt, &s("s1", "G:\\Projeto A", None)), "Projeto A");
+    }
+
+    /// Spec 010: a sessão para a tela leva a última atividade dela (a lista de ligar diz "parada ·
+    /// há 2 h").
+    #[test]
+    fn a_sessao_leva_a_ultima_atividade() {
+        let s = Sessao {
+            id: "s1".into(),
+            cwd: "D:\\proj\\site".into(),
+            nome: None,
+            transcript: None,
+            timer_id: None,
+            estado: EstadoSessao::Parada,
+            ultimo_evento: h(9, 5),
+            terminou_em: Some(h(9, 5)),
+            criada_em: h(8, 0),
+            ligacao: None,
+            desligada_em: None,
+            origem: None,
+            conta: None,
+        };
+        let d = sessao_dto(Idioma::Pt, &s, &[]);
+        assert_eq!((d.criada_em, d.ultimo_evento), (h(8, 0), h(9, 5)));
     }
 }

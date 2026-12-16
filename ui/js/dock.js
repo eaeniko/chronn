@@ -15,7 +15,7 @@
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
-import { curto, horaMin, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
+import { curto, relogioDoRecolhido, relogio, totalDoDia as totaisDoDock, escondidosDoDia, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, REUNIAO, avisoDaLeituraApp, avisosDosHooks } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -158,7 +158,7 @@ function timerRecolhido(t, sit) {
   const dica = t.rodando ? '' : ` title="${esc(dicaDoLembrete(t))}"`;
   // com 2 ou mais espaços, o espaço do timer como os Ajustes pedem (rodada 24): um selo (ou ponto) só
   const esp = espacoNoRecolhido(snap, snap.grupos.flatMap((g) => g.timers).find((x) => x.id === t.id) ?? t);
-  return `<div class="dk${t.rodando ? '' : ' parado'}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"${dica}>${pontoRecolhido(t, esp, estadoDoSelo(t, sit))}${nomeRecolhido(t, sit, esp)}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${horaMin(t.ms)}</span>${fim}</div>`;
+  return `<div class="dk${t.rodando ? '' : ' parado'}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"${dica}>${pontoRecolhido(t, esp, estadoDoSelo(t, sit))}${nomeRecolhido(t, sit, esp)}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${relogioDoRecolhido(t.ms)}</span>${fim}</div>`;
 }
 
 function recolhido(agora) {
@@ -485,7 +485,7 @@ function andar() {
     const ms = msDoTimer(t, agora);
     const dica = dicaDoTempo(t, agora);
     for (const el of raiz.querySelectorAll(`[data-tempo="${t.id}"], [data-hm="${t.id}"]`)) {
-      trocarTexto(el, el.dataset.hm !== undefined ? horaMin(ms) : relogio(ms));
+      trocarTexto(el, el.dataset.hm !== undefined ? relogioDoRecolhido(ms) : relogio(ms));
       if (dica) trocarTitulo(el, dica);
     }
     // a dica da sublinha por atividade (spec 008: o desenho igual fica com a de antes)

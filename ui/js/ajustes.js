@@ -52,7 +52,7 @@ function textosDoModulo() {
   ESPERA_OPCOES = TEXTOS.esperaOps;
   // os tempos do pausado no dock recolhido (rodada 14), em minutos; 0 = sai na hora
   PAUSADO_OPCOES = TEXTOS.pausadoOps;
-  // "Conversa nova numa pasta com regra" (rodada 15)
+  // "Sessão nova numa pasta com regra" (rodada 15)
   CONVERSA_NOVA = TEXTOS.conversaNovaOps;
   // "Dock": sempre à vista (o padrão) ou só quando houver uma pergunta (rodada 12)
   DOCK_MODO = TEXTOS.dockModoOps;
@@ -355,7 +355,7 @@ export const campoEspera = (c) =>
     .join('');
 
 /**
- * "Conversa nova numa pasta com regra" (rodada 15; `CONVERSA_NOVA`): a conversa conta no timer da
+ * "Sessão nova numa pasta com regra" (rodada 15; `CONVERSA_NOVA`): a sessão conta no timer da
  * regra e o dock pergunta "Certo?" (o padrão), ou só a regra, com o aviso "Ligada a X pela pasta".
  */
 export const campoConversaNova = (atual) => `<div class="campo"><span id="aj-conversa-nova">${TEXTOS.conversaNovaRotulo}</span>
@@ -390,6 +390,13 @@ export function campoDockEspaco(atual) {
 export const campoDockModo = (atual) => `<div class="campo"><span id="aj-dock-modo">${TEXTOS.dockModoRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-dock-modo">${DOCK_MODO.map(([v, r]) => radio('dock_modo', v, r, atual ?? 'sempre')).join('')}</div>
 <small>${TEXTOS.dockModoDica}</small></div>`;
+
+/**
+ * Os botões do dock recolhido (`dock_botoes`): um, em etapas, ou dois. Com o título à vista, como os
+ * outros campos da seção, ligado ao grupo por `aria-labelledby` (spec 011, D25).
+ */
+export const campoDockBotoes = (atual) => `<div class="campo"><span id="aj-dock-botoes">${TEXTOS.botoesDockRecolhido}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-dock-botoes">${radio('dock_botoes', 'um', TEXTOS.umBotao, atual)}${radio('dock_botoes', 'dois', TEXTOS.doisBotoes, atual)}</div></div>`;
 
 // ---- backups ----
 
@@ -778,7 +785,7 @@ function html(snap) {
     'dock',
     TEXTOS.secoes.dock,
     `${campoDockModo(c.dock_modo)}
-<div class="seg" role="radiogroup" aria-label="${TEXTOS.botoesDock}">${radio('dock_botoes', 'um', TEXTOS.umBotao, c.dock_botoes)}${radio('dock_botoes', 'dois', TEXTOS.doisBotoes, c.dock_botoes)}</div>
+${campoDockBotoes(c.dock_botoes)}
 ${caixa('dock_situacao', TEXTOS.dockSituacao, TEXTOS.dockSituacaoDica, c.dock_situacao)}
 ${campoDockEspaco(c.dock_espaco)}`,
   )}

@@ -73,7 +73,7 @@ test('spec 004.2: a escolha do destino só aparece com conversas ou regras, e ve
   ];
   assert.equal(htmlDestino({ conversas: 0, regras: [], sugestao: null }, opcoes), '');
   const uso = { conversas: 3, regras: ['D:\\proj'], sugestao: 2 };
-  assert.equal(oQueContaNele(uso), '<b>3 conversas</b> e a regra da pasta <code class="aj-cam">D:\\proj</code>');
+  assert.equal(oQueContaNele(uso), '<b>3 sessões</b> e a regra da pasta <code class="aj-cam">D:\\proj</code>');
   const h = htmlDestino(uso, opcoes);
   assert.match(h, /contam nele\. O que fazer\?/);
   assert.match(h, /value="mover" checked/);
@@ -86,21 +86,21 @@ test('spec 004.2: a escolha do destino só aparece com conversas ou regras, e ve
   // sem nenhum outro timer, o "Mover" fica apagado
   assert.match(htmlDestino(uso, []), /value="mover" disabled/);
   // o grupo
-  assert.match(htmlDestino({ conversas: 1, regras: ['a', 'b'], sugestao: null }, opcoes, true), /<b>1 conversa<\/b> e as regras de 2 pastas contam nos timers dele/);
-  em('en', () => assert.match(htmlDestino(uso, opcoes), /<b>3 conversations<\/b> and the rule for the folder/));
+  assert.match(htmlDestino({ conversas: 1, regras: ['a', 'b'], sugestao: null }, opcoes, true), /<b>1 sessão<\/b> e as regras de 2 pastas contam nos timers dele/);
+  em('en', () => assert.match(htmlDestino(uso, opcoes), /<b>3 sessions<\/b> and the rule for the folder/));
   // revisão M5: a concordância com uma coisa só
-  assert.match(htmlDestino({ conversas: 1, regras: [], sugestao: null }, opcoes), /<b>1 conversa<\/b> conta nele\./);
+  assert.match(htmlDestino({ conversas: 1, regras: [], sugestao: null }, opcoes), /<b>1 sessão<\/b> conta nele\./);
   assert.match(htmlDestino({ conversas: 0, regras: ['D:\\x'], sugestao: null }, opcoes), /D:\\x<\/code> conta nele\./);
-  em('en', () => assert.match(htmlDestino({ conversas: 1, regras: [], sugestao: null }, opcoes), /conversation<\/b> counts in it\./));
+  em('en', () => assert.match(htmlDestino({ conversas: 1, regras: [], sugestao: null }, opcoes), /session<\/b> counts in it\./));
 });
 
 test('spec 004.5 (revisão M5): o apagar diz que as conversas ficam sem timer e que as regras saem', () => {
   assert.equal(oQueAconteceAoApagar({ conversas: 0, regras: [] }), '');
   assert.equal(
     oQueAconteceAoApagar({ conversas: 3, regras: ['D:\\proj'] }),
-    'As 3 conversas ficam sem timer. A regra da pasta <code class="aj-cam">D:\\proj</code> sai.',
+    'As 3 sessões ficam sem timer. A regra da pasta <code class="aj-cam">D:\\proj</code> sai.',
   );
-  assert.equal(oQueAconteceAoApagar({ conversas: 1, regras: ['a', 'b'] }), 'A conversa fica sem timer. As regras de 2 pastas saem.');
+  assert.equal(oQueAconteceAoApagar({ conversas: 1, regras: ['a', 'b'] }), 'A sessão fica sem timer. As regras de 2 pastas saem.');
 });
 
 test('spec 004.2: o destino do formulário', () => {

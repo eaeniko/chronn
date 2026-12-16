@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { criarRedesenho, chaveDoDesenho, TETO_APERTADO_MS } from './redesenho.js';
 import {
   curto,
-  horaMin,
+  relogioDoRecolhido,
   relogio,
   totalDoDia as totaisDoDock,
   escondidosDoDia,
@@ -370,7 +370,7 @@ function desenhosDoDock(snap, agora) {
   const dep = {
     snap,
     Date: { now: () => agora },
-    curto, horaMin, relogio, totaisDoDock, escondidosDoDia, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, REUNIAO,
+    curto, relogioDoRecolhido, relogio, totaisDoDock, escondidosDoDia, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, REUNIAO,
     esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
     pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto, marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
     desenhar: () => {},

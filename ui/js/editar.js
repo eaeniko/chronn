@@ -6,9 +6,9 @@
 // Cada função recebe o snapshot atual; erros dos comandos aparecem dentro do diálogo.
 import { chamar } from './api.js';
 import { esc, cor, ehCor, estadoDaSessao, ajusteDoTimer, atividadesAtivas, atividadePorId, comOAtual } from './componentes.js';
-import { codigosDoLink, deltaDoAjuste, textoDoAjuste, TRABALHO, minusculas } from './formato.js';
+import { codigosDoLink, deltaDoAjuste, textoDoAjuste, TRABALHO, minusculas, textoHa } from './formato.js';
 import { NOME_APP } from './nome.js';
-import { espacosAtivos, comAbas, gruposPorEspaco, espacoPreEscolhido, ESPACO_PRIMEIRO } from './espacos.js';
+import { espacosAtivos, comAbas, gruposPorEspaco, gruposPorContexto, espacoDoContexto, espacoPreEscolhido, ESPACO_PRIMEIRO } from './espacos.js';
 import { TEXTOS, aoTrocarIdioma } from './textos.js';
 import { arquivarTimer, apagarTimer } from './arquivados.js';
 
@@ -193,6 +193,9 @@ function montarDialogo(
     if (ev.key === 'Enter' && !ev.target.matches('button, textarea, select, summary')) {
       // Enter envia também com o foco numa caixa ou numa cor
       ev.preventDefault();
+      // a repetição do Enter segurado não envia: a tecla que escolheu o item da lista ainda está
+      // apertada quando este diálogo abre (spec 010)
+      if (ev.repeat) return;
       // num diálogo de perigo, só o clique (ou Enter) no próprio botão envia
       if (enviar && !perigo) form.requestSubmit();
       return;
@@ -838,7 +841,7 @@ const nomeComparavel = (s) => String(s ?? '').trim().toLowerCase();
 export const PERGUNTAS_DE_SESSAO = ['sessao_nova', 'conversa_nova'];
 
 /**
- * A pergunta da sessão ("Sessão nova… Em qual timer contar?" ou "Conversa nova: … contando em X
+ * A pergunta da sessão ("Sessão nova… Em qual timer contar?" ou "Sessão nova: … contando em X
  * pela pasta"), se ainda está no estado.
  */
 export const perguntaDaSessao = (snap, sessaoId) =>
@@ -1667,6 +1670,102 @@ async function buscarSessoes() {
   }
 }
 
+// ---- a busca das listas de ligar (spec 010) ----
+
+/** O texto da busca para comparar: minúsculas, sem acento e sem os espaços das pontas. */
+export const normalizarBusca = (texto) =>
+  String(texto ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+/** Algum dos textos, normalizado, contém `q` (já normalizado)? A busca vazia bate com tudo. */
+const algumContem = (q, textos) => !q || textos.some((t) => normalizarBusca(t).includes(q));
+
+/** O timer bate com a busca `q` (já normalizada) pelo nome dele, do grupo ou do espaço (nulo com um espaço só). */
+export const timerBate = (q, timer, grupo, espaco) => algumContem(q, [timer?.nome, grupo?.nome, espaco?.nome]);
+
+/** A sessão bate com a busca `q` (já normalizada) pelo nome, pela origem ("terminal", "app do Claude"…) ou pela pasta. */
+export const sessaoBate = (q, sessao) => algumContem(q, [sessao?.nome, TEXTOS.origemDaSessao(sessao?.origem), sessao?.cwd]);
+
+/**
+ * O teclado das listas de ligar, sobre os `n` itens habilitados à vista: ↓ vai ao seguinte (do
+ * último, fica; sem nenhum marcado, ao primeiro), ↑ ao anterior (do primeiro, fica). O Enter
+ * devolve o item a escolher: o marcado ou, sem ele, o primeiro (o "+ Novo timer “…”", quando é o
+ * único). Sem itens, -1: nada acontece. Outra tecla não muda nada.
+ */
+export function proximoAtivo(n, atual, tecla) {
+  if (n <= 0) return -1;
+  const a = Math.min(atual, n - 1);
+  if (tecla === 'ArrowDown') return Math.min(a + 1, n - 1);
+  if (tecla === 'ArrowUp') return Math.max(a - 1, 0);
+  if (tecla === 'Enter') return a >= 0 ? a : 0;
+  return atual;
+}
+
+/** O id da lista que o campo de busca controla (um diálogo aberto por vez). */
+const ID_LISTA = 'lista-ligar';
+
+/** O campo de busca no topo das listas de ligar, com o foco nele ao abrir e o texto `valor`. */
+export const campoDeBusca = (rotulo, valor = '') =>
+  `<input type="search" class="busca" data-busca placeholder="${esc(rotulo)}" aria-label="${esc(rotulo)}" aria-controls="${ID_LISTA}" autocomplete="off" spellcheck="false" autofocus value="${esc(valor)}">`;
+
+/**
+ * Liga o campo de busca de um diálogo de ligar. A cada letra, só o conteúdo da `.lista` redesenha
+ * (`redesenhar(texto)` devolve o HTML dela): o campo fica com o foco e o cursor. ↑/↓ marcam o item
+ * ativo (a classe `ativo` e o `aria-activedescendant`; ele rola para a vista) e o Enter clica nele
+ * (no primeiro, se nenhum foi marcado). O Enter nunca envia o formulário: o diálogo é um `<form>`,
+ * e o envio sem `aoEnviar` o fecharia sem escolher. Os itens desabilitados não contam. Devolve o
+ * `ativar(item)`, que marca um item e devolve o foco ao campo.
+ */
+export function ligarBusca(form, redesenhar) {
+  const campo = form.querySelector('[data-busca]');
+  const el = form.querySelector('.lista');
+  if (!campo || !el) return;
+  const itens = () => [...el.querySelectorAll('.it:not([disabled])')];
+  // o ativo é o item com a classe: a lista redesenhada volta a não ter nenhum
+  const ativo = () => itens().findIndex((b) => b.classList.contains('ativo'));
+  const marcar = (i) => {
+    const v = itens();
+    v.forEach((b, k) => b.classList.toggle('ativo', k === i));
+    if (!v[i]) return campo.removeAttribute('aria-activedescendant');
+    v[i].id ||= `${ID_LISTA}-${i}`;
+    campo.setAttribute('aria-activedescendant', v[i].id);
+    v[i].scrollIntoView({ block: 'nearest' });
+  };
+  // o "Voltar" do passo seguinte reabre com o texto: o cursor fica no fim dele
+  campo.setSelectionRange(campo.value.length, campo.value.length);
+  campo.addEventListener('input', () => {
+    el.innerHTML = redesenhar(campo.value);
+    campo.removeAttribute('aria-activedescendant');
+  });
+  campo.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      marcar(proximoAtivo(itens().length, ativo(), ev.key));
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      // o Enter segurado escolhe uma vez só (a repetição cairia no passo seguinte)
+      if (ev.repeat) return;
+      const i = proximoAtivo(itens().length, ativo(), 'Enter');
+      if (i >= 0) itens()[i].click();
+    }
+  });
+  // `item` (um da lista; nulo: nenhum) fica ativo e o foco volta ao campo, quando a lista muda por
+  // um clique (as "Outras contas" abertas): ↑/↓, o Enter e as letras seguem no campo
+  return (item) => {
+    marcar(itens().indexOf(item));
+    campo.focus();
+  };
+}
+
+/** O estado da sessão na lista de ligar; a parada diz há quanto tempo parou ("parada · há 2 h"). */
+const estadoNaLista = (s, agora) =>
+  s.estado === 'parada' && typeof s.ultimo_evento === 'number'
+    ? `${estadoDaSessao(s.estado)} · ${textoHa(s.ultimo_evento, agora)}`
+    : estadoDaSessao(s.estado);
+
 /**
  * A linha de baixo de uma sessão na lista de ligar (rodada 27): de onde ela veio ("app do Claude",
  * "Chat do app do Claude"…) e a pasta, com o caminho inteiro na dica. O núcleo já manda a lista
@@ -1706,49 +1805,70 @@ export function faixasDeLigar(sessoes, timerId, espacoId, nEspacos) {
 /** O espaço do timer (o do grupo em que ele está na tela), ou nulo. */
 const espacoDoTimer = (snap, timerId) => (snap?.grupos ?? []).find((g) => g.timers.some((t) => t.id === timerId))?.espaco_id ?? null;
 
-/** "+ Ligar uma sessão" de um timer: escolhe a sessão, depois desde quando. */
+/**
+ * O conteúdo da lista "Ligar uma sessão" ao `timer` (o que o campo de busca redesenha), com as
+ * `sessoes` de `sessoes_recentes`. As faixas por conta (rodada 28) continuam, e a busca (`busca`,
+ * spec 010) filtra dentro de cada uma: com texto, as "Outras contas" que batem aparecem abertas,
+ * embaixo do título delas; sem texto, a faixa fica recolhida ("Outras contas (N) ›"), a não ser que
+ * a pessoa a tenha aberto (`outrasAbertas`). Com texto e sem resultado, "Nenhuma sessão com “…”";
+ * sem sessão nenhuma, vazio. `agora`: para o "parada · há 2 h".
+ */
+export function itensDeLigarSessao(snap, timer, sessoes, { busca = '', outrasAbertas = false, agora = Date.now() } = {}) {
+  const q = normalizarBusca(busca);
+  const nomeTimer = new Map(todosTimers(snap).map((t) => [t.id, t.nome]));
+  const item = (i) => {
+    const s = sessoes[i];
+    const mesma = s.timer_id === timer.id;
+    const onde = mesma ? TEXTOS.jaLigada : s.timer_id !== null ? TEXTOS.emTimer(esc(nomeTimer.get(s.timer_id) ?? TEXTOS.outroTimer)) : '';
+    return `<button type="button" class="it" data-i="${i}"${mesma ? ' disabled' : ''}>
+  <span class="it-n">${esc(s.nome)}</span><span class="it-e">${esc(estadoNaLista(s, agora))}</span>
+  ${linhaDaSessao(s)}${onde ? `<small class="it-t">${onde}</small>` : ''}
+</button>`;
+  };
+  const bate = (i) => sessaoBate(q, sessoes[i]);
+  const nEspacos = (snap.espacos ?? []).filter((e) => !e.arquivado).length;
+  const faixas = faixasDeLigar(sessoes, timer.id, espacoDoTimer(snap, timer.id), nEspacos)?.map((f) => f.filter(bate));
+  const itens = faixas
+    ? faixas[0].map(item).join('') +
+      faixas[1].map(item).join('') +
+      (faixas[2].length
+        ? q || outrasAbertas
+          ? `<div class="lista-g it-outras-t">${esc(TEXTOS.outrasContas(faixas[2].length))}</div>${faixas[2].map(item).join('')}`
+          : `<button type="button" class="it it-outras" data-outras="1" aria-expanded="false"><span class="it-n">${esc(TEXTOS.outrasContas(faixas[2].length))} ›</span></button>`
+        : '')
+    : ordemDeLigar(sessoes, timer.id).filter(bate).map(item).join('');
+  return itens || !q ? itens : `<p class="dlg-p">${esc(TEXTOS.nenhumaSessaoCom(busca.trim()))}</p>`;
+}
+
+/** "+ Ligar uma sessão" de um timer: escolhe a sessão (com a busca), depois desde quando. */
 export async function ligarSessao(lerSnap, timerId) {
   const snap = lerSnap();
   const timer = todosTimers(snap).find((x) => x.id === timerId);
   if (!timer) return;
   const { sessoes, erro } = await buscarSessoes();
   const estadoClaude = await estadoDoClaude();
-  const nomeTimer = new Map(todosTimers(snap).map((t) => [t.id, t.nome]));
-  // as outras contas recolhidas (rodada 28): abrir vale só para esta lista, não fica guardado
+  const lista = sessoes ?? [];
+  // as outras contas recolhidas (rodada 28) e a busca (spec 010): valem só para esta lista, não
+  // ficam guardadas; o "Voltar" do passo seguinte reabre com elas
   let outrasAbertas = false;
+  let busca = '';
+  const itensDe = () => itensDeLigarSessao(snap, timer, lista, { busca, outrasAbertas });
   const passo1 = () => {
-    const lista = sessoes ?? [];
-    const item = (i) => {
-      const s = lista[i];
-      const mesma = s.timer_id === timer.id;
-      const onde = mesma ? TEXTOS.jaLigada : s.timer_id !== null ? TEXTOS.emTimer(esc(nomeTimer.get(s.timer_id) ?? TEXTOS.outroTimer)) : '';
-      return `<button type="button" class="it" data-i="${i}"${mesma ? ' disabled' : ''}>
-  <span class="it-n">${esc(s.nome)}</span><span class="it-e">${esc(estadoDaSessao(s.estado))}</span>
-  ${linhaDaSessao(s)}${onde ? `<small class="it-t">${onde}</small>` : ''}
-</button>`;
-    };
-    const nEspacos = (snap.espacos ?? []).filter((e) => !e.arquivado).length;
-    const faixas = faixasDeLigar(lista, timer.id, espacoDoTimer(snap, timer.id), nEspacos);
-    const itensDe = () =>
-      faixas
-        ? faixas[0].map(item).join('') +
-          faixas[1].map(item).join('') +
-          (faixas[2].length
-            ? outrasAbertas
-              ? `<div class="lista-g it-outras-t">${esc(TEXTOS.outrasContas(faixas[2].length))}</div>${faixas[2].map(item).join('')}`
-              : `<button type="button" class="it it-outras" data-outras="1" aria-expanded="false"><span class="it-n">${esc(TEXTOS.outrasContas(faixas[2].length))} ›</span></button>`
-            : '')
-        : ordemDeLigar(lista, timer.id).map(item).join('');
+    // sem sessão nenhuma (os itens vazios), nada a buscar: só a frase
     const itens = itensDe();
     const vazio = erro
       ? `<p class="dlg-p">${esc(erro)}</p>`
       : `<p class="dlg-p">${TEXTOS.nenhumaSessao7}</p>`;
     abrirDialogo({
       titulo: TEXTOS.ligarUmaSessaoA(`<span class="dlg-cor" style="--c:${cor(timer.cor)}">${esc(timer.nome)}</span>`),
-      corpo: linhaClaudeDesconectado(estadoClaude) + (itens ? `<div class="lista" data-rolagem="sessoes">${itens}</div>` : vazio),
+      corpo: linhaClaudeDesconectado(estadoClaude) + (itens ? `${campoDeBusca(TEXTOS.buscarSessao, busca)}<div class="lista" id="${ID_LISTA}" data-rolagem="sessoes">${itens}</div>` : vazio),
       enviar: null,
       aoMontar(form) {
         ligarLinhaClaude(form);
+        const ativar = ligarBusca(form, (texto) => {
+          busca = texto;
+          return itensDe();
+        });
         const el = form.querySelector('.lista');
         el?.addEventListener('click', (ev) => {
           const b = ev.target.closest('.it');
@@ -1757,10 +1877,11 @@ export async function ligarSessao(lerSnap, timerId) {
           if (b.dataset.outras) {
             outrasAbertas = true;
             el.innerHTML = itensDe();
-            el.querySelector('.it-outras-t + .it, .it-outras-t ~ .it:not([disabled])')?.focus();
+            // o foco volta ao campo (também pelo Enter nele), com o primeiro item da faixa ativo
+            ativar?.(el.querySelector('.it-outras-t ~ .it:not([disabled])'));
             return;
           }
-          passoOpcoes(sessoes[Number(b.dataset.i)], timer, passo1);
+          passoOpcoes(lista[Number(b.dataset.i)], timer, passo1);
         });
       },
     });
@@ -1777,7 +1898,6 @@ export const sessaoDeReserva = (id, r = {}) => ({
   ...(typeof r.criada_em === 'number' ? { criada_em: r.criada_em } : {}),
 });
 
-/** Corpo do "Ligar a um timer": os timers por grupo e, com `comNovo`, o "+ Novo timer…" no fim. */
 /**
  * "O Claude Code não está conectado · Conectar" (rodada 18), nos diálogos de ligar sessões e
  * pastas a um timer, quando os hooks estão desligados. O "Conectar" pede o diálogo à janela
@@ -1808,40 +1928,71 @@ function ligarLinhaClaude(raizEl) {
   });
 }
 
-export function corpoLigarATimer(snap, sessao, comNovo = false, estadoClaude = null) {
-  // por espaço e grupo (rodada 20; com um espaço só, por grupo, como antes)
-  const htmlDosGrupos = (gs) =>
+/** O "+ Novo timer…" no fim do "Ligar a um timer"; com o texto da busca, "+ Novo timer “…”", com o nome (`data-nome`). */
+const botaoNovoTimer = (nome = '') =>
+  nome
+    ? `<button type="button" class="it it-novo" data-novo="1" data-nome="${esc(nome)}"><span class="it-n">${esc(TEXTOS.novoTimerCom(nome))}</span></button>`
+    : `<button type="button" class="it it-novo" data-novo="1"><span class="it-n">${TEXTOS.novoTimerOp}</span></button>`;
+
+/**
+ * O conteúdo da lista do "Ligar a um timer" (o que o campo de busca redesenha): os timers por
+ * espaço e grupo (rodada 20; com um espaço só, por grupo, como antes), com o espaço do contexto
+ * (`espacoDoContexto`, spec 010) na frente e marcado ao lado do nome ("você está aqui", ou "conta
+ * desta sessão" quando veio da conta), e os outros logo abaixo, na ordem de hoje. Com a `busca`,
+ * só os timers que batem, e o cabeçalho do espaço e o do grupo só com resultado; sem resultado,
+ * "Nenhum timer com “…”". Com `comNovo`, o "+ Novo timer…" no fim, que com a busca leva o nome.
+ * Sem timer nenhum e sem busca, vazio.
+ */
+export function itensDeLigarATimer(snap, sessao, comNovo = false, busca = '') {
+  const q = normalizarBusca(busca);
+  const nome = q ? busca.trim() : '';
+  const contexto = espacoDoContexto(snap, sessao);
+  const htmlDosGrupos = (gs, espaco) =>
     gs
-      .filter((g) => g.timers.length)
-      .map(
-        (g) =>
+      .map((g) => {
+        const ts = g.timers.filter((t) => timerBate(q, t, g, espaco));
+        if (!ts.length) return '';
+        return (
           `<div class="lista-g">${esc(g.nome)}</div>` +
-          g.timers
+          ts
             .map(
               (t) =>
                 `<button type="button" class="it it-t1" data-timer="${t.id}" style="--c:${cor(t.cor)}"${t.id === sessao.timer_id ? ' disabled' : ''}><i></i><span class="it-n">${esc(t.nome)}</span>${t.id === sessao.timer_id ? `<small class="it-t">${TEXTOS.jaLigada}</small>` : ''}</button>`,
             )
-            .join(''),
-      )
+            .join('')
+        );
+      })
       .join('');
   const doEspaco = ({ espaco, grupos: gs }) => {
-    const html = htmlDosGrupos(gs);
-    return html && espaco ? `<div class="lista-e" style="--e:${cor(espaco.cor)}"><i></i>${esc(espaco.nome)}</div>${html}` : html;
+    const html = htmlDosGrupos(gs, espaco);
+    if (!html || !espaco) return html;
+    const marca = espaco.id === contexto.id ? `<small class="lista-marca">${esc(contexto.de === 'conta' ? TEXTOS.contaDestaSessao : TEXTOS.voceEstaAqui)}</small>` : '';
+    return `<div class="lista-e" style="--e:${cor(espaco.cor)}"><i></i>${esc(espaco.nome)}${marca}</div>${html}`;
   };
-  const grupos = gruposPorEspaco(snap).map(doEspaco).join('');
-  const novo = comNovo ? `<button type="button" class="it it-novo" data-novo="1"><span class="it-n">${TEXTOS.novoTimerOp}</span></button>` : '';
-  const lista = grupos
-    ? `<div class="lista">${grupos}${novo}</div>`
-    : `<p class="dlg-p">${TEXTOS.nenhumTimerAinda}</p>${novo ? `<div class="lista">${novo}</div>` : ''}`;
-  return `<p class="dlg-p"><b>${esc(sessao.nome)}</b>${sessao.cwd ? `<br><small class="it-p">${esc(sessao.cwd)}</small>` : ''}</p>
-${linhaClaudeDesconectado(estadoClaude)}${lista}`;
+  const grupos = gruposPorContexto(snap, contexto.id).map(doEspaco).join('');
+  const novo = comNovo ? botaoNovoTimer(nome) : '';
+  if (grupos) return grupos + novo;
+  return q ? `<p class="dlg-p">${esc(TEXTOS.nenhumTimerCom(nome))}</p>${novo}` : '';
+}
+
+/**
+ * Corpo do "Ligar a um timer": a sessão, o campo de busca no topo da lista (spec 010) e a lista
+ * (`itensDeLigarATimer`). Sem timer nenhum, nada a buscar: "Nenhum timer ainda." e, com
+ * `comNovo`, o "+ Novo timer…" sozinho, como antes.
+ */
+export function corpoLigarATimer(snap, sessao, comNovo = false, estadoClaude = null, busca = '') {
+  const cabeca = `<p class="dlg-p"><b>${esc(sessao.nome)}</b>${sessao.cwd ? `<br><small class="it-p">${esc(sessao.cwd)}</small>` : ''}</p>
+${linhaClaudeDesconectado(estadoClaude)}`;
+  if (!gruposPorEspaco(snap).some((x) => x.grupos.some((g) => g.timers.length))) return `${cabeca}<p class="dlg-p">${TEXTOS.nenhumTimerAinda}</p>${comNovo ? `<div class="lista">${botaoNovoTimer()}</div>` : ''}`;
+  return `${cabeca}${campoDeBusca(TEXTOS.buscarTimer, busca)}<div class="lista" id="${ID_LISTA}">${itensDeLigarATimer(snap, sessao, comNovo, busca)}</div>`;
 }
 
 /**
  * "Ligar a um timer": escolhe o timer para uma sessão (a opção "Outro timer…" / "Escolher timer…"
  * da pergunta de sessão nova, no dock). `lerSnap()` devolve o snapshot atual de quem chama.
- * Com `aoNovoTimer(sessaoId)`, a lista termina em "+ Novo timer…" (também sem nenhum timer):
- * o diálogo fecha e quem chamou abre o "Novo timer".
+ * Com `aoNovoTimer(sessaoId, nome)`, a lista termina em "+ Novo timer…" (também sem nenhum timer):
+ * o diálogo fecha e quem chamou abre o "Novo timer", com o `nome` digitado na busca ("+ Novo timer
+ * “academia”", spec 010) ou, sem busca, nulo (o nome sai da pasta da sessão).
  * `reserva`: o que se sabe da sessão se ela não vier na lista de sessões recentes (o "Trocar"
  * passa o timer dela: sem saber quando ela começou, mover começa em "daqui para frente").
  */
@@ -1860,19 +2011,26 @@ export async function ligarATimer(lerSnap, sessaoId, aoNovoTimer = null, reserva
     pasta_regra: opcoes.sempre && opcoes.pasta ? opcoes.pasta : null,
   };
   const estadoClaude = await estadoDoClaude();
+  const comNovo = Boolean(aoNovoTimer);
+  // a busca (spec 010): o "Voltar" do passo seguinte reabre a lista com ela
+  let busca = '';
   const passo1 = () => {
     const d = abrirDialogo({
       titulo: TEXTOS.ligarAUmTimer,
-      corpo: corpoLigarATimer(lerSnap(), sessao, Boolean(aoNovoTimer), estadoClaude),
+      corpo: corpoLigarATimer(lerSnap(), sessao, comNovo, estadoClaude, busca),
       enviar: null,
       aoMontar(form) {
         ligarLinhaClaude(form);
+        ligarBusca(form, (texto) => {
+          busca = texto;
+          return itensDeLigarATimer(lerSnap(), sessao, comNovo, busca);
+        });
         form.querySelector('.lista')?.addEventListener('click', (ev) => {
           const b = ev.target.closest('.it');
           if (!b || b.disabled) return;
           if (b.dataset.novo) {
             d.fechar();
-            aoNovoTimer(sessao.id);
+            aoNovoTimer(sessao.id, b.dataset.nome ?? null);
             return;
           }
           const t = todosTimers(lerSnap()).find((x) => x.id === Number(b.dataset.timer));

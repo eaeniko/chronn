@@ -666,16 +666,18 @@ pub fn minimizar_visto() {
 /// `pasta` e `sempre` (rodada 27): o "Sempre que for na pasta" da pergunta, com a pasta escolhida.
 /// Assíncrono (spec 008): as subpastas da pasta são lidas fora da thread da interface e sem a
 /// trava (`estado_app::pedir_novo_timer`), como no `conferir_regra`.
+/// `nome` (spec 010): o digitado na busca do "Ligar a um timer"; sem ele, a sugestão pela pasta.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn pedir_novo_timer(
     app: AppHandle,
     sessao_id: String,
     pasta: Option<String>,
     sempre: Option<bool>,
+    nome: Option<String>,
 ) -> Result<(), String> {
     let a = app.clone();
     let pedido = tauri::async_runtime::spawn_blocking(move || {
-        crate::estado_app::pedir_novo_timer(&a.state::<Estado>(), &sessao_id, pasta.as_deref(), sempre)
+        crate::estado_app::pedir_novo_timer(&a.state::<Estado>(), &sessao_id, pasta.as_deref(), sempre, nome.as_deref())
     })
     .await
     .map_err(texto)??;

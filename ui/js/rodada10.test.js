@@ -62,7 +62,7 @@ test('painel do timer: o relógio grande é o total, e embaixo uma linha por ati
   const t = cliente_a();
   const h = relogioFoco(t, AGORA);
   // 2h + 1h 10min = 3h 10min
-  assert.match(h, /data-relogio="7">03:10<span>:00<\/span>/);
+  assert.match(h, /data-relogio="7">3:10<span>:00<\/span>/);
   assert.match(h, /class="lats"/);
   assert.doesNotMatch(h, /class="divat"/, 'as linhas tomam o lugar da divisão');
   const l = linhasAtividades(t, AGORA);

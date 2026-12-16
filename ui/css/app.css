@@ -26,13 +26,13 @@ svg { display: block; fill: currentColor; }
 
 /* ---- topo (rodada 22, 0.3.1: a "opção A") ----
    Duas linhas, com pouca borda e bastante respiro.
-   Linha 1: à esquerda o nome, um respiro, o "+ Novo" (o principal, preenchido) e o "Lançar o dia"
-   (contorno, com "em breve" dentro), outro respiro e o ? e o ⚙ (só ícone, discretos). À direita,
+   Linha 1: à esquerda o nome, um respiro, o "+ Novo" (o principal, preenchido; o "Lançar o dia ·
+   em breve" saiu na spec 011, D20), outro respiro e o ? e o ⚙ (só ícone, discretos). À direita,
    sozinha, a data pequena em cima do total da aba (o maior texto da tela).
    Linha 2, depois de uma linha fina: as telas num menu ("Painel ▾") e as abas dos espaços; à
    direita, em texto fantasma, o ponto verde com "N rodando", Pausar tudo e Zerar todos.
-   Sem lugar: na linha 2 as ações viram ícones (com a dica) antes de quebrar; na linha 1 o "em
-   breve" sai antes de tudo. O "+ Novo" mantém sempre o texto. */
+   Sem lugar: na linha 2 as ações viram ícones (com a dica) antes de quebrar. O "+ Novo" mantém
+   sempre o texto. */
 .top { flex-shrink: 0; padding: 0 var(--e-5); border-bottom: 1px solid var(--ln); }
 /* o nome, os botões e o número do total na mesma linha do meio (a data fica por cima do total,
    fora da conta) */
@@ -58,17 +58,6 @@ svg { display: block; fill: currentColor; }
 /* o principal é neutro (spec 017): o claro no escuro e o escuro no claro; o hover vai para o fundo */
 .novo.principal { background: var(--acento); color: var(--ac-on); }
 .novo.principal:hover, .novo.principal[aria-expanded="true"] { background: color-mix(in srgb, var(--acento) 86%, var(--bg)); }
-.lancar {
-  display: inline-flex; align-items: center; gap: var(--e-2); height: 2.25rem; padding: 0 var(--e-2) 0 var(--e-3); border-radius: var(--r-md);
-  font-size: var(--f-14); font-weight: 600; color: var(--tx2); white-space: nowrap;
-  border: 1px solid color-mix(in srgb, var(--mu2) 55%, transparent);
-}
-.lancar:disabled { cursor: default; }
-.lancar .ico { color: var(--mu); }
-.lancar .breve {
-  font-size: var(--f-12); font-weight: 600; letter-spacing: .02em; color: var(--mu); background: var(--btn);
-  padding: 2px var(--e-2); border-radius: var(--r-pill); margin-left: 1px;
-}
 .cta { font-size: var(--f-14); font-weight: 600; padding: var(--e-2) var(--e-3); border-radius: var(--r-md); background: var(--acento); color: var(--ac-on); white-space: nowrap; }
 /* ? e ⚙: só o ícone, sem caixa até o hover. Spec 018 (US 018.4): os botões de ícone com 1.75rem
    (28 px), como nos mockups; o teste spec018-escala confere a lista deles. Spec 017 (US 017.4): os
@@ -133,12 +122,6 @@ svg { display: block; fill: currentColor; }
 .top.compacta .acao .rot { display: none; }
 .top.compacta .acao .ai { color: var(--tx2); }
 .top.compacta .rodando-n .rt { display: none; }
-/* sem espaço na linha 1: primeiro sai o "em breve"; depois, o texto do "Lançar o dia" (o "+ Novo"
-   mantém o texto sempre) */
-.top.l1-apertada .lancar .breve { display: none; }
-.top.l1-apertada .lancar { padding-right: var(--e-3); }
-.top.l1-sem-texto .lancar .rot { display: none; }
-.top.l1-sem-texto .lancar { width: 2.25rem; padding: 0; justify-content: center; }
 @media (max-width: 900px) {
   .top { padding: 0 var(--e-4); }
   .logo { margin-right: var(--e-5); }
@@ -322,6 +305,8 @@ svg { display: block; fill: currentColor; }
 .dest { margin-top: var(--e-5); display: flex; flex-direction: column; gap: var(--e-1); }
 .dest h5 { font-size: var(--f-12); font-weight: 500; color: var(--mu); margin-bottom: 2px; }
 .dest .h5-ses { margin-top: var(--e-2); }
+/* sem card, as sessões vêm primeiro: sem o espaço de cima (spec 011, D22) */
+.dest .h5-ses:first-child { margin-top: 0; }
 .dest .l {
   display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); background: var(--pn); border: 1px solid var(--bd);
   border-radius: var(--r-md); padding: var(--e-2); color: var(--tx2); min-width: 0;
@@ -475,7 +460,8 @@ svg { display: block; fill: currentColor; }
 .lt-lb { display: flex; align-items: center; gap: var(--e-2); font-size: var(--f-14); font-weight: 550; color: var(--tx2); min-width: 0; }
 .lt-lb i { width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--c); flex-shrink: 0; }
 .lt-lb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* ajuste à mão: "+15 min" ao lado do nome (linha do tempo), no cartão e no painel do timer */
+/* o ajuste: "+15 min" ao lado do nome (linha do tempo), "ajuste +15 min" no cartão e "ajustado: +15 min"
+   no painel do timer (spec 011) */
 .mao { font-style: normal; font-size: var(--f-12); font-weight: 500; color: var(--tx3); white-space: nowrap; }
 em.mao { flex-shrink: 0; padding: 1px var(--e-1); border-radius: var(--r-pill); background: var(--btn); cursor: help; }
 .lt-leg em.mao { cursor: default; }
@@ -653,7 +639,7 @@ body:has(> .dlg-fundo) :is(.k.on, .kc.on, .fi.run i, .k.on .h i, .kc.on .h i, .f
 .why:has(> .lembrete.esperando) { --s: var(--sinal); font-weight: 600; }
 .why:has(> .lembrete.segundo_plano), .why:has(> .encerrado) { --s: var(--tx3); }
 .why .lembrete.segundo_plano { font-style: italic; }
-/* a linha embaixo do nome no cartão do Painel: "reunião 0:42" e "+30 min à mão" (rodada 12) */
+/* a linha embaixo do nome no cartão do Painel: "reunião 0:42" e "ajuste +30 min" (rodada 12) */
 .k .kx { display: flex; flex-wrap: wrap; align-items: center; gap: 3px var(--e-1); min-width: 0; margin: -3px 0 -2px; }
 .k .kx .kreu { margin: 0; flex-shrink: 0; }
 

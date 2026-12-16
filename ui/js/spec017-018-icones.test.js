@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { ICONES, icone, preencherIcones, ICONE_DO_ESTADO, ICONE_NEUTRO, iconeDoEstado, iconeDaEtiqueta } from './icones.js';
-import { etiquetaComposta, timersParaDock, dicaDoLembrete, horaMin, REUNIAO, TRABALHO } from './formato.js';
+import { etiquetaComposta, timersParaDock, dicaDoLembrete, relogioDoRecolhido, REUNIAO, TRABALHO } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -104,7 +104,7 @@ test('spec 017 (US 017.4): as páginas estáticas marcam o lugar e o preencherIc
   // o index.html só marca o lugar, e o painel.js desenha logo depois dos textos
   const idx = HTML.find(([f]) => f === 'index.html')[1];
   const lugares = [...idx.matchAll(/<svg class="ico" viewBox="0 0 16 16" aria-hidden="true" data-ic="(\w+)"><\/svg>/g)].map((m) => m[1]);
-  assert.deepEqual(lugares, ['mais', 'lancar', 'baixar', 'ajuda', 'engrenagem', 'seta', 'pausa', 'zerar', 'x', 'x']);
+  assert.deepEqual(lugares, ['mais', 'baixar', 'ajuda', 'engrenagem', 'seta', 'pausa', 'zerar', 'x', 'x']);
   assert.match(ler(new URL('painel.js', PASTA_JS)), /aplicarTextos\(document\);\n[^\n]*\npreencherIcones\(document\);/);
 });
 
@@ -203,7 +203,7 @@ const trecho = (de, ate) => {
 /** As funções do recolhido, da fonte do dock.js, com as dependências dele. */
 function funcoesDoRecolhido(snap) {
   const codigo = trecho('const esperaVoce =', '/** A cor da Reunião') + trecho('function timerRecolhido(', 'function recolhido(');
-  const dep = { esc, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, horaMin, snap };
+  const dep = { esc, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, relogioDoRecolhido, snap };
   // eslint-disable-next-line no-new-func
   const montar = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep;\nconst corDaReuniao = () => '';\n${codigo}\nreturn { timerRecolhido, estadoDoSelo };`);
   return montar(dep);

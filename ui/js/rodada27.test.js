@@ -1,6 +1,6 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
-// Rodada 27, parte 2: a origem da sessão ("Vem de"), a pergunta "Em qual timer contar?" (opção A:
-// o cartão de 400 px com as linhas Sessão, Vem de e Pasta, o "Sempre que for na pasta" com a lista
+// Rodada 27, parte 2: a origem da sessão ("Aberta em", spec 011; era "Vem de"), a pergunta "Em qual timer contar?" (opção A:
+// o cartão de 400 px com as linhas Sessão, Aberta em e Pasta, o "Sempre que for na pasta" com a lista
 // das pastas) e a lista de sessões para ligar (as disponíveis primeiro).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,28 +74,28 @@ const SEM_SUGESTAO = [
 const marcar = (id, caixa, valor = null) =>
   mudarEscolha({ dataset: caixa ? { pergunta: String(id), pgSempre: '' } : { pergunta: String(id), pgPasta: '' }, checked: true, value: valor });
 
-test('a pergunta de sessão nova: em cima o "Sessão nova do Claude", a pergunta, e as linhas Sessão, Vem de e Pasta', () => {
+test('a pergunta de sessão nova: em cima o "Sessão nova do Claude", a pergunta, e as linhas Sessão, Aberta em e Pasta', () => {
   esquecerEscolhas([]);
   const h = perguntaSessaoNova(pergunta());
   assert.match(h, /^<div class="sn-sobre">Sessão nova do Claude<\/div><div class="sn-titulo">Em qual timer contar\?<\/div>/);
   assert.match(h, /<dt>Sessão<\/dt><dd class="sn-nome">Plano do app &lt;novo&gt;<\/dd>/);
-  assert.match(h, /<dt>Vem de<\/dt><dd>app do Claude<\/dd>/);
+  assert.match(h, /<dt>Aberta em<\/dt><dd>app do Claude<\/dd>/);
   assert.match(h, /<dt>Pasta<\/dt><dd class="sn-pasta mono" title="D:\/Projetos\/cliente\/app">cliente\/app<\/dd>/);
   // o principal: "Contar em X" e, menor, "só esta sessão"; responde só esta sessão
   assert.match(h, /<button class="y largo sn-principal"[^>]*data-valor="ligar:3"><span class="sn-bt">Contar em App mobile<\/span><small>só esta sessão<\/small><\/button>/);
   assert.match(h, /data-acao="outro" data-sessao="s9" data-pergunta="7" data-sempre="0">Outro timer…/);
   assert.match(h, /data-acao="novo-timer" data-sessao="s9" data-pergunta="7" data-sempre="0">\+ Novo timer…/);
   assert.match(h, /<button class="largo sn-nao"[^>]*data-valor="nao">Não contar<\/button>/);
-  // embaixo, a caixa desmarcada, sem a lista, com a ajuda
+  // a caixa desmarcada, sem a lista, com a ajuda (spec 011, D28: entre as linhas e os botões)
   assert.match(h, /<div class="sn-sempre" data-tauri-drag-region="false">/);
   assert.match(h, /<input type="checkbox" data-pg-sempre data-pergunta="7" data-pasta="D:\/Projetos\/cliente\/app"><span>Sempre que for na pasta<\/span>/);
   assert.doesNotMatch(h, /sn-pastas/);
   assert.match(h, /Marcado, as próximas sessões nessa pasta contam sozinhas no timer que você escolher\./);
   assert.equal(htmlDaPergunta(pergunta()), h);
-  // sem nome ainda; sem origem, a linha "Vem de" não aparece
+  // sem nome ainda; sem origem, a linha "Aberta em" não aparece
   const sem = perguntaSessaoNova(pergunta({ sessao_nome: null, origem: null }));
   assert.match(sem, /<dd class="sn-nome"><i>sem nome ainda<\/i><\/dd>/);
-  assert.doesNotMatch(sem, /Vem de/);
+  assert.doesNotMatch(sem, /Aberta em/);
 });
 
 test('com a caixa marcada: a lista das pastas, a de agora escolhida, e o principal leva a pasta', () => {
@@ -141,12 +141,12 @@ test('sem sugestão, "Escolher o timer…" é o principal; o Chat não tem a Pas
   const chat = perguntaSessaoNova(
     pergunta({ sessao_id: 'chat:0a1b', sessao_nome: 'Receita', origem: 'chat', pasta: null, pasta_curta: null, pastas: [], opcoes: SEM_SUGESTAO }),
   );
-  assert.match(chat, /<dt>Vem de<\/dt><dd>Chat do app do Claude<\/dd>/);
+  assert.match(chat, /<dt>Aberta em<\/dt><dd>Chat do app do Claude<\/dd>/);
   assert.doesNotMatch(chat, /<dt>Pasta<\/dt>|sn-sempre|data-sempre/);
   // em inglês
   const en = em('en', () => perguntaSessaoNova(pergunta()));
   assert.match(en, /New Claude session<\/div><div class="sn-titulo">Which timer should count it\?/);
-  assert.match(en, /<dt>Session<\/dt>.*<dt>From<\/dt><dd>Claude app<\/dd>.*<dt>Folder<\/dt>/);
+  assert.match(en, /<dt>Session<\/dt>.*<dt>Opened in<\/dt><dd>Claude app<\/dd>.*<dt>Folder<\/dt>/);
   assert.match(en, /<small>just this session<\/small>/);
   assert.match(en, /Always when it’s in the folder/);
   // a faixa da janela principal: o Chat sem a linha da pasta
@@ -164,7 +164,7 @@ test('revisão M5: na faixa da janela principal, o "Outro timer…" e o "+ Novo 
   assert.doesNotMatch(opcoesDaPergunta({ id: 8, tipo: 'conversa_nova', sessao_id: 's1', opcoes }), /data-sempre/);
   // a janela principal passa a caixa ao "Ligar a um timer" e ao "+ Novo timer…"
   const painel = fonte('./painel.js');
-  assert.match(painel, /case 'outro': \{\n[^\n]*\n      const sempre = sempreDoBotao\(alvo\.dataset\);\n      await ligarATimer\(lerSnap, alvo\.dataset\.sessao, \(sessaoId\) => agir\('pedir_novo_timer', \{ sessao_id: sessaoId, \.\.\.sempre \}\), \{\}, sempre\);/);
+  assert.match(painel, /case 'outro': \{\n[^\n]*\n      const sempre = sempreDoBotao\(alvo\.dataset\);\n      await ligarATimer\(lerSnap, alvo\.dataset\.sessao, \(sessaoId, nome\) => agir\('pedir_novo_timer', \{ sessao_id: sessaoId, nome, \.\.\.sempre \}\), \{\}, sempre\);/);
   assert.match(painel, /await agir\('pedir_novo_timer', \{ sessao_id: alvo\.dataset\.sessao, \.\.\.sempreDoBotao\(alvo\.dataset\) \}\);/);
 });
 
@@ -226,7 +226,7 @@ test('cada linha da lista de ligar mostra de onde a sessão veio e a pasta', () 
   assert.equal(linhaDaSessao({ origem: 'cli', cwd: 'D:/x' }), '<small class="it-p" title="D:/x">terminal · D:/x</small>');
   assert.equal(linhaDaSessao({ origem: null, cwd: 'D:/x' }), '<small class="it-p" title="D:/x">D:/x</small>');
   assert.equal(linhaDaSessao({ origem: null, cwd: '' }), '');
-  assert.match(fonte('./editar.js'), /<span class="it-e">\$\{esc\(estadoDaSessao\(s\.estado\)\)\}<\/span>\n  \$\{linhaDaSessao\(s\)\}/);
+  assert.match(fonte('./editar.js'), /<span class="it-e">\$\{esc\(estadoNaLista\(s, agora\)\)\}<\/span>\n  \$\{linhaDaSessao\(s\)\}/);
 });
 
 test('a lista de ligar: as livres, depois as de outro timer e as já ligadas a este por último', () => {
