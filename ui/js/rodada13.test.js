@@ -77,8 +77,16 @@ test('o dock recolhido distingue "segundo plano" na dica e no "+N"', () => {
   const snap = (lembretes) => ({ agora: 10 * H, config: { espera_dock_min: 0 }, grupos: [{ id: 1, timers: [...rodando, ...lembretes] }] });
   const esp = (id) => timer(id, { situacao: 'esperando', espera_desde: id, espera_ultima: 9 * H });
   const sp = (id) => timer(id, { situacao: 'segundo_plano', espera_desde: id, espera_ultima: 9 * H });
-  assert.deepEqual(textoDosDeFora(snap([esp(7), esp(8), sp(9)]), true), { texto: '+2 esperando · +1 segundo plano', dica: 'Mais 2 esperando você e 1 em segundo plano: veja no dock expandido' });
-  assert.deepEqual(textoDosDeFora(snap([sp(9)]), true), { texto: '+1 segundo plano', dica: 'Mais 1 em segundo plano: veja no dock expandido' });
+  // as partes (spec 030): só o "esperando" é a vez (o coral)
+  assert.deepEqual(textoDosDeFora(snap([esp(7), esp(8), sp(9)]), true), {
+    texto: '+2 esperando · +1 segundo plano',
+    dica: 'Mais 2 esperando você e 1 em segundo plano: veja no dock expandido',
+    partes: [
+      { texto: '+2 esperando', vez: true },
+      { texto: '+1 segundo plano', vez: false },
+    ],
+  });
+  assert.deepEqual(textoDosDeFora(snap([sp(9)]), true), { texto: '+1 segundo plano', dica: 'Mais 1 em segundo plano: veja no dock expandido', partes: [{ texto: '+1 segundo plano', vez: false }] });
   assert.equal(textoDosDeFora(snap([]), true), null);
   assert.equal(lembretesDeFora(snap([esp(7), sp(9)]), true), 2);
 });

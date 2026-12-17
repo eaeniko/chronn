@@ -18,6 +18,8 @@ async function mostrar(aviso) {
   if (aviso.tema === 'claro' || aviso.tema === 'escuro') document.documentElement.dataset.tema = aviso.tema;
   // o texto já vem no idioma do dock; o `lang` acompanha (rodada 23)
   if (aviso.lang) document.documentElement.lang = aviso.lang;
+  // o tamanho do dock (spec 030): o aviso cresce com ele (tudo em rem), antes de desenhar e medir
+  document.documentElement.dataset.tamanho = aviso.tamanho || 'normal';
   raiz.innerHTML = htmlDoAviso(aviso);
   // mede depois do desenho (as fontes já carregadas)
   await document.fonts?.ready;

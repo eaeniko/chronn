@@ -113,7 +113,14 @@ test('o pausado fica no dock recolhido 10 min, depois dos rodando e antes dos le
   // o limite de 4 e o "+N", com o pausado contado à parte
   const muitos = [1, 2, 3].map((i) => timer(10 + i, { rodando: true, trechos: [{ inicio: i, fim: null }] }));
   const fora = textoDosDeFora(snap([...muitos, pausado(3, 9 * H + 59 * M), pausado(4, 9 * H + 58 * M), espera], { espera_dock_min: 0 }), true);
-  assert.deepEqual(fora, { texto: '+1 pausado · +1 esperando', dica: 'Mais 1 pausado e 1 esperando você: veja no dock expandido' });
+  assert.deepEqual(fora, {
+    texto: '+1 pausado · +1 esperando',
+    dica: 'Mais 1 pausado e 1 esperando você: veja no dock expandido',
+    partes: [
+      { texto: '+1 pausado', vez: false },
+      { texto: '+1 esperando', vez: true },
+    ],
+  });
 });
 
 test('Ajustes → "Lembretes no dock" com o pausado', () => {

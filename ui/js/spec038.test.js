@@ -19,10 +19,6 @@ import {
   pontoDoEspaco,
   nomeDoGrupo,
   dicaDoTotalDaAba,
-  gruposDaAba,
-  espacoNoRecolhido,
-  pontoRecolhido,
-  espacoEmTexto,
   ID_PAINEL_DO_DOCK,
 } from './espacos.js';
 import {
@@ -30,39 +26,16 @@ import {
   totalDoDia,
   escondidosDoDia,
   usarTotal,
-  relogioDoRecolhido,
-  relogio,
   timersParaDock,
-  textoDosDeFora,
-  dicaDoLembrete,
-  etiquetaComposta,
   esperaVoce,
   TRABALHO,
   REUNIAO,
 } from './formato.js';
-import {
-  esc,
-  varsDaCor,
-  botaoPlay,
-  botaoEncerrar,
-  botaoReuniao,
-  msDoTimer,
-  podeEncerrar,
-  usarAtividades,
-  usarEsperaApp,
-  esperaAppAtual,
-  htmlEtiqueta,
-  atividadePorId,
-  linhaDivisao,
-  tituloDoTempo,
-  htmlDaPergunta,
-  perguntaGrande,
-} from './componentes.js';
-import { marcaDeTeste } from './nome.js';
+import { usarAtividades, usarEsperaApp } from './componentes.js';
 import { TEXTOS, definirIdioma } from './textos.js';
-import { icone, iconeDaEtiqueta } from './icones.js';
 import { criarRedesenho, chaveDoDesenho } from './redesenho.js';
 import { recentesDoDock, naFaixa, NA_FAIXA, TIMERS_PARA_A_FAIXA } from './recentes.js';
+import { DOCK, trecho, desenhosDoDock as desenhosDaFonte } from './teste-dock.js';
 
 /**
  * As abas do dock como o dock.js as desenha (spec 025: a função das abas é uma só, a htmlAbas, com
@@ -382,33 +355,8 @@ test('spec 038 (US 038.2): o "Pausar tudo" do dock pausa todos os espaços; a di
 
 // ---- o desenho do dock, montado da fonte ----
 
-const DOCK = fonte('dock.js');
-const trecho = (de, ate) => {
-  const i = DOCK.indexOf(de);
-  const j = DOCK.indexOf(ate, i);
-  assert.ok(i >= 0 && j > i, `dock.js: ${de}`);
-  return DOCK.slice(i, j);
-};
-
-/** O recolhido e o expandido do dock.js, com as dependências dele, num instante `agora`. */
-function desenhosDoDock(snap, agora = AGORA) {
-  const codigo = trecho('const todosTimers =', 'async function agir(') + trecho('const porExtenso =', 'const redesenho = criarRedesenho(');
-  const dep = {
-    snap,
-    Date: { now: () => agora },
-    relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, esperaVoce, REUNIAO,
-    esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
-    pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto,
-    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
-    recentesDoDock, naFaixa,
-    marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
-    desenhar: () => {},
-  };
-  // eslint-disable-next-line no-new-func
-  const montar = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep;\n${codigo}\nreturn { recolhido, expandidoHtml };`);
-  const f = montar(dep);
-  return { recolhido: f.recolhido(agora), expandido: f.expandidoHtml(agora) };
-}
+/** O recolhido e o expandido do dock.js (teste-dock.js), no instante `AGORA` daqui por padrão. */
+const desenhosDoDock = (snap, agora = AGORA) => desenhosDaFonte(snap, agora);
 
 test('spec 038: o expandido na aba Trabalho: as abas embaixo do topo, a lista só dele (o tabpanel), o total e o "Pausar tudo" de todos', () => {
   const { expandido: h } = desenhosDoDock(naAba(1));

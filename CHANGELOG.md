@@ -3,6 +3,23 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.6.9] - 2026-12-17
+
+### Added
+- Settings → Dock has a "Dock size" (Normal, Large or Larger) for the whole dock, collapsed and
+  expanded, and its notices.
+- "Timers on the collapsed dock" goes from 1 to 6 (4 by default). Running timers come first, and
+  the rest show as "+1 running" or "+1 waiting".
+- "Show ■ (end) on the dock" (on by default). When off, ■ leaves the dock and stays in the app.
+
+### Fixed
+- When Windows moves the dock on its own, the dock goes back to the place you chose within about
+  5 seconds. A place Windows moved it to never becomes your choice.
+  If Windows insists 3 times in 10 minutes, Chronn stops fighting until you drag the dock, use
+  "Bring the dock here" or 10 minutes pass.
+- A running timer beyond the collapsed dock's limit no longer disappears without a sign: the
+  "+N" counts running timers too.
+
 ## [0.6.8] - 2026-12-16
 
 ### Changed

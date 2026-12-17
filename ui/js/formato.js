@@ -842,13 +842,22 @@ export function dataDoBackup(iso) {
 }
 
 /**
- * Timers do dock recolhido: [{ id, nome, cor, ms, desde, rodando, situacao }] (`ms`, o número do
- * timer; `desde`, "desde ontem 14:20", a dica dele). Primeiro os rodando, do
- * que começou primeiro (o trecho aberto mais antigo) ao mais recente; com `comSituacao`, depois
- * os parados com uma sessão esperando você (o lembrete), da que terminou antes (`espera_desde`).
- * No máximo 4. Sem `comSituacao`, `situacao` vem nula.
+ * Quantos timers o dock recolhido mostra (Ajustes → Dock, spec 030): o `dock_max` da config, de 1
+ * a 6; fora disso ou sem ele, 4 (o de antes).
  */
-const DOCK_MAX = 4;
+export function maxDoDock(snap) {
+  const n = snap?.config?.dock_max;
+  return Number.isInteger(n) && n >= 1 && n <= 6 ? n : 4;
+}
+
+/** Os tamanhos do dock (Ajustes → Dock, spec 030): o `data-tamanho` do <html> do dock e do aviso. */
+const TAMANHOS_DO_DOCK = ['normal', 'grande', 'maior'];
+
+/** O tamanho do dock da config; um valor desconhecido (ou nenhum) é o normal (spec 030). */
+export function tamanhoDoDock(snap) {
+  const t = snap?.config?.dock_tamanho;
+  return TAMANHOS_DO_DOCK.includes(t) ? t : 'normal';
+}
 
 /**
  * Os timers pausados (o ⏸ ou a inatividade; o ■ não) há menos de `limiteMin` (`pausado_dock_min`,
@@ -872,16 +881,23 @@ function lembretes(timers, agora, limiteMin) {
     .sort((a, b) => (a.espera_desde ?? Infinity) - (b.espera_desde ?? Infinity) || a.id - b.id);
 }
 
-/** Quantos lembretes "esperando você" não couberam no dock recolhido (o "+N esperando"). */
+/** Quantos lembretes (os parados: pausados, "esperando você", "segundo plano") não couberam no dock recolhido. */
 export function lembretesDeFora(snap, comSituacao = false, agora = snap.agora) {
-  return lembretesQueFicaramDeFora(snap, comSituacao, agora).length;
+  return timersDeFora(snap, comSituacao, agora).filter((t) => !t.rodando).length;
 }
 
-/** Os pausados e os lembretes que não couberam no dock recolhido, na ordem. */
-function lembretesQueFicaramDeFora(snap, comSituacao, agora) {
+/**
+ * Todos os timers do dock recolhido, na ordem dele: os que rodam (`rodandoNaOrdem`), depois os
+ * pausados, depois os lembretes. O recolhido mostra os primeiros até o `maxDoDock`.
+ */
+function naOrdemDoDock(snap, agora, comSituacao) {
   const todos = snap.grupos.flatMap((g) => g.timers);
-  const rodando = todos.filter((t) => t.rodando).length;
-  return parados(snap, todos, agora, comSituacao).slice(Math.max(0, DOCK_MAX - rodando));
+  return [...rodandoNaOrdem(todos), ...parados(snap, todos, agora, comSituacao)];
+}
+
+/** Os timers que não couberam no dock recolhido, na ordem (spec 030: os que rodam também). */
+function timersDeFora(snap, comSituacao, agora) {
+  return naOrdemDoDock(snap, agora, comSituacao).slice(maxDoDock(snap));
 }
 
 /** O tempo do pausado no dock recolhido (Ajustes → "Lembretes no dock"; 10 min sem config). */
@@ -898,25 +914,39 @@ function parados(snap, todos, agora, comSituacao) {
 }
 
 /**
- * O "+N" do dock recolhido, separando "esperando você" de "segundo plano" (revisão da rodada 13):
- * { texto: "+2 esperando · +1 segundo plano", dica } ou nulo sem nada de fora.
+ * O "+N" do dock recolhido: todo timer que ficou de fora (spec 030: os que rodam também), nesta
+ * ordem e só com as partes que existem, "rodando · pausado · esperando · segundo plano" (o
+ * "segundo plano" à parte do "esperando você", revisão da rodada 13). { texto: "+1 rodando · +1
+ * esperando", dica, partes: [{ texto, vez }] } (`vez`: a parte "esperando", a sua vez, que vai no
+ * coral) ou nulo sem nada de fora.
  */
 export function textoDosDeFora(snap, comSituacao = false, agora = snap.agora) {
-  const fora = lembretesQueFicaramDeFora(snap, comSituacao, agora);
+  const fora = timersDeFora(snap, comSituacao, agora);
   if (!fora.length) return null;
+  const ro = fora.filter((t) => t.rodando).length;
   const pa = fora.filter((t) => t.pausado).length;
-  const sp = fora.filter((t) => !t.pausado && t.situacao === 'segundo_plano').length;
-  const esp = fora.length - sp - pa;
+  const sp = fora.filter((t) => !t.rodando && !t.pausado && t.situacao === 'segundo_plano').length;
+  const esp = fora.length - ro - pa - sp;
   const f = TEXTOS.fora;
-  const partes = [pa && f.pausado(pa), esp && f.esperando(esp), sp && f.segundoPlano(sp)].filter(Boolean);
-  const dicas = [pa && f.dicaPausado(pa), esp && f.dicaEsperando(esp), sp && f.dicaSegundoPlano(sp)].filter(Boolean);
-  return { texto: partes.join(' · '), dica: f.dica(dicas) };
+  const partes = [
+    ro && { texto: f.rodando(ro), vez: false },
+    pa && { texto: f.pausado(pa), vez: false },
+    esp && { texto: f.esperando(esp), vez: true },
+    sp && { texto: f.segundoPlano(sp), vez: false },
+  ].filter(Boolean);
+  const dicas = [ro && f.dicaRodando(ro), pa && f.dicaPausado(pa), esp && f.dicaEsperando(esp), sp && f.dicaSegundoPlano(sp)].filter(Boolean);
+  return { texto: partes.map((p) => p.texto).join(' · '), dica: f.dica(dicas), partes };
 }
 
-/** A dica do lembrete no dock recolhido: o que ele quer dizer e o que fazer. */
-export function dicaDoLembrete(t) {
+/**
+ * A dica do lembrete no dock recolhido: o que ele quer dizer e o que fazer. `comEncerrar`: o ■ está
+ * no dock (spec 030; sem ele, a dica não manda usar o ■).
+ */
+export function dicaDoLembrete(t, comEncerrar = true) {
   if (t.pausado) return TEXTOS.dicaLembretePausado(t.nome);
-  return t.situacao === 'segundo_plano' ? TEXTOS.dicaLembreteSegundoPlano(t.nome) : TEXTOS.dicaLembreteEsperando(t.nome);
+  return t.situacao === 'segundo_plano'
+    ? TEXTOS.dicaLembreteSegundoPlano(t.nome, comEncerrar)
+    : TEXTOS.dicaLembreteEsperando(t.nome, comEncerrar);
 }
 
 /** O tempo do lembrete no dock recolhido (Ajustes → "Esperando você"; 30 min sem config). */
@@ -935,10 +965,15 @@ export function rodandoNaOrdem(timers) {
     .map(({ t }) => t);
 }
 
+/**
+ * Timers do dock recolhido: [{ id, nome, cor, ms, desde, rodando, situacao }] (`ms`, o número do
+ * timer; `desde`, "desde ontem 14:20", a dica dele). Primeiro os rodando, do que começou primeiro
+ * (o trecho aberto mais antigo) ao mais recente; depois os pausados e, com `comSituacao`, os
+ * parados com uma sessão esperando você (o lembrete), da que terminou antes (`espera_desde`). No
+ * máximo o `maxDoDock` (4 por padrão; spec 030). Sem `comSituacao`, `situacao` vem nula.
+ */
 export function timersParaDock(snap, agora = snap.agora, comSituacao = false) {
-  const todos = snap.grupos.flatMap((g) => g.timers);
-  const rodando = rodandoNaOrdem(todos);
-  return [...rodando, ...parados(snap, todos, agora, comSituacao)].slice(0, DOCK_MAX).map((t) => ({
+  return naOrdemDoDock(snap, agora, comSituacao).slice(0, maxDoDock(snap)).map((t) => ({
     id: t.id,
     nome: t.nome,
     cor: t.cor,

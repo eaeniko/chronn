@@ -98,6 +98,16 @@ pub struct ConfigApp {
     /// `"texto"` ("Espaço em texto": o nome do espaço na linha da situação) ou `"cor"` ("Cor do
     /// espaço": o ponto na cor do espaço). A config de antes fica no `"timer"`.
     pub dock_espaco: String,
+    /// O tamanho do dock (Ajustes → Dock, spec 030): `"normal"` (o padrão, também na config de
+    /// antes), `"grande"` (112,5%) ou `"maior"` (125%). Vale no recolhido, no expandido (o mínimo e
+    /// o tamanho de abertura, `fator_do_dock`) e na janela de aviso do dock.
+    pub dock_tamanho: String,
+    /// Quantos timers o dock recolhido mostra (spec 030): de 1 a 6, 4 por padrão (o de antes). O
+    /// resto vira o "+N".
+    pub dock_max: u32,
+    /// "Mostrar o ■ (encerrar) no dock" (spec 030): ligado por padrão, também na config de antes.
+    /// Desligado, o ■ sai das linhas do expandido e do lembrete do recolhido.
+    pub dock_encerrar: bool,
     /// "Procurar atualizações automaticamente" (Ajustes → Sobre, rodada 25): ligada por padrão,
     /// também para a config de antes. Uma vez por dia, ao abrir o app
     /// (`atualizacao::busca_automatica_devida`).
@@ -209,6 +219,9 @@ impl Default for ConfigApp {
             painel_linha: true,
             idioma: crate::idioma::IDIOMA_SISTEMA.into(),
             dock_espaco: DOCK_ESPACO_TIMER.into(),
+            dock_tamanho: DOCK_TAMANHO_NORMAL.into(),
+            dock_max: DOCK_MAX_PADRAO,
+            dock_encerrar: true,
             atualizar_auto: true,
             atualizacao_ultima: None,
             contar_copia: true,
@@ -265,6 +278,25 @@ pub const DOCK_SO_PERGUNTAS: &str = "perguntas";
 pub const DOCK_ESPACO_TIMER: &str = "timer";
 pub const DOCK_ESPACO_TEXTO: &str = "texto";
 pub const DOCK_ESPACO_COR: &str = "cor";
+
+/// Valores de `dock_tamanho` (spec 030).
+pub const DOCK_TAMANHO_NORMAL: &str = "normal";
+pub const DOCK_TAMANHO_GRANDE: &str = "grande";
+pub const DOCK_TAMANHO_MAIOR: &str = "maior";
+
+/// Quanto o dock cresce em cada tamanho (spec 030, a opção T1): o Normal é o de hoje, o Grande
+/// 112,5% e o Maior 125%. Um nome desconhecido vale o Normal.
+pub fn fator_do_dock(tamanho: &str) -> f64 {
+    match tamanho {
+        DOCK_TAMANHO_GRANDE => 1.125,
+        DOCK_TAMANHO_MAIOR => 1.25,
+        _ => 1.0,
+    }
+}
+
+/// Quantos timers o dock recolhido mostra (spec 030): de 1 a 6, 4 por padrão.
+pub const DOCK_MAX_OPCOES: std::ops::RangeInclusive<u32> = 1..=6;
+pub const DOCK_MAX_PADRAO: u32 = 4;
 
 /// Valores de `total_topo` (spec 003).
 pub const TOTAL_OS_DOIS: &str = "os_dois";
@@ -353,6 +385,13 @@ impl ConfigApp {
         // espaço no dock desconhecido (config estragada): o padrão (rodada 24)
         if ![DOCK_ESPACO_TIMER, DOCK_ESPACO_TEXTO, DOCK_ESPACO_COR].contains(&c.dock_espaco.as_str()) {
             c.dock_espaco = DOCK_ESPACO_TIMER.into();
+        }
+        // o tamanho e os timers do dock fora das opções (config estragada): os de hoje (spec 030)
+        if ![DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR].contains(&c.dock_tamanho.as_str()) {
+            c.dock_tamanho = DOCK_TAMANHO_NORMAL.into();
+        }
+        if !DOCK_MAX_OPCOES.contains(&c.dock_max) {
+            c.dock_max = DOCK_MAX_PADRAO;
         }
         Ok(c.normalizada())
     }
@@ -473,6 +512,43 @@ mod testes {
         }
         // valor estragado: o padrão
         assert_eq!(ConfigApp::de_json(r#"{"dock_espaco": "xx"}"#).unwrap().dock_espaco, "timer");
+    }
+
+    /// Spec 030 (US 030.1 e 030.2): o tamanho do dock, quantos timers o recolhido mostra e o ■ no
+    /// dock. A config de antes (sem os campos) abre igual a hoje: Normal, 4 e o ■ ligado.
+    #[test]
+    fn dock_configuravel_comeca_como_hoje_e_a_config_de_antes_fica_igual() {
+        let d = ConfigApp::default();
+        assert_eq!((d.dock_tamanho.as_str(), d.dock_max, d.dock_encerrar), (DOCK_TAMANHO_NORMAL, DOCK_MAX_PADRAO, true));
+        assert_eq!(DOCK_MAX_PADRAO, 4);
+        let velha = r#"{"tema": "claro", "dock_espaco": "cor", "dock_situacao": false, "modo_dev": false}"#;
+        let c = ConfigApp::de_json(velha).unwrap();
+        assert_eq!((c.dock_tamanho.as_str(), c.dock_max, c.dock_encerrar), ("normal", 4, true));
+        assert_eq!((c.tema.as_str(), c.dock_espaco.as_str(), c.dock_situacao), ("claro", "cor", false));
+        // as escolhas vão e voltam no JSON (as pontas do 1 a 6 também)
+        for (tamanho, max, encerrar) in [(DOCK_TAMANHO_GRANDE, 1, false), (DOCK_TAMANHO_MAIOR, 6, true), (DOCK_TAMANHO_NORMAL, 2, false)] {
+            let c2 = ConfigApp { dock_tamanho: tamanho.into(), dock_max: max, dock_encerrar: encerrar, ..c.clone() };
+            assert_eq!(ConfigApp::de_json(&serde_json::to_string(&c2).unwrap()).unwrap(), c2);
+        }
+    }
+
+    #[test]
+    fn dock_configuravel_com_valor_estragado_volta_ao_padrao() {
+        let c = ConfigApp::de_json(r#"{"modo_dev": false, "dock_tamanho": "enorme", "dock_max": 0}"#).unwrap();
+        assert_eq!((c.dock_tamanho.as_str(), c.dock_max), ("normal", 4));
+        assert_eq!(ConfigApp::de_json(r#"{"dock_max": 7}"#).unwrap().dock_max, 4);
+        assert_eq!(ConfigApp::de_json(r#"{"dock_tamanho": "Grande"}"#).unwrap().dock_tamanho, "normal", "só o nome exato");
+        assert_eq!(ConfigApp::de_json(r#"{"dock_tamanho": "maior", "dock_max": 1}"#).unwrap().dock_tamanho, "maior");
+    }
+
+    #[test]
+    fn fator_do_dock_por_tamanho() {
+        assert_eq!(fator_do_dock(DOCK_TAMANHO_NORMAL), 1.0);
+        assert_eq!(fator_do_dock(DOCK_TAMANHO_GRANDE), 1.125);
+        assert_eq!(fator_do_dock(DOCK_TAMANHO_MAIOR), 1.25);
+        // desconhecido: o de hoje
+        assert_eq!(fator_do_dock("enorme"), 1.0);
+        assert_eq!(fator_do_dock(""), 1.0);
     }
 
     /// Spec 038 (US 038.1): a aba do dock é só dele (`dock_aba`), em "Todos" (nula) por padrão e na

@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nucleo::config::{
-    ConfigApp, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK, DOCK_SO_PERGUNTAS,
+    fator_do_dock, ConfigApp, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
+    DOCK_SO_PERGUNTAS, DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR, DOCK_TAMANHO_NORMAL,
 };
 use serde::Serialize;
 use tauri::{
@@ -289,6 +290,35 @@ pub const EXPANDIDO_PADRAO: (f64, f64) = (360.0, 450.0);
 pub const EXPANDIDO_MIN: (f64, f64) = (340.0, 260.0);
 /// O padrão de antes da spec 018: salvo assim, é o padrão que ficou gravado, não uma escolha.
 const EXPANDIDO_ANTIGO: (f64, f64) = (320.0, 420.0);
+
+/// Spec 030: o mínimo do expandido no tamanho do dock (`fator_do_dock`; o Normal é o de hoje).
+fn expandido_min(fator: f64) -> (f64, f64) {
+    (EXPANDIDO_MIN.0 * fator, EXPANDIDO_MIN.1 * fator)
+}
+
+/// Spec 030: o tamanho de abertura do expandido sem nada salvo, no tamanho do dock.
+fn expandido_padrao(fator: f64) -> (f64, f64) {
+    (EXPANDIDO_PADRAO.0 * fator, EXPANDIDO_PADRAO.1 * fator)
+}
+
+/// Uma medida lógica do expandido igual a outra, com folga para o arredondamento da escala.
+fn perto(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.5
+}
+
+/// Spec 030: o tamanho lógico (`w`, `h`) está no padrão do expandido do tamanho do dock (`fator`).
+/// A janela tem pixels inteiros (o `fisico` arredonda): a 100%, o 562,5 do Maior fica 563, e a
+/// medida gravada também vale perto do padrão arredondado.
+fn no_padrao((w, h): (f64, f64), fator: f64) -> bool {
+    let (pw, ph) = expandido_padrao(fator);
+    (perto(w, pw) || perto(w, pw.round())) && (perto(h, ph) || perto(h, ph.round()))
+}
+
+/// Spec 030: no padrão de um dos tamanhos do dock (o Normal, o Grande ou o Maior).
+fn no_padrao_de_um_tamanho(t: (f64, f64)) -> bool {
+    [DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR].iter().any(|tamanho| no_padrao(t, fator_do_dock(tamanho)))
+}
+
 /// Dock recolhido antes de a página medir o conteúdo (lógico).
 pub const RECOLHIDO_INICIAL: (f64, f64) = (240.0, 46.0);
 /// Distância da borda da tela quando não há posição salva (lógica).
@@ -869,17 +899,19 @@ pub fn lado_do_dock(app: &AppHandle) -> Lado {
 }
 
 /// O tamanho do expandido (físico) na escala dada: o salvo em pixels lógicos (spec 005); o de
-/// antes, já físico; ou o padrão. O salvo passa antes pelo `expandido_na_escala_rem`.
+/// antes, já físico; ou o padrão. O salvo passa antes pelo `expandido_na_escala_rem`. O mínimo e o
+/// padrão seguem o tamanho do dock (spec 030).
 fn tamanho_expandido(cfg: &ConfigApp, escala: f64) -> (i32, i32) {
+    let fator = fator_do_dock(&cfg.dock_tamanho);
     match (cfg.dock_larg_l, cfg.dock_alt_l, cfg.dock_larg, cfg.dock_alt) {
-        (Some(w), Some(h), _, _) if w > 0.0 && h > 0.0 => fisico(expandido_na_escala_rem((w, h)), escala),
+        (Some(w), Some(h), _, _) if w > 0.0 && h > 0.0 => fisico(expandido_na_escala_rem((w, h), fator), escala),
         (_, _, Some(w), Some(h)) if w > 0 && h > 0 => {
-            // o de antes fica como está, físico, a não ser que a spec 018 o mude
+            // o de antes fica como está, físico, a não ser que a spec 018 (ou o tamanho) o mude
             let logico = (w as f64 / escala, h as f64 / escala);
-            let novo = expandido_na_escala_rem(logico);
+            let novo = expandido_na_escala_rem(logico, fator);
             if novo == logico { (w, h) } else { fisico(novo, escala) }
         }
-        _ => fisico(EXPANDIDO_PADRAO, escala),
+        _ => fisico(expandido_padrao(fator), escala),
     }
 }
 
@@ -887,14 +919,32 @@ fn tamanho_expandido(cfg: &ConfigApp, escala: f64) -> (i32, i32) {
 /// o tamanho a cada arrasto do expandido, mesmo sem a pessoa redimensionar: salvo no padrão antigo
 /// (320×420, com folga para o arredondamento da escala), abre no padrão novo. Mais estreito que o
 /// mínimo novo, em que a linha não cabe mais, ganha a largura do padrão e guarda a altura escolhida.
-/// Os outros ficam como a pessoa escolheu (a altura, no mínimo a do mínimo novo).
-fn expandido_na_escala_rem((w, h): (f64, f64)) -> (f64, f64) {
-    let perto = |a: f64, b: f64| (a - b).abs() < 0.5;
-    if perto(w, EXPANDIDO_ANTIGO.0) && perto(h, EXPANDIDO_ANTIGO.1) {
-        return EXPANDIDO_PADRAO;
+/// Os outros ficam como a pessoa escolheu (a altura, no mínimo a do mínimo novo). Spec 030: o
+/// mínimo e o padrão já no tamanho do dock (`fator`); salvo no padrão de qualquer um dos tamanhos
+/// (o Normal, o Grande ou o Maior), também não é escolha e abre no padrão do tamanho atual
+/// (rodada de correção 1: o 360×450 do Normal, no Maior, abre em 450×563, e não em 450×450). É
+/// também a regra do expandido aberto com o tamanho trocado (`expandido_ao_trocar_tamanho`).
+fn expandido_na_escala_rem((w, h): (f64, f64), fator: f64) -> (f64, f64) {
+    let (min, padrao) = (expandido_min(fator), expandido_padrao(fator));
+    if (perto(w, EXPANDIDO_ANTIGO.0) && perto(h, EXPANDIDO_ANTIGO.1)) || no_padrao_de_um_tamanho((w, h)) {
+        return padrao;
     }
-    let w = if w < EXPANDIDO_MIN.0 { EXPANDIDO_PADRAO.0 } else { w };
-    (w, h.max(EXPANDIDO_MIN.1))
+    let w = if w < min.0 { padrao.0 } else { w };
+    (w, h.max(min.1))
+}
+
+/// Spec 030 (rodada de correção 1): o expandido aberto (`atual`, físico) com o tamanho do dock
+/// trocado do fator `antes` para o `novo`. No padrão do tamanho de antes, não foi escolha da pessoa:
+/// vai ao padrão do novo, crescendo ou encolhendo (o mesmo da próxima abertura, sem pulo). Fora
+/// dele, a regra da reabertura (`expandido_na_escala_rem`; revisão final, Minor 3): mais estreito
+/// que o mínimo novo, a largura do padrão novo; mais baixo, a altura do mínimo; o resto fica (a
+/// escolha não encolhe). Ao vivo e na próxima abertura, o mesmo tamanho.
+fn expandido_ao_trocar_tamanho((w, h): (i32, i32), escala: f64, antes: f64, novo: f64) -> (i32, i32) {
+    let logico = (w as f64 / escala, h as f64 / escala);
+    if no_padrao(logico, antes) {
+        return fisico(expandido_padrao(novo), escala);
+    }
+    fisico(expandido_na_escala_rem(logico, novo), escala)
 }
 
 /// O último retângulo que o app pediu ao dock: o `Moved` desse pedido não é da pessoa (US 005.3).
@@ -902,8 +952,8 @@ static PEDIDO_RET: Mutex<Option<Ret>> = Mutex::new(None);
 /// O retângulo do arrastar da pessoa (e se o dock estava expandido nele), esperando o
 /// `dock_guardar` da página para virar a escolha.
 static ESCOLHA_PENDENTE: Mutex<Option<(Ret, bool)>> = Mutex::new(None);
-/// O dock está fora da escolha (a abertura ou o "fora dos monitores" o puseram noutro lugar):
-/// o laço tenta a escolha a cada ciclo até ela valer (revisão, I1).
+/// O dock está fora da escolha (a abertura ou o "fora dos monitores" o puseram noutro lugar, ou o
+/// Windows o moveu; spec 030): o laço tenta a escolha a cada ciclo até ela valer (revisão, I1).
 static FORA_DA_ESCOLHA: AtomicBool = AtomicBool::new(false);
 /// A última linha "movido sem pedido" do log (ms), para no máximo uma por segundo.
 static MOVIDO_LOG: AtomicU64 = AtomicU64::new(0);
@@ -911,6 +961,14 @@ static MOVIDO_LOG: AtomicU64 = AtomicU64::new(0);
 /// passo entre escalas, o ajuste de escala do tao, a volta do minimizado) não são "o Windows"
 /// (re-revisão, R8).
 static APP_MEXEU: AtomicU64 = AtomicU64::new(0);
+/// O último movimento do dock fora dos pedidos do app foi do Windows, não da pessoa: a lasca à
+/// vista não vira a escolha (spec 030, US 030.3).
+static ULTIMO_DO_WINDOWS: AtomicBool = AtomicBool::new(false);
+/// O `FORA_DA_ESCOLHA` veio de um movimento do Windows: a volta do laço diz o motivo no log e conta
+/// no freio (spec 030).
+static VOLTA_DO_WINDOWS: AtomicBool = AtomicBool::new(false);
+/// O freio das voltas depois de movimentos do Windows (spec 030).
+static FREIO: Mutex<lugar::Freio> = Mutex::new(lugar::Freio::novo());
 /// A página do dock mede de novo no próximo ciclo (depois de o dock voltar do minimizado: o tamanho
 /// pedido enquanto ele estava minimizado se perdeu; re-revisão, R4).
 static MEDIR_DEPOIS: AtomicBool = AtomicBool::new(false);
@@ -965,9 +1023,14 @@ fn redimensionar(app: &AppHandle, d: &WebviewWindow, w: i32, h: i32) -> Lado {
     lugar::lado_no_monitor(novo, &ms)
 }
 
-fn ajustar_limites(d: &WebviewWindow, expandido: bool) {
+/// O expandido redimensiona, com o mínimo do tamanho do dock (spec 030); o recolhido, não.
+fn ajustar_limites(d: &WebviewWindow, cfg: &ConfigApp) {
+    let expandido = cfg.dock_expandido;
     let _ = d.set_resizable(expandido);
-    let min = expandido.then(|| LogicalSize::new(EXPANDIDO_MIN.0, EXPANDIDO_MIN.1));
+    let min = expandido.then(|| {
+        let (w, h) = expandido_min(fator_do_dock(&cfg.dock_tamanho));
+        LogicalSize::new(w, h)
+    });
     let _ = d.set_min_size(min);
 }
 
@@ -1000,7 +1063,7 @@ pub fn restaurar_dock(app: &AppHandle, cfg: &ConfigApp) {
     // a lista que a abertura usou: um monitor que chega antes do 1º ciclo do laço conta como
     // mudança (revisão, I1)
     travar(&VIGIA).monitores = Some(ms);
-    ajustar_limites(&d, cfg.dock_expandido);
+    ajustar_limites(&d, cfg);
     por_dock(&d, r, true, None);
     anotar(if fora { "aberto (fora da escolha: o monitor dela não está)" } else { "aberto" }, Some(r));
     // "Sempre à vista" aparece já; no modo escondido, só com uma pergunta (o "Iniciar com o
@@ -1012,12 +1075,34 @@ pub fn restaurar_dock(app: &AppHandle, cfg: &ConfigApp) {
 /// depois, pelo `ajustar_recolhido`, quando a página mede o conteúdo.
 pub fn mudar_etapa(app: &AppHandle, cfg: &ConfigApp) -> Lado {
     let Some(d) = dock(app) else { return Lado::default() };
-    ajustar_limites(&d, cfg.dock_expandido);
+    ajustar_limites(&d, cfg);
     if cfg.dock_expandido {
         let (w, h) = tamanho_expandido(cfg, d.scale_factor().unwrap_or(1.0));
         redimensionar(app, &d, w, h)
     } else {
         lado_do_dock(app)
+    }
+}
+
+/// O tamanho do dock mudou nos Ajustes (spec 030), de `antes` para o da `cfg`. Com o expandido
+/// aberto, o mínimo novo vale na hora; no padrão do tamanho de antes, ele vai ao padrão do novo, e
+/// fora dele segue a regra da reabertura (`expandido_ao_trocar_tamanho`), segurando a
+/// borda do lado dele (a conta, do retângulo de antes: ao trocar o limite, o tao já o põe no mínimo
+/// a partir do canto de cima). O recolhido não precisa: a página mede de novo, e o expandido abre
+/// no tamanho novo na próxima vez.
+pub fn trocar_tamanho_do_dock(app: &AppHandle, cfg: &ConfigApp, antes: &str) {
+    let Some(d) = dock(app) else { return };
+    let Some(r) = ret_de(&d) else { return };
+    if !cfg.dock_expandido {
+        return;
+    }
+    let escala = d.scale_factor().unwrap_or(1.0);
+    let (w, h) = expandido_ao_trocar_tamanho((r.w, r.h), escala, fator_do_dock(antes), fator_do_dock(&cfg.dock_tamanho));
+    // o tamanho que o tao muda ao trocar o limite é do app, não o Windows movendo o dock
+    APP_MEXEU.store(monotonico(), Ordering::SeqCst);
+    ajustar_limites(&d, cfg);
+    if (w, h) != (r.w, r.h) && !lugar::minimizada(r) {
+        por_dock(&d, lugar::redimensionado(r, w, h, &monitores(app)), true, None);
     }
 }
 
@@ -1044,11 +1129,20 @@ fn botao_apertado() -> bool {
     }
 }
 
+/// A pessoa escolheu o lugar do dock (arrastou, ou usou o "Trazer o dock para cá"): o freio solta,
+/// a lasca à vista volta a ser dela, e a volta pendente de um movimento do Windows sai, sem desfazer
+/// o lugar novo nem contar no freio depois (spec 030). Devolve se havia essa volta pendente.
+fn a_pessoa_escolheu() -> bool {
+    ULTIMO_DO_WINDOWS.store(false, Ordering::SeqCst);
+    travar(&FREIO).a_pessoa_arrastou();
+    VOLTA_DO_WINDOWS.swap(false, Ordering::SeqCst)
+}
+
 /// O dock se moveu ou mudou de tamanho (`main.rs`, na thread do dock). No laço de mover ou
 /// redimensionar do Windows (ou com o botão do mouse apertado) e fora do que o app pediu, é a
 /// pessoa arrastando (ou redimensionando o expandido): o retângulo fica como a escolha pendente,
 /// com a etapa de agora (US 005.3). Fora do pedido e sem a pessoa, o Windows mexeu: uma linha no
-/// log (revisão, M12). O aviso vai junto.
+/// log (revisão, M12), e o laço o devolve para a escolha (spec 030). O aviso vai junto.
 pub fn dock_mexeu(app: &AppHandle) {
     if let Some(d) = dock(app) {
         if let Some(r) = ret_de(&d) {
@@ -1056,15 +1150,41 @@ pub fn dock_mexeu(app: &AppHandle) {
             if lugar::e_da_pessoa(a_pessoa_mexe(&d), r, pedido) {
                 let expandido = d.is_resizable().unwrap_or(false);
                 *travar(&ESCOLHA_PENDENTE) = Some((r, expandido));
+                // a pessoa pegou o dock: o freio solta, e a volta pendente de um movimento do Windows
+                // não desfaz o arrastar dela (spec 030)
+                if a_pessoa_escolheu() {
+                    FORA_DA_ESCOLHA.store(false, Ordering::SeqCst);
+                }
             } else if pedido != Some(r) && monotonico().saturating_sub(APP_MEXEU.load(Ordering::SeqCst)) >= 1_000 {
                 let agora = agora_ms();
                 if agora.saturating_sub(MOVIDO_LOG.swap(agora, Ordering::SeqCst)) >= 1_000 {
                     anotar("movido sem pedido (o Windows)", Some(r));
                 }
+                movido_pelo_windows(r);
             }
         }
     }
     reposicionar_aviso(app);
+}
+
+/// O Windows moveu o dock (spec 030, US 030.3): fora da escolha, e o próximo ciclo do laço o devolve
+/// (o `recolocar_na_escolha`), se o freio deixa. Minimizar não conta (a volta do minimizado é do
+/// laço), nem um movimento com o arrastar da pessoa ainda esperando para virar a escolha.
+fn movido_pelo_windows(r: Ret) {
+    if lugar::minimizada(r) || travar(&ESCOLHA_PENDENTE).is_some() {
+        return;
+    }
+    ULTIMO_DO_WINDOWS.store(true, Ordering::SeqCst);
+    let depois = travar(&FREIO).o_windows_moveu(monotonico());
+    match depois {
+        lugar::DepoisDoWindows::Devolver => {
+            // o motivo antes do `FORA`: o `marcar_fora` do laço conta com essa ordem
+            VOLTA_DO_WINDOWS.store(true, Ordering::SeqCst);
+            FORA_DA_ESCOLHA.store(true, Ordering::SeqCst);
+        }
+        lugar::DepoisDoWindows::Fica { anotar: true } => anotar("o Windows insiste: o dock fica onde ele o pôs", None),
+        lugar::DepoisDoWindows::Fica { anotar: false } => {}
+    }
 }
 
 /// A pessoa está movendo ou redimensionando a janela? O laço de mover do Windows desta thread
@@ -1114,7 +1234,8 @@ pub const EVENTO_AVISO_DO_DOCK: &str = "aviso-do-dock";
 /// Distância entre o dock e o aviso (lógica).
 pub const MARGEM_AVISO: f64 = 6.0;
 
-/// Um aviso do dock: o texto, o botão (o "Desfazer"), quanto tempo fica e o tema do dock.
+/// Um aviso do dock: o texto, o botão (o "Desfazer"), quanto tempo fica e o tema (e o tamanho) do
+/// dock.
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct AvisoDoDock {
     pub id: u64,
@@ -1128,6 +1249,9 @@ pub struct AvisoDoDock {
     /// O idioma do texto (o `lang` da página do aviso; rodada 23).
     #[serde(default)]
     pub lang: Option<String>,
+    /// O tamanho do dock (o `data-tamanho` da página do aviso; spec 030): o aviso cresce com ele.
+    #[serde(default)]
+    pub tamanho: Option<String>,
 }
 
 /// Onde fica o aviso de `w`×`h`: logo abaixo do dock, centralizado nele; se não couber embaixo
@@ -1478,9 +1602,23 @@ fn reaparecer(d: &WebviewWindow) {
 /// O último `reaparecer` do laço (monotônico): no máximo um por minuto (re-revisão, R3).
 static REAPARECEU: AtomicU64 = AtomicU64::new(0);
 
+/// O laço grava se o dock continua fora da escolha. Ao desligar, um movimento do Windows marcado no
+/// meio do ciclo não se perde (spec 030, revisão final): o ciclo tira o `VOLTA_DO_WINDOWS` antes de
+/// ler o lugar e a escolha (o `escolha_agora` espera a trava do núcleo), e o `dock_mexeu` grava o
+/// `VOLTA` antes do `FORA`. Uma marca que chega depois de o ciclo tirar o `VOLTA` (e que o
+/// `store(false)` apagaria) deixa o `FORA` ligado, e o próximo ciclo devolve o dock. Não vira laço:
+/// o próximo ciclo tira o `VOLTA` de novo, e só um movimento novo do Windows o liga.
+fn marcar_fora(fora: bool) {
+    FORA_DA_ESCOLHA.store(fora, Ordering::SeqCst);
+    if !fora && VOLTA_DO_WINDOWS.load(Ordering::SeqCst) {
+        FORA_DA_ESCOLHA.store(true, Ordering::SeqCst);
+    }
+}
+
 /// A cada ciclo do laço (5 s), sem a trava do núcleo: com o dock que deve estar à vista,
 /// - restaura o minimizado e traz o oculto para a área de trabalho de agora (US 006.2);
-/// - com a troca dos monitores ou o PC acordando, volta para a escolha (US 006.4);
+/// - com a troca dos monitores ou o PC acordando, volta para a escolha (US 006.4); depois de um
+///   movimento do Windows também, com o freio (spec 030);
 /// - reafirma o "sempre por cima" (US 006.1);
 /// - manda o sinal de vida e recarrega a página calada (US 006.2);
 /// - grava no log o que mudou (US 006.5).
@@ -1539,19 +1677,29 @@ pub fn cuidar_do_dock(app: &AppHandle) {
             }
         }
         if !minimizado && lugar::tentar_a_escolha(FORA_DA_ESCOLHA.load(Ordering::SeqCst), mudaram, acordou) {
+            // a volta por um movimento do Windows diz o motivo e conta no freio; a dos monitores e a
+            // do PC que acordou continuam como antes (spec 030). A marca sai antes de ler o lugar: a
+            // que chegar depois fica para o próximo ciclo (o `marcar_fora`)
+            let pelo_windows = lugar::volta_pelo_windows(VOLTA_DO_WINDOWS.swap(false, Ordering::SeqCst), mudaram, acordou);
             match recolocar_na_escolha(app, &d, &ms) {
                 // sem o monitor dela: tenta de novo no próximo ciclo
                 Volta::SemMonitor => {}
-                Volta::SemEscolha | Volta::JaLa => FORA_DA_ESCOLHA.store(false, Ordering::SeqCst),
+                Volta::SemEscolha | Volta::JaLa => marcar_fora(false),
                 Volta::Movido(r) => {
-                    FORA_DA_ESCOLHA.store(false, Ordering::SeqCst);
-                    anotar("recolocado na escolha", Some(r));
+                    marcar_fora(false);
+                    if pelo_windows {
+                        travar(&FREIO).voltou(monotonico());
+                        anotar("recolocado na escolha (o Windows o tinha movido)", Some(r));
+                    } else {
+                        anotar("recolocado na escolha", Some(r));
+                    }
                 }
             }
         }
         // quase fora da tela: para dentro do monitor mais perto. Uma lasca à vista foi a pessoa (o
-        // lugar trazido para dentro vira a escolha); sem encostar em monitor nenhum, o monitor dele
-        // sumiu (a escolha fica, e ele volta quando o monitor voltar; re-revisão, R2)
+        // lugar trazido para dentro vira a escolha), a não ser que o Windows tenha movido o dock por
+        // último (spec 030); sem encostar em monitor nenhum, o monitor dele sumiu (a escolha fica, e
+        // ele volta quando o monitor voltar; re-revisão, R2)
         if !minimizado {
             if let Some(r) = ret_de(&d) {
                 if let Some((x, y)) = lugar::de_volta_a_tela(r, &ms) {
@@ -1560,14 +1708,19 @@ pub fn cuidar_do_dock(app: &AppHandle) {
                     if por_dock(&d, novo, false, d.scale_factor().ok()) {
                         pedir_medida(app);
                     }
-                    if lasca {
-                        FORA_DA_ESCOLHA.store(false, Ordering::SeqCst);
+                    if lugar::lasca_vira_escolha(lasca, ULTIMO_DO_WINDOWS.load(Ordering::SeqCst)) {
+                        marcar_fora(false);
                         if let Some(e) = app.try_state::<Estado>() {
                             let _ = trava(&e).guardar_escolha_dock(x, y, r.w, r.h, None, false);
                         }
                         anotar("só uma lasca à vista: para dentro da tela (vira a escolha)", Some(novo));
+                    } else if lasca {
+                        // sem gravar nada, e o `FORA_DA_ESCOLHA` fica como o movimento do Windows o
+                        // deixou (como no ramo de baixo, mas respeitando o freio: parado, o dock
+                        // fica onde o Windows o pôs, só que à vista)
+                        anotar("só uma lasca à vista depois do Windows: para dentro da tela", Some(novo));
                     } else {
-                        FORA_DA_ESCOLHA.store(escolha_agora(app, (r.w, r.h)).is_some(), Ordering::SeqCst);
+                        marcar_fora(escolha_agora(app, (r.w, r.h)).is_some());
                         anotar("fora dos monitores: de volta à tela", Some(novo));
                     }
                 }
@@ -1665,8 +1818,11 @@ pub fn trazer_dock(app: &AppHandle) {
         ModoDock::SoPerguntas => PedidoDock::MostrarAgora { desde: agora_ms(), mouse_em_cima: false, clicou_fora: false },
     };
     let Some(d) = dock(app) else { return };
-    // o resgate é a escolha agora: um arrastar velho não a desfaz (revisão, M6)
+    // o resgate é a escolha agora: um arrastar velho não a desfaz (revisão, M6). É um gesto da
+    // pessoa, como o arrastar: o freio solta, e uma volta pendente do Windows não o desfaz nem conta
+    // no freio depois (spec 030, revisão final)
     *travar(&ESCOLHA_PENDENTE) = None;
+    a_pessoa_escolheu();
     FORA_DA_ESCOLHA.store(false, Ordering::SeqCst);
     let ms = monitores(app);
     let mouse = cursor();
@@ -2286,6 +2442,130 @@ mod testes {
         assert!(EXPANDIDO_MIN.0 <= EXPANDIDO_PADRAO.0 && EXPANDIDO_MIN.1 <= EXPANDIDO_PADRAO.1);
     }
 
+    /// Spec 030 (US 030.1): o mínimo e o tamanho de abertura do expandido crescem com o tamanho do
+    /// dock (o Normal é o de hoje); o tamanho escolhido arrastando vale se não for menor que o
+    /// mínimo novo.
+    #[test]
+    fn expandido_cresce_com_o_tamanho_do_dock() {
+        use nucleo::config::{DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR};
+        assert_eq!((expandido_min(1.0), expandido_padrao(1.0)), (EXPANDIDO_MIN, EXPANDIDO_PADRAO));
+        assert_eq!((expandido_min(1.125), expandido_padrao(1.125)), ((382.5, 292.5), (405.0, 506.25)));
+        assert_eq!((expandido_min(1.25), expandido_padrao(1.25)), ((425.0, 325.0), (450.0, 562.5)));
+        let maior = |c: ConfigApp| ConfigApp { dock_tamanho: DOCK_TAMANHO_MAIOR.into(), ..c };
+        // sem nada salvo: o padrão do tamanho, na escala
+        assert_eq!(tamanho_expandido(&maior(ConfigApp::default()), 1.0), (450, 563));
+        assert_eq!(tamanho_expandido(&maior(ConfigApp::default()), 1.5), (675, 844));
+        let grande = ConfigApp { dock_tamanho: DOCK_TAMANHO_GRANDE.into(), ..ConfigApp::default() };
+        assert_eq!(tamanho_expandido(&grande, 1.0), (405, 506));
+        // o salvo arrastando: vale se cabe no mínimo do tamanho; mais estreito, a largura do padrão;
+        // a altura, no mínimo a do mínimo
+        let logico = |w: f64, h: f64| maior(ConfigApp { dock_larg_l: Some(w), dock_alt_l: Some(h), ..ConfigApp::default() });
+        assert_eq!(tamanho_expandido(&logico(500.0, 600.0), 1.0), (500, 600));
+        assert_eq!(tamanho_expandido(&logico(345.0, 500.0), 1.0), (450, 500), "cabia no Normal, não no Maior");
+        assert_eq!(tamanho_expandido(&logico(430.0, 300.0), 1.0), (430, 325));
+        // o padrão de antes da spec 018 gravado (320×420) abre no padrão do tamanho
+        assert_eq!(tamanho_expandido(&logico(320.0, 420.0), 1.0), (450, 563));
+        // o físico de antes que já cabe fica físico
+        let antes = maior(ConfigApp { dock_larg: Some(700), dock_alt: Some(800), ..ConfigApp::default() });
+        assert_eq!(tamanho_expandido(&antes, 1.5), (700, 800));
+        // a abertura do expandido no Maior, na escala do monitor (125%)
+        let r = abertura(&maior(ConfigApp { dock_expandido: true, ..ConfigApp::default() }), &[mon(0, 1.25, true)]).0;
+        assert_eq!((r.w, r.h), (563, 703));
+    }
+
+    /// Spec 030 (revisão final, Minor 3): o tamanho trocado com o expandido aberto, fora do padrão
+    /// do tamanho de antes, segue a regra da reabertura: mais estreito que o mínimo novo, a largura
+    /// do padrão novo; mais baixo, a altura do mínimo; o resto fica. Ao vivo e na reabertura, o
+    /// mesmo tamanho (antes, ao vivo, a largura ia só até o mínimo: 425 no Maior, e 450 ao reabrir).
+    #[test]
+    fn expandido_aberto_e_reaberto_pela_mesma_regra() {
+        use nucleo::config::{DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR, DOCK_TAMANHO_NORMAL};
+        let reaberto = |(w, h): (f64, f64), tamanho: &str, escala: f64| {
+            let cfg = ConfigApp { dock_larg_l: Some(w), dock_alt_l: Some(h), dock_tamanho: tamanho.into(), ..ConfigApp::default() };
+            tamanho_expandido(&cfg, escala)
+        };
+        // o Normal redimensionado só na altura (360×600) e o tamanho trocado para o Maior
+        assert_eq!(expandido_ao_trocar_tamanho((360, 600), 1.0, 1.0, 1.25), (450, 600), "ao vivo");
+        assert_eq!(reaberto((360.0, 600.0), DOCK_TAMANHO_MAIOR, 1.0), (450, 600), "na reabertura");
+        assert_eq!(expandido_ao_trocar_tamanho((540, 900), 1.5, 1.0, 1.25), (675, 900), "ao vivo, a 150%");
+        assert_eq!(reaberto((360.0, 600.0), DOCK_TAMANHO_MAIOR, 1.5), (675, 900), "na reabertura, a 150%");
+        // (o tamanho lógico, o de antes, o novo, o que fica): ao vivo e na reabertura, o mesmo
+        let casos = [
+            ((345.0, 300.0), DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_MAIOR, (450.0, 325.0)),
+            ((340.0, 260.0), DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_GRANDE, (405.0, 292.5)),
+            ((430.0, 300.0), DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR, (430.0, 325.0)),
+            ((600.0, 700.0), DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_MAIOR, (600.0, 700.0)),
+            ((500.0, 600.0), DOCK_TAMANHO_MAIOR, DOCK_TAMANHO_NORMAL, (500.0, 600.0)),
+        ];
+        for (logico, antes, novo, fica) in casos {
+            for escala in [1.0, 1.25, 1.5] {
+                let vivo = expandido_ao_trocar_tamanho(fisico(logico, escala), escala, fator_do_dock(antes), fator_do_dock(novo));
+                assert_eq!(vivo, fisico(fica, escala), "ao vivo: {logico:?} de {antes} para {novo} a {escala}");
+                assert_eq!(reaberto(logico, novo, escala), vivo, "na reabertura: {logico:?} no {novo} a {escala}");
+            }
+        }
+    }
+
+    /// Spec 030 (rodada de correção 1): o tamanho gravado no padrão de um tamanho do dock (o Normal,
+    /// o Grande ou o Maior; o arrasto grava o tamanho mesmo sem a pessoa redimensionar) não é
+    /// escolha: abre no padrão do tamanho atual, com a folga do arredondamento da janela (o 562,5
+    /// do Maior vira 563 a 100%, o 506,25 do Grande, 506). Um tamanho escolhido fica nos três.
+    #[test]
+    fn expandido_no_padrao_de_um_tamanho_abre_no_padrao_do_atual() {
+        use nucleo::config::{DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR, DOCK_TAMANHO_NORMAL};
+        let logico = |w: f64, h: f64, tamanho: &str| ConfigApp { dock_larg_l: Some(w), dock_alt_l: Some(h), dock_tamanho: tamanho.into(), ..ConfigApp::default() };
+        // o padrão do Normal gravado: no Maior e no Grande, o padrão deles (e não 450×450)
+        assert_eq!(tamanho_expandido(&logico(360.0, 450.0, DOCK_TAMANHO_MAIOR), 1.0), (450, 563));
+        assert_eq!(tamanho_expandido(&logico(360.0, 450.0, DOCK_TAMANHO_GRANDE), 1.0), (405, 506));
+        assert_eq!(tamanho_expandido(&logico(360.0, 450.0, DOCK_TAMANHO_MAIOR), 1.5), (675, 844));
+        assert_eq!(tamanho_expandido(&logico(360.0, 450.0, DOCK_TAMANHO_NORMAL), 1.0), (360, 450));
+        // o padrão do Maior gravado a 100% (450×563), a 125% (563×703 físicos) e o do Grande a 150%
+        // (608×759 físicos): de volta ao Normal, o padrão do Normal
+        assert_eq!(tamanho_expandido(&logico(450.0, 563.0, DOCK_TAMANHO_NORMAL), 1.0), (360, 450));
+        assert_eq!(tamanho_expandido(&logico(563.0 / 1.25, 703.0 / 1.25, DOCK_TAMANHO_NORMAL), 1.25), (450, 563));
+        assert_eq!(tamanho_expandido(&logico(608.0 / 1.5, 759.0 / 1.5, DOCK_TAMANHO_NORMAL), 1.5), (540, 675));
+        assert_eq!(tamanho_expandido(&logico(405.0, 506.0, DOCK_TAMANHO_MAIOR), 1.0), (450, 563));
+        assert_eq!(tamanho_expandido(&logico(450.0, 563.0, DOCK_TAMANHO_MAIOR), 1.0), (450, 563));
+        // a escolha de verdade fica nos três tamanhos (e a que só bate numa medida também)
+        for tamanho in [DOCK_TAMANHO_NORMAL, DOCK_TAMANHO_GRANDE, DOCK_TAMANHO_MAIOR] {
+            assert_eq!(tamanho_expandido(&logico(500.0, 600.0, tamanho), 1.0), (500, 600), "{tamanho}");
+            assert_eq!(tamanho_expandido(&logico(450.0, 600.0, tamanho), 1.0), (450, 600), "{tamanho}");
+        }
+        assert_eq!(tamanho_expandido(&logico(452.0, 563.0, DOCK_TAMANHO_NORMAL), 1.0), (452, 563), "perto, mas não no padrão");
+    }
+
+    /// Spec 030 (rodada de correção 1): o tamanho trocado com o expandido aberto. No padrão do
+    /// tamanho de antes (não foi escolha), vai ao padrão do novo, crescendo ou encolhendo; fora
+    /// dele, a regra da reabertura (revisão final: a largura menor que o mínimo novo vai à do padrão
+    /// novo, e não só ao mínimo).
+    #[test]
+    fn expandido_aberto_ao_trocar_o_tamanho() {
+        // no padrão do de antes: o padrão do novo (o mesmo da próxima abertura, sem pulo)
+        assert_eq!(expandido_ao_trocar_tamanho((360, 450), 1.0, 1.0, 1.25), (450, 563));
+        assert_eq!(expandido_ao_trocar_tamanho((540, 675), 1.5, 1.0, 1.25), (675, 844));
+        assert_eq!(expandido_ao_trocar_tamanho((405, 506), 1.0, 1.125, 1.25), (450, 563));
+        assert_eq!(expandido_ao_trocar_tamanho((450, 563), 1.0, 1.25, 1.0), (360, 450), "encolhe de volta ao Normal");
+        assert_eq!(expandido_ao_trocar_tamanho((563, 703), 1.25, 1.25, 1.125), (506, 633));
+        // fora do padrão do de antes: a largura menor que o mínimo novo, a do padrão novo; a altura,
+        // no mínimo novo; o que cabe fica
+        assert_eq!(expandido_ao_trocar_tamanho((345, 300), 1.0, 1.0, 1.25), (450, 325));
+        assert_eq!(expandido_ao_trocar_tamanho((600, 700), 1.0, 1.0, 1.25), (600, 700));
+        assert_eq!(expandido_ao_trocar_tamanho((600, 700), 1.0, 1.25, 1.0), (600, 700), "a escolha não encolhe");
+        assert_eq!(expandido_ao_trocar_tamanho((360, 450), 1.0, 1.25, 1.0), (360, 450), "o padrão de outro tamanho, não o de antes");
+    }
+
+    /// Spec 030: o aviso do dock leva o tamanho do dock até a página do aviso; o de antes, sem ele,
+    /// ainda chega.
+    #[test]
+    fn aviso_do_dock_leva_o_tamanho() {
+        let a: AvisoDoDock =
+            serde_json::from_str(r#"{"id":1,"texto":"x","botao":null,"ms":4000,"tema":"escuro","lang":"pt-BR","tamanho":"maior"}"#).unwrap();
+        assert_eq!(a.tamanho.as_deref(), Some("maior"));
+        assert_eq!(serde_json::to_value(&a).unwrap()["tamanho"], "maior");
+        let sem: AvisoDoDock = serde_json::from_str(r#"{"id":1,"texto":"x","botao":null,"ms":4000,"tema":null}"#).unwrap();
+        assert_eq!(sem.tamanho, None);
+    }
+
     #[test]
     fn pedido_vence_so_se_ninguem_respondeu() {
         static P: Pedido = Pedido::novo();
@@ -2298,5 +2578,77 @@ mod testes {
         assert!(!P.vencer(id), "um pedido mais novo vale");
         assert!(P.vencer(outro));
         assert!(!P.aberto());
+    }
+
+    /// Os testes que mexem nas marcas do dock (estáticos do processo) não rodam juntos.
+    static MARCAS: Mutex<()> = Mutex::new(());
+
+    /// Spec 030 (revisão final, Minor 1 da parte A): um movimento do Windows marcado depois de o
+    /// ciclo tirar o `VOLTA_DO_WINDOWS` (o laço lendo a escolha com a trava do núcleo) não se perde
+    /// quando o ciclo desliga o `FORA_DA_ESCOLHA`: o próximo ciclo devolve o dock e tira a marca, e
+    /// sem marca nova o `FORA` fica desligado (nada de volta a cada 5 s).
+    #[test]
+    fn o_laco_nao_apaga_a_marca_do_windows() {
+        let _m = travar(&MARCAS);
+        let (fora, volta) = (&FORA_DA_ESCOLHA, &VOLTA_DO_WINDOWS);
+        // a ordem do `movido_pelo_windows`: o motivo antes do `FORA`
+        let windows_moveu = || {
+            volta.store(true, Ordering::SeqCst);
+            fora.store(true, Ordering::SeqCst);
+        };
+        // um ciclo com o dock fora da escolha, sem marca do Windows
+        fora.store(true, Ordering::SeqCst);
+        volta.store(false, Ordering::SeqCst);
+        assert!(!volta.swap(false, Ordering::SeqCst), "a volta deste ciclo não é do Windows");
+        // o Windows move o dock enquanto o laço lê a escolha; o ciclo acaba (`JaLa`, `SemEscolha` ou `Movido`)
+        windows_moveu();
+        marcar_fora(false);
+        assert!(fora.load(Ordering::SeqCst), "a marca fica para o próximo ciclo");
+        // o próximo ciclo: a volta é do Windows, e a marca sai junto com o `FORA`
+        assert!(volta.swap(false, Ordering::SeqCst));
+        marcar_fora(false);
+        assert!(!fora.load(Ordering::SeqCst) && !volta.load(Ordering::SeqCst), "sem marca nova, o FORA fica desligado");
+        // o "fora dos monitores" com a escolha gravada: ligado, como antes
+        marcar_fora(true);
+        assert!(fora.load(Ordering::SeqCst));
+        fora.store(false, Ordering::SeqCst);
+    }
+
+    /// Spec 030 (revisão final, Minor 4 da parte A): o arrastar e o "Trazer o dock para cá" são
+    /// gestos da pessoa (`a_pessoa_escolheu`): o freio solta, e as marcas do Windows saem (uma volta
+    /// pendente não desfaz o lugar novo nem conta no freio depois).
+    #[test]
+    fn a_pessoa_escolhendo_solta_o_freio_e_tira_as_marcas_do_windows() {
+        let _m = travar(&MARCAS);
+        // o freio parado: três voltas em menos de 10 min
+        for t in [0, 1_000, 2_000] {
+            travar(&FREIO).voltou(t);
+        }
+        assert_eq!(travar(&FREIO).o_windows_moveu(3_000), lugar::DepoisDoWindows::Fica { anotar: true });
+        ULTIMO_DO_WINDOWS.store(true, Ordering::SeqCst);
+        VOLTA_DO_WINDOWS.store(true, Ordering::SeqCst);
+        assert!(a_pessoa_escolheu(), "havia uma volta pendente do Windows");
+        assert!(!ULTIMO_DO_WINDOWS.load(Ordering::SeqCst) && !VOLTA_DO_WINDOWS.load(Ordering::SeqCst));
+        assert_eq!(travar(&FREIO).o_windows_moveu(4_000), lugar::DepoisDoWindows::Devolver, "o freio soltou");
+        assert!(!a_pessoa_escolheu(), "nada pendente");
+    }
+
+    /// Spec 030 (revisão final): no laço, o `FORA_DA_ESCOLHA` só se desliga pelo `marcar_fora`, e o
+    /// arrastar e o "Trazer o dock para cá" passam pelo `a_pessoa_escolheu`.
+    #[test]
+    fn as_marcas_do_windows_na_fonte() {
+        use crate::testes::junto;
+        let f = include_str!("janelas.rs").replace("\r\n", "\n");
+        let corpo = |de: &str| {
+            let i = f.find(de).unwrap_or_else(|| panic!("sem {de}"));
+            junto(&f[i..i + f[i..].find("\n}\n").unwrap()])
+        };
+        let laco = corpo("pub fn cuidar_do_dock(");
+        assert!(!laco.contains("FORA_DA_ESCOLHA.store(false"), "o laço desliga o FORA só pelo marcar_fora");
+        assert!(!laco.contains("FORA_DA_ESCOLHA.store(escolha_agora"));
+        assert!(laco.contains(&junto("Volta::SemEscolha | Volta::JaLa => marcar_fora(false),")));
+        assert!(laco.contains(&junto("marcar_fora(escolha_agora(app, (r.w, r.h)).is_some());")));
+        assert!(corpo("pub fn dock_mexeu(").contains(&junto("if a_pessoa_escolheu() {")));
+        assert!(corpo("pub fn trazer_dock(").contains(&junto("a_pessoa_escolheu();")));
     }
 }

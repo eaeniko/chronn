@@ -1,6 +1,9 @@
 /* Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE. */
 /* A janela dos avisos do dock (rodada 15): só a faixa, do tamanho dela, sem fundo em volta. */
 html, body { margin: 0; background: transparent; overflow: hidden; }
+/* o tamanho do dock (spec 030): o aviso cresce com ele (tudo em rem) */
+html[data-tamanho="grande"] { font-size: 112.5%; }
+html[data-tamanho="maior"] { font-size: 125%; }
 body { font-family: var(--fonte); -webkit-font-smoothing: antialiased; user-select: none; }
 #aviso { display: inline-block; }
 .faixa {

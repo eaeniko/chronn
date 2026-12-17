@@ -362,22 +362,31 @@ const PT = {
     ({ manual: 'você deu ▶', claude: 'Claude trabalhando', leitura: 'você lendo', janela: 'janela em uso', reuniao: 'reunião' })[k] ?? String(k ?? ''),
   agora: 'agora',
   fora: {
+    // spec 030: o que roda e ficou de fora do recolhido também conta
+    rodando: (n) => `+${n} rodando`,
     pausado: (n) => `+${n} pausado`,
     esperando: (n) => `+${n} esperando`,
     segundoPlano: (n) => `+${n} segundo plano`,
+    dicaRodando: (n) => `${n} rodando`,
     dicaPausado: (n) => `${n} pausado`,
     dicaEsperando: (n) => `${n} esperando você`,
     dicaSegundoPlano: (n) => `${n} em segundo plano`,
     dica: (partes) => `Mais ${partes.join(' e ')}: veja no dock expandido`,
   },
   dicaLembretePausado: (nome) => `${nome}: pausado. ▶ para retomar.`,
-  dicaLembreteSegundoPlano: (nome) =>
-    `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ▶ para ligar o timer, ou ■ para encerrar.`,
+  /** Sem o ■ no dock (spec 030), esta dica e a `dicaLembreteEsperando` não falam dele. */
+  dicaLembreteSegundoPlano: (nome, comEncerrar = true) =>
+    comEncerrar
+      ? `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ▶ para ligar o timer, ou ■ para encerrar.`
+      : `${nome}: uma tarefa em segundo plano ainda roda; o Claude continua quando ela terminar. ▶ para ligar o timer.`,
   /** Spec 035: a dica da etiqueta "tarefa rodando" (até o teto da tarefa, ou até o turno que ela acordou). */
   dicaTarefa: (desde, ate) =>
     `Uma tarefa do Claude em segundo plano segue rodando desde ${desde}. Conta até ela terminar, no máximo até ${ate}.`,
   dicaTarefaAcabou: (desde) => `Uma tarefa do Claude em segundo plano rodou desde ${desde}. Conta até o Claude responder a ela.`,
-  dicaLembreteEsperando: (nome) => `${nome}: uma sessão do Claude espera sua resposta. Responda na sessão, ▶ para ligar o timer, ou ■ para encerrar.`,
+  dicaLembreteEsperando: (nome, comEncerrar = true) =>
+    comEncerrar
+      ? `${nome}: uma sessão do Claude espera sua resposta. Responda na sessão, ▶ para ligar o timer, ou ■ para encerrar.`
+      : `${nome}: uma sessão do Claude espera sua resposta. Responda na sessão ou ▶ para ligar o timer.`,
   // ---- cartoes.js e foco.js ----
   destinoCard: (r) => `card: ${r}`,
   destinoCardPadrao: (r) => `card padrão: ${r}`,
@@ -571,6 +580,18 @@ const PT = {
   dockSituacao: 'Mostrar o que cada timer está fazendo no dock',
   dockSituacaoDica: 'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você.',
   dockSituacaoDicaMais: 'Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
+  // ---- Ajustes → Dock: o tamanho, os timers no recolhido e o ■ (spec 030) ----
+  dockTamanhoRotulo: 'Tamanho do dock',
+  dockTamanhoOps: [
+    ['normal', 'Normal'],
+    ['grande', 'Grande'],
+    ['maior', 'Maior'],
+  ],
+  dockTamanhoDica: 'O dock inteiro, recolhido e expandido, e os avisos dele.',
+  dockMaxRotulo: 'Timers no dock recolhido',
+  dockMaxDica: 'Os que rodam vêm primeiro. O resto aparece como “+1 rodando”, “+1 esperando” e fica no dock expandido.',
+  dockEncerrar: 'Mostrar o ■ (encerrar) no dock',
+  dockEncerrarDica: 'Desligado, o lembrete sai do dock recolhido no tempo dos “Lembretes no dock”, e o ■ continua no app.',
   // ---- Ajustes → Dock: o espaço no dock recolhido (rodada 24) ----
   dockEspacoRotulo: 'Espaço no dock recolhido',
   dockEspacoOps: [
@@ -1368,20 +1389,27 @@ const EN = {
     ({ manual: 'you pressed ▶', claude: 'Claude working', leitura: 'you reading', janela: 'window in use', reuniao: 'meeting' })[k] ?? String(k ?? ''),
   agora: 'now',
   fora: {
+    rodando: (n) => `+${n} running`,
     pausado: (n) => `+${n} paused`,
     esperando: (n) => `+${n} waiting`,
     segundoPlano: (n) => `+${n} background`,
+    dicaRodando: (n) => `${n} running`,
     dicaPausado: (n) => `${n} paused`,
     dicaEsperando: (n) => `${n} waiting for you`,
     dicaSegundoPlano: (n) => `${n} in the background`,
     dica: (partes) => `Also ${partes.join(' and ')}: see the expanded dock`,
   },
   dicaLembretePausado: (nome) => `${nome}: paused. ▶ to resume.`,
-  dicaLembreteSegundoPlano: (nome) =>
-    `${nome}: a background task is still running; Claude continues when it finishes. ▶ to start the timer, or ■ to end.`,
+  dicaLembreteSegundoPlano: (nome, comEncerrar = true) =>
+    comEncerrar
+      ? `${nome}: a background task is still running; Claude continues when it finishes. ▶ to start the timer, or ■ to end.`
+      : `${nome}: a background task is still running; Claude continues when it finishes. ▶ to start the timer.`,
   dicaTarefa: (desde, ate) => `A Claude background task has been running since ${desde}. It counts until it ends, at most until ${ate}.`,
   dicaTarefaAcabou: (desde) => `A Claude background task ran from ${desde}. It counts until Claude answers it.`,
-  dicaLembreteEsperando: (nome) => `${nome}: a Claude session is waiting for your answer. Reply in the session, ▶ to start the timer, or ■ to end.`,
+  dicaLembreteEsperando: (nome, comEncerrar = true) =>
+    comEncerrar
+      ? `${nome}: a Claude session is waiting for your answer. Reply in the session, ▶ to start the timer, or ■ to end.`
+      : `${nome}: a Claude session is waiting for your answer. Reply in the session, or ▶ to start the timer.`,
   // ---- cartoes.js and foco.js ----
   destinoCard: (r) => `Zoho card: ${r}`,
   destinoCardPadrao: (r) => `default Zoho card: ${r}`,
@@ -1570,6 +1598,18 @@ const EN = {
   dockSituacao: 'Show what each timer is doing on the dock',
   dockSituacaoDica: 'Claude working, you reading (or writing in the session) or waiting for you.',
   dockSituacaoDicaMais: 'A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
+  // ---- Settings → Dock: the size, the timers on the collapsed dock and ■ (spec 030) ----
+  dockTamanhoRotulo: 'Dock size',
+  dockTamanhoOps: [
+    ['normal', 'Normal'],
+    ['grande', 'Large'],
+    ['maior', 'Larger'],
+  ],
+  dockTamanhoDica: 'The whole dock, collapsed and expanded, and its notices.',
+  dockMaxRotulo: 'Timers on the collapsed dock',
+  dockMaxDica: 'Running timers come first. The rest show as “+1 running”, “+1 waiting” and stay on the expanded dock.',
+  dockEncerrar: 'Show ■ (end) on the dock',
+  dockEncerrarDica: 'When off, the reminder leaves the collapsed dock after the “Dock reminders” time, and ■ stays in the app.',
   // ---- Settings → Dock: the space on the collapsed dock (round 24) ----
   dockEspacoRotulo: 'Space on the collapsed dock',
   dockEspacoOps: [

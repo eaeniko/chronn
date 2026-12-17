@@ -238,7 +238,8 @@ test('spec 017: a paleta dos timers é a nova, sem o coral e longe dele (ΔE CIE
 
 test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
   const coral = /var\(--(sinal|sinal-cheio|agora)\)/;
-  // a lista exata: o "esperando você" (e o "+N esperando" do dock, e o número da aba do dock com
+  // a lista exata: o "esperando você" (e o "+N esperando" do dock, só a parte "esperando" do "+N"
+  // desde a spec 030, e o número da aba do dock com
   // algo esperando você, spec 038), a linha do agora (no Painel e na linha do tempo), o "agora" da
   // legenda e o sino da pergunta na janela (spec 025: a pergunta é a sua vez)
   const usos = TODAS.filter((r) => r.arquivo !== 'tema.css' && coral.test(r.corpo)).flatMap((r) => seletores(r.sel).map((s) => `${r.arquivo} ${s}`));
@@ -252,7 +253,7 @@ test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
     'app.css .why:has(> .lembrete.esperando)',
     'dock.css .ab-n.vez',
     'dock.css .dk .sit.esperando',
-    'dock.css .dmais',
+    'dock.css .dmais .vez',
     'dock.css .dx-r .sit.esperando',
     'dock.css .s-esperando',
   ]);

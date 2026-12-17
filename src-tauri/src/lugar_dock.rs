@@ -1,5 +1,5 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
-//! As contas puras do lugar do dock e da janela principal (specs 005 e 006), em pixels físicos,
+//! As contas puras do lugar do dock e da janela principal (specs 005, 006 e 030), em pixels físicos,
 //! testadas sem Tauri e sem Windows.
 //!
 //! - O monitor de uma janela é achado pela **tela inteira** (com a barra de tarefas), nunca só pela
@@ -366,6 +366,85 @@ pub fn linha_da_acao(hora: &str, acao: &str, ret: Option<Ret>) -> String {
 /// O log passa disto e vira o `.1` (um só).
 pub const LOG_MAX_BYTES: u64 = 256 * 1024;
 
+// ---- o dock que o Windows move sozinho (spec 030, US 030.3) ----
+
+/// A volta para a escolha neste ciclo é por um movimento do Windows? O `dock_mexeu` a marcou, e nem
+/// os monitores mudaram nem o PC acordou: essas voltas continuam como antes (o freio não as conta
+/// nem as para).
+pub fn volta_pelo_windows(marcada: bool, mudaram: bool, acordou: bool) -> bool {
+    marcada && !mudaram && !acordou
+}
+
+/// O dock com só uma lasca à vista vira a escolha? Só se o último movimento dele não foi do Windows:
+/// foi a pessoa que o empurrou para a borda (spec 005). Depois do Windows, ele só volta para dentro
+/// da tela (16/12: o Windows o pôs no pé do 2º monitor, e a lasca virou a escolha).
+pub fn lasca_vira_escolha(lasca: bool, ultimo_do_windows: bool) -> bool {
+    lasca && !ultimo_do_windows
+}
+
+/// Tantas voltas depois de movimentos do Windows…
+pub const FREIO_VOLTAS: usize = 3;
+/// …em menos que isto param o freio; e ele solta isto depois da última volta (10 min).
+pub const FREIO_MS: u64 = 600_000;
+
+/// O que fazer depois de um movimento do Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepoisDoWindows {
+    /// O dock volta para a escolha no próximo ciclo do laço.
+    Devolver,
+    /// O Windows insiste: o dock fica onde ele o pôs. `anotar`: a 1ª vez desta parada (a linha do
+    /// log sai uma vez só).
+    Fica { anotar: bool },
+}
+
+/// O freio das voltas depois de movimentos do Windows: o dock voltou 3 vezes em 10 min, e o Chronn
+/// para de devolvê-lo (não briga para sempre com quem o move) até a pessoa arrastar o dock ou
+/// passarem 10 min da última volta. As voltas por monitores que mudaram ou pelo PC que acordou não
+/// entram na conta.
+///
+/// As horas são de um relógio que só anda para a frente (como na `Vida`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Freio {
+    /// As últimas voltas, a mais velha primeiro.
+    voltas: [Option<u64>; FREIO_VOLTAS],
+    parado: bool,
+    /// A linha "o Windows insiste" já foi para o log nesta parada.
+    anotou: bool,
+}
+
+impl Freio {
+    pub const fn novo() -> Freio {
+        Freio { voltas: [None; FREIO_VOLTAS], parado: false, anotou: false }
+    }
+
+    /// O Windows moveu o dock: devolver para a escolha? Parado há 10 min da última volta, solta.
+    pub fn o_windows_moveu(&mut self, agora: u64) -> DepoisDoWindows {
+        if self.parado && self.voltas[FREIO_VOLTAS - 1].is_none_or(|u| agora.saturating_sub(u) >= FREIO_MS) {
+            *self = Freio::novo();
+        }
+        if !self.parado {
+            return DepoisDoWindows::Devolver;
+        }
+        let anotar = !self.anotou;
+        self.anotou = true;
+        DepoisDoWindows::Fica { anotar }
+    }
+
+    /// O dock voltou para a escolha por causa de um movimento do Windows.
+    pub fn voltou(&mut self, agora: u64) {
+        self.voltas.rotate_left(1);
+        self.voltas[FREIO_VOLTAS - 1] = Some(agora);
+        if self.voltas[0].is_some_and(|a| agora.saturating_sub(a) < FREIO_MS) {
+            self.parado = true;
+        }
+    }
+
+    /// A pessoa arrastou o dock: o freio solta, e a conta recomeça.
+    pub fn a_pessoa_arrastou(&mut self) {
+        *self = Freio::novo();
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -668,5 +747,94 @@ mod testes {
         );
         assert_eq!(linha_da_acao("h", "resgate", None), "h resgate");
         assert_eq!(linha_da_acao("h", "arrastado", Some(Ret { x: 1, y: 2, w: 3, h: 4 })), "h arrastado ret=1,2,3x4");
+    }
+
+    // ---- o dock que o Windows move sozinho (spec 030) ----
+
+    const T0: u64 = 1_000_000;
+    const MIN: u64 = 60_000;
+
+    /// O Windows move o dock e o Chronn o devolve, na hora `t`.
+    fn volta(f: &mut Freio, t: u64) {
+        assert_eq!(f.o_windows_moveu(t), DepoisDoWindows::Devolver, "em {t}");
+        f.voltou(t);
+    }
+
+    #[test]
+    fn tres_voltas_do_windows_em_10_min_param_o_freio() {
+        let mut f = Freio::novo();
+        volta(&mut f, T0);
+        volta(&mut f, T0 + 3 * MIN);
+        volta(&mut f, T0 + 10 * MIN - 1);
+        // a 4ª: o dock fica onde o Windows o pôs, e a linha do log sai uma vez só
+        assert_eq!(f.o_windows_moveu(T0 + 11 * MIN), DepoisDoWindows::Fica { anotar: true });
+        assert_eq!(f.o_windows_moveu(T0 + 12 * MIN), DepoisDoWindows::Fica { anotar: false });
+        // espalhadas (a 1ª e a 3ª a 10 min ou mais uma da outra): continua devolvendo
+        let mut f = Freio::novo();
+        volta(&mut f, T0);
+        volta(&mut f, T0 + 5 * MIN);
+        volta(&mut f, T0 + 10 * MIN);
+        volta(&mut f, T0 + 16 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 17 * MIN), DepoisDoWindows::Devolver);
+    }
+
+    #[test]
+    fn o_freio_solta_10_min_depois_da_ultima_volta() {
+        let mut f = Freio::novo();
+        volta(&mut f, T0);
+        volta(&mut f, T0 + MIN);
+        volta(&mut f, T0 + 2 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 5 * MIN), DepoisDoWindows::Fica { anotar: true });
+        assert_eq!(f.o_windows_moveu(T0 + 12 * MIN - 1), DepoisDoWindows::Fica { anotar: false });
+        assert_eq!(f.o_windows_moveu(T0 + 12 * MIN), DepoisDoWindows::Devolver);
+        // a conta recomeçou: duas voltas não param
+        f.voltou(T0 + 12 * MIN);
+        volta(&mut f, T0 + 13 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 14 * MIN), DepoisDoWindows::Devolver);
+        // a 3ª da conta nova para de novo, e a linha volta a sair, uma vez
+        f.voltou(T0 + 14 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 15 * MIN), DepoisDoWindows::Fica { anotar: true });
+    }
+
+    #[test]
+    fn o_arrastar_da_pessoa_solta_o_freio() {
+        let mut f = Freio::novo();
+        volta(&mut f, T0);
+        volta(&mut f, T0 + MIN);
+        volta(&mut f, T0 + 2 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 3 * MIN), DepoisDoWindows::Fica { anotar: true });
+        f.a_pessoa_arrastou();
+        assert_eq!(f.o_windows_moveu(T0 + 4 * MIN), DepoisDoWindows::Devolver, "dentro dos 10 min, mas a pessoa arrastou");
+        // a conta recomeçou: duas voltas não param
+        f.voltou(T0 + 4 * MIN);
+        volta(&mut f, T0 + 5 * MIN);
+        assert_eq!(f.o_windows_moveu(T0 + 6 * MIN), DepoisDoWindows::Devolver);
+    }
+
+    #[test]
+    fn a_volta_por_monitores_ou_por_acordar_nao_e_do_windows() {
+        assert!(volta_pelo_windows(true, false, false), "o Windows o moveu e nada mais mudou");
+        assert!(!volta_pelo_windows(true, true, false), "os monitores mudaram: a volta é deles, como antes");
+        assert!(!volta_pelo_windows(true, false, true), "o PC acordou: também");
+        assert!(!volta_pelo_windows(false, false, false), "a abertura caiu fora da escolha");
+        // só a volta do Windows conta no freio: duas dele e duas dos monitores em 10 min não param
+        let mut f = Freio::novo();
+        for (i, (mudaram, acordou)) in [(false, false), (true, false), (false, true), (false, false)].into_iter().enumerate() {
+            if volta_pelo_windows(true, mudaram, acordou) {
+                f.voltou(T0 + i as u64 * MIN);
+            }
+        }
+        assert_eq!(f.o_windows_moveu(T0 + 5 * MIN), DepoisDoWindows::Devolver);
+    }
+
+    #[test]
+    fn a_lasca_depois_do_windows_nao_vira_a_escolha() {
+        // 16/12: o Windows levou o dock do topo do 1º para o pé do 2º, com 20 px à vista
+        let lasca = so_uma_lasca(Ret { x: 3000, y: 1060, w: 300, h: 46 }, &dois());
+        assert!(lasca);
+        assert!(!lasca_vira_escolha(lasca, true), "o Windows o moveu por último: só para dentro da tela");
+        assert!(lasca_vira_escolha(lasca, false), "a pessoa o empurrou para a borda (spec 005)");
+        // sem lasca (o monitor dele sumiu), nunca
+        assert!(!lasca_vira_escolha(so_uma_lasca(Ret { x: 3000, y: 500, w: 300, h: 46 }, &[m1()]), false));
     }
 }

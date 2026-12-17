@@ -438,7 +438,7 @@ pub fn conta_esquecer(app: AppHandle, estado: State<'_, Estado>, conta: String) 
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn salvar_config(app: AppHandle, estado: State<'_, Estado>, config: ConfigApp) -> Result<Snapshot, String> {
-    let antes = trava(&estado).banco.config_app().map_err(texto)?.pastas_ignoradas;
+    let antes = trava(&estado).banco.config_app().map_err(texto)?;
     let snap = agir(&app, &estado, |n, agora| {
         n.salvar_config(&config, &fila::caminhos::hook_json(), agora)?;
         // "Zerar sozinho na virada" ligado agora: conta a partir do corte de hoje
@@ -446,8 +446,13 @@ pub fn salvar_config(app: AppHandle, estado: State<'_, Estado>, config: ConfigAp
         Ok(vec![])
     })?;
     // as pastas ignoradas mudaram: o hook.json das distros do WSL ligadas e rodando também (rodada 28)
-    if snap.config.pastas_ignoradas != antes {
+    if snap.config.pastas_ignoradas != antes.pastas_ignoradas {
         crate::wsl_app::regravar_hook_json_das_distros(snap.config.wsl_distros.clone(), snap.config.pastas_ignoradas.clone());
+    }
+    // o tamanho do dock mudou (spec 030): o expandido aberto vai ao padrão novo (se estava no do
+    // tamanho de antes) ou ao mínimo novo na hora (a página do dock segue o tamanho pelo estado novo)
+    if snap.config.dock_tamanho != antes.dock_tamanho {
+        janelas::trocar_tamanho_do_dock(&app, &snap.config, &antes.dock_tamanho);
     }
     Ok(snap)
 }

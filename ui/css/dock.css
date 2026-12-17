@@ -4,6 +4,10 @@
    conteúdo ao canto que o dock segura quando muda de tamanho. */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: transparent; }
+/* o tamanho do dock (Ajustes → Dock, spec 030): tudo é rem, e o dock inteiro cresce com o 1rem (a
+   única exceção da spec 018 ao font-size no html; o teste dela confere) */
+html[data-tamanho="grande"] { font-size: 112.5%; }
+html[data-tamanho="maior"] { font-size: 125%; }
 body {
   display: flex; justify-content: flex-start; align-items: flex-start; overflow: hidden;
   color: var(--tx); font: var(--f-14)/1.35 var(--fonte); -webkit-font-smoothing: antialiased; user-select: none;
@@ -46,18 +50,19 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 /* o D2 do mockup (spec 018, US 018.2): uma linha por timer, com 36 px de altura (a pílula fica
    com 50: o respiro de 6 px, --e-dock, em volta e a borda). O selo, o nome, o tempo e os botões */
 .dk { display: flex; align-items: center; gap: var(--e-2); min-height: 2.25rem; padding: 0 var(--e-1) 0 var(--e-dock); border-radius: var(--r-md); background: var(--pn); font-size: var(--f-14); }
-/* sem a situação (Ajustes → Dock), o ponto de sempre, sem ícone */
-.dk i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); flex-shrink: 0; }
+/* sem a situação (Ajustes → Dock), o ponto de sempre, sem ícone. As marcas pequenas do dock (o ponto
+   de 7 px, o anel de 3 px, os quadradinhos de 5 e 6 px) em rem, para crescer com o tamanho (spec 030) */
+.dk i { width: .4375rem; height: .4375rem; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 .1875rem color-mix(in srgb, var(--c) 30%, transparent); flex-shrink: 0; }
 /* o selo: o círculo na cor do timer (ou do espaço, no "Cor do espaço"), com o ícone do estado no tom
    do botão aceso (--c-sobre: o quase preto, ou o claro numa cor escura), e o anel de rodando */
 .dk i.selo {
   display: grid; place-items: center; width: 1.5rem; height: 1.5rem;
-  color: var(--c-sobre, var(--sobre-cor)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent);
+  color: var(--c-sobre, var(--sobre-cor)); box-shadow: 0 0 0 .1875rem color-mix(in srgb, var(--c) 30%, transparent);
 }
 .dk i.selo .ico { width: var(--ic-14); height: var(--ic-14); }
 .dk .nm { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* rodada 20: com 2 ou mais espaços, o ponto pequeno na cor do espaço do timer */
-.dk i.desp, .dx-r i.desp { width: 5px; height: 5px; border-radius: var(--r-xs); background: var(--e); box-shadow: none; margin-left: calc(-1 * var(--e-1)); flex-shrink: 0; }
+.dk i.desp, .dx-r i.desp { width: .3125rem; height: .3125rem; border-radius: var(--r-xs); background: var(--e); box-shadow: none; margin-left: calc(-1 * var(--e-1)); flex-shrink: 0; }
 /* o "Espaço em texto" (rodada 24): o nome do espaço numa linha pequena em cima do nome do timer,
    a única linha de cima que sobrou (o estado fica no selo; a coluna fixa de 7.5rem saiu) */
 .dk .tx { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
@@ -66,7 +71,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
    quadradinho na cor do espaço antes (spec 017: a cor como texto não passa no claro, D14) */
 .dk .sit .sesp { color: var(--tx2); font-weight: 600; }
 .dk .sit .sesp::before {
-  content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--e-1); border-radius: var(--r-xs);
+  content: ''; display: inline-block; width: .375rem; height: .375rem; margin-right: var(--e-1); border-radius: var(--r-xs);
   background: var(--e); vertical-align: 1px;
 }
 /* o único estado escrito no recolhido: "esperando você", ao lado do nome, no coral sobre o fundo
@@ -82,8 +87,10 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dk.parado .t { color: var(--mu); }
 /* o lembrete com o ▶ e o ■ lado a lado */
 .dk .bts { display: inline-flex; gap: var(--e-1); }
-/* "+N esperando": os outros que esperam você, no coral */
-.dmais { font-size: var(--f-12); color: var(--sinal); white-space: nowrap; padding: 0 2px; }
+/* o "+N" (spec 030): todo timer que ficou de fora ("+1 rodando · +1 esperando"), no tom neutro; só a
+   parte "esperando" (a sua vez) no coral */
+.dmais { font-size: var(--f-12); color: var(--tx2); white-space: nowrap; padding: 0 2px; }
+.dmais .vez { color: var(--sinal); }
 .dk .t { color: var(--tx); }
 .dk .p { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--btn); color: var(--tx2); }
 .dk .p:hover { background: var(--btn-h); }
@@ -98,7 +105,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 /* o número do total no tamanho dos tempos dos timers (14), como antes era igual a eles */
 .dtot b { color: var(--tx); font-weight: 600; font-size: var(--f-14); }
 /* spec 038: numa aba de espaço do dock, o quadradinho do espaço antes do "hoje" (o total é só dele) */
-.dtot .qd { display: inline-block; width: 6px; height: 6px; margin-right: var(--e-1); border-radius: var(--r-xs); background: var(--e); vertical-align: 1px; }
+.dtot .qd { display: inline-block; width: .375rem; height: .375rem; margin-right: var(--e-1); border-radius: var(--r-xs); background: var(--e); vertical-align: 1px; }
 /* depois do ■: "<timer> encerrado. Desfazer" no lugar do total, por 10 s */
 .dbt { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--tx2); background: var(--btn); font-size: var(--f-14); flex-shrink: 0; }
 .dbt:hover { background: var(--btn-h); color: var(--tx); }
@@ -163,7 +170,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .sn-ajuda b { color: var(--tx2); font-weight: 600; }
 /* a pergunta da conta nova (rodada 28): um botão por espaço, com o ponto na cor dele */
 .o button.cn-esp { display: flex; align-items: center; justify-content: center; gap: var(--e-2); font-weight: 600; }
-.o button.cn-esp i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.o button.cn-esp i { flex-shrink: 0; width: .5rem; height: .5rem; border-radius: 50%; background: var(--c); }
 .o button.cn-esp span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* no expandido, a mesma estrutura na largura dele (o fundo da pergunta já é o --pn2) */
 .dx-ask.sn { padding: var(--e-2) var(--e-3); }
@@ -209,7 +216,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
   display: inline-flex; align-items: center; gap: var(--e-1); min-height: 1.75rem; padding: 0 var(--e-2); flex-shrink: 0;
   font-size: var(--f-14); color: var(--mu); border-radius: var(--r-pill); border: 1px solid transparent; white-space: nowrap;
 }
-.dx-abas .aba i { width: 7px; height: 7px; border-radius: 50%; background: var(--e); }
+.dx-abas .aba i { width: .4375rem; height: .4375rem; border-radius: 50%; background: var(--e); }
 .dx-abas .aba:hover { color: var(--tx2); background: var(--btn); }
 .dx-abas .aba.on { color: var(--tx); background: var(--btn); border-color: color-mix(in srgb, var(--mu2) 70%, transparent); font-weight: 600; }
 /* o que roda (ou espera você) noutra aba: um número pequeno nela; no coral se algo espera você */
@@ -227,7 +234,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-rec { padding-bottom: var(--e-1); margin-bottom: var(--e-1); border-bottom: 1px solid var(--ln); }
 .dx-g { font-size: var(--f-12); color: var(--mu); margin: var(--e-2) 2px var(--e-1); text-transform: uppercase; letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-r { display: flex; align-items: center; gap: var(--e-2); padding: var(--e-1) var(--e-1) var(--e-1) var(--e-2); border-radius: var(--r-md); font-size: var(--f-14); color: var(--tx2); }
-.dx-r i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+.dx-r i { width: .4375rem; height: .4375rem; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .dx-r .nm { min-width: 3.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* situação por extenso: no máximo quase metade da linha; nome e etiqueta cortam com reticências,
    a etiqueta primeiro (spec 018: com os botões de 28 px, o nome não some numa janela estreita), e
@@ -242,7 +249,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-r .sit.esperando { --s: var(--sinal); font-weight: 600; }
 .dx-r .sit.pausado { --s: var(--tx3); }
 .dx-r.on { background: var(--pn); color: var(--tx); }
-.dx-r.on i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
+.dx-r.on i { box-shadow: 0 0 0 .1875rem color-mix(in srgb, var(--c) 30%, transparent); }
 .dx-r .t { margin-left: auto; font-size: var(--f-14); color: var(--mu); }
 .dx-r.on .t { color: var(--tx); }
 .dx-r .p { width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; background: var(--btn); color: var(--tx2); flex-shrink: 0; }
@@ -296,11 +303,11 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
    fica no 👥 aceso) */
 .dx-r .sit.reuniao, .dx-r .sit.reuniao_claude { font-weight: 600; }
 /* expandido: a sublinha com o tempo de cada atividade, embaixo da linha do timer */
-/* recuada até o nome: o padding da linha, o ponto de 7 px e o gap */
-.dx-at { display: flex; flex-wrap: wrap; gap: 0 var(--e-2); margin: -3px 0 3px; padding-left: calc(2 * var(--e-2) + 7px); font-size: var(--f-12); color: var(--mu); }
+/* recuada até o nome: o padding da linha, o ponto (7 px no Normal) e o gap */
+.dx-at { display: flex; flex-wrap: wrap; gap: 0 var(--e-2); margin: -3px 0 3px; padding-left: calc(2 * var(--e-2) + .4375rem); font-size: var(--f-12); color: var(--mu); }
 .dx-at:empty { display: none; }
 .dx-at span { display: inline-flex; align-items: center; gap: var(--e-1); white-space: nowrap; }
-.dx-at i { width: 7px; height: 3px; border-radius: var(--r-xs); background: var(--a); }
+.dx-at i { width: .4375rem; height: .1875rem; border-radius: var(--r-xs); background: var(--a); }
 .dx-at em { font-style: normal; color: var(--mu); }
 /* rodada 13: o "segundo plano" (a sessão terminou o turno com uma tarefa ainda rodando) */
 .dx-r .sit.segundo_plano { --s: var(--tx3); font-style: italic; }

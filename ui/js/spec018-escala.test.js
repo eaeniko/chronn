@@ -54,6 +54,17 @@ const DECLARACOES = Object.entries(CSS).flatMap(([arquivo, css]) =>
 );
 const onde = (d) => `${d.arquivo}: ${d.sel} { ${d.prop}: ${d.valor} }`;
 
+/**
+ * A única exceção ao font-size fora dos tokens e no html (spec 030): o tamanho do dock, só no
+ * `html[data-tamanho="grande"]` e no `html[data-tamanho="maior"]`, só em %, e só no dock.css e no
+ * aviso.css. Tudo é rem, e o dock inteiro (e o aviso dele) cresce com o 1rem.
+ */
+const eTamanhoDoDock = (d) =>
+  d.prop === 'font-size' &&
+  ['dock.css', 'aviso.css'].includes(d.arquivo) &&
+  /^html\[data-tamanho="(grande|maior)"\]$/.test(d.sel) &&
+  /^\d+(\.\d+)?%$/.test(d.valor);
+
 // ---- os tokens do tema.css (no bloco comum, o :root sozinho) ----
 
 const COMUM = regras(CSS['tema.css']).filter((r) => r.sel === ':root');
@@ -111,7 +122,7 @@ test('spec 018: nenhum font-size nem atalho font: em px, em CSS nenhum', () => {
 test('spec 018: todo font-size é um token --f-* que existe (ou inherit), sem exceções', () => {
   for (const d of DECLARACOES.filter((x) => x.prop === 'font-size')) {
     const v = d.valor.replace(/\s*!important$/, '');
-    if (v === 'inherit') continue;
+    if (v === 'inherit' || eTamanhoDoDock(d)) continue;
     const m = /^var\((--f-[\w-]+)\)$/.exec(v);
     assert.ok(m, `${onde(d)}: o tamanho é um token --f-*`);
     assert.ok(TOKENS[m[1]], `${onde(d)}: o token ${m[1]} existe no tema.css`);
@@ -126,9 +137,36 @@ test('spec 018: todo font-size é um token --f-* que existe (ou inherit), sem ex
 });
 
 test('spec 018: nem o html nem o :root mudam o tamanho da fonte (o 1rem é o do navegador)', () => {
+  const noHtml = (d) => seletores(d.sel).some((s) => /^(html|:root)(\[[^\]]*\])*$/.test(s));
   for (const d of DECLARACOES.filter((x) => x.prop === 'font-size' || x.prop === 'font')) {
-    const sels = seletores(d.sel);
-    assert.ok(!sels.some((s) => /^(html|:root)(\[[^\]]*\])*$/.test(s)), `${onde(d)}: font-size no html`);
+    if (eTamanhoDoDock(d)) continue;
+    assert.ok(!noHtml(d), `${onde(d)}: font-size no html`);
+  }
+  // a exceção do tamanho do dock (spec 030): as quatro regras, e nenhuma outra
+  assert.deepEqual(DECLARACOES.filter(eTamanhoDoDock).map(onde).sort(), [
+    'aviso.css: html[data-tamanho="grande"] { font-size: 112.5% }',
+    'aviso.css: html[data-tamanho="maior"] { font-size: 125% }',
+    'dock.css: html[data-tamanho="grande"] { font-size: 112.5% }',
+    'dock.css: html[data-tamanho="maior"] { font-size: 125% }',
+  ]);
+  // e ela não abre a porta para outra: o html sem o tamanho, em px, outro valor, outro arquivo, o
+  // :root ou o atalho font: continuam barrados
+  const d = (arquivo, sel, valor, prop = 'font-size') => ({ arquivo, sel, prop, valor });
+  for (const ok of [d('dock.css', 'html[data-tamanho="grande"]', '112.5%'), d('aviso.css', 'html[data-tamanho="maior"]', '125%')]) {
+    assert.ok(eTamanhoDoDock(ok), onde(ok));
+  }
+  for (const ruim of [
+    d('dock.css', 'html', '112.5%'),
+    d('dock.css', 'html[data-tamanho="grande"]', '18px'),
+    d('dock.css', 'html[data-tamanho="maior"]', '1.25rem'),
+    d('dock.css', 'html[data-tamanho="normal"]', '100%'),
+    d('dock.css', 'html[data-tamanho="enorme"]', '150%'),
+    d('dock.css', ':root[data-tamanho="maior"]', '125%'),
+    d('dock.css', 'html[data-tamanho="maior"]', '125%', 'font'),
+    d('app.css', 'html[data-tamanho="maior"]', '125%'),
+    d('tema.css', 'html[data-tamanho="grande"]', '112.5%'),
+  ]) {
+    assert.ok(!eTamanhoDoDock(ruim), `${onde(ruim)}: fora da exceção`);
   }
   // a base das três páginas é o --f-14 (eram 13 no app e 12 no dock)
   for (const [arquivo, sel] of [['app.css', 'body'], ['dock.css', 'body'], ['aviso.css', '.faixa']]) {

@@ -6,59 +6,11 @@
 // fonte, como os do recolhido (spec017-018-icones.test.js), e desenham em dois instantes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { criarRedesenho, chaveDoDesenho, TETO_APERTADO_MS } from './redesenho.js';
-import {
-  relogioDoRecolhido,
-  relogio,
-  timersParaDock,
-  textoDosDeFora,
-  esperaVoce,
-  dicaDoLembrete,
-  etiquetaComposta,
-  REUNIAO,
-  TRABALHO,
-} from './formato.js';
-import {
-  esc,
-  varsDaCor,
-  botaoPlay,
-  botaoEncerrar,
-  botaoReuniao,
-  msDoTimer,
-  podeEncerrar,
-  usarAtividades,
-  esperaAppAtual,
-  htmlEtiqueta,
-  atividadePorId,
-  linhaDivisao,
-  tituloDoTempo,
-  htmlDaPergunta,
-  perguntaGrande,
-  usarEsperaApp,
-} from './componentes.js';
-import {
-  pontoDoEspaco,
-  nomeDoGrupo,
-  espacoNoRecolhido,
-  pontoRecolhido,
-  espacoEmTexto,
-  abaDoDock,
-  gruposDaAba,
-  htmlAbas,
-  idDaAbaDoDock,
-  ID_PAINEL_DO_DOCK,
-  totalDoDock,
-  quadradinhoDaAba,
-  dicaPausarTudoDoDock,
-  textoSemTimers,
-} from './espacos.js';
-import { marcaDeTeste } from './nome.js';
+import { relogio, REUNIAO, TRABALHO } from './formato.js';
+import { usarAtividades, usarEsperaApp } from './componentes.js';
 import { TEXTOS } from './textos.js';
-import { icone, iconeDaEtiqueta } from './icones.js';
-import { recentesDoDock, naFaixa } from './recentes.js';
-
-const fonte = (nome) => readFileSync(new URL(nome, import.meta.url), 'utf8');
+import { DOCK, trecho, desenhosDoDock } from './teste-dock.js';
 
 // ---- o redesenho, com uma raiz de mentira ----
 
@@ -370,36 +322,7 @@ test('spec 008 (US 008.4): a chave do desenho deixa de fora só os números que 
   assert.notEqual(chaveDoDesenho(at('5min')), chaveDoDesenho(at('5min').replace('--a:#5b8def', '--a:#e86bd0')));
 });
 
-// ---- o desenho do dock, montado da fonte ----
-
-const DOCK = fonte('dock.js');
-const trecho = (de, ate) => {
-  const i = DOCK.indexOf(de);
-  const j = DOCK.indexOf(ate, i);
-  assert.ok(i >= 0 && j > i, `dock.js: ${de}`);
-  return DOCK.slice(i, j);
-};
-
-/** O recolhido e o expandido do dock.js, com as dependências dele, num instante `agora` (o `Date.now()` também). */
-function desenhosDoDock(snap, agora) {
-  const codigo = trecho('const todosTimers =', 'async function agir(') + trecho('const porExtenso =', 'const redesenho = criarRedesenho(');
-  const dep = {
-    snap,
-    Date: { now: () => agora },
-    relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, dicaDoLembrete, etiquetaComposta, esperaVoce, REUNIAO,
-    esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
-    pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto, marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
-    // spec 038: as abas do dock e o total da aba
-    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
-    // spec 038: a faixa "Recentes"
-    recentesDoDock, naFaixa,
-    desenhar: () => {},
-  };
-  // eslint-disable-next-line no-new-func
-  const montar = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep;\n${codigo}\nreturn { recolhido, expandidoHtml };`);
-  const f = montar(dep);
-  return { recolhido: f.recolhido(agora), expandido: f.expandidoHtml(agora) };
-}
+// ---- o desenho do dock, montado da fonte (teste-dock.js) ----
 
 const M = 60_000;
 const H = 60 * M;

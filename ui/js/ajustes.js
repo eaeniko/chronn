@@ -6,7 +6,7 @@
 import { chamar, iniciarComWindows } from './api.js';
 import { esc, cor, comSaibaMais, ocupar } from './componentes.js';
 import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco, corDoSeletor } from './editar.js';
-import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks } from './formato.js';
+import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks, maxDoDock, tamanhoDoDock } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
 import { podeApagarEspaco, textoAoApagar } from './espacos.js';
@@ -399,6 +399,19 @@ ${comSaibaMais(`<small>${TEXTOS.dockEspacoDica}</small>`, TEXTOS.dockEspacoDicaM
 export const campoDockModo = (atual) => `<div class="campo"><span id="aj-dock-modo">${TEXTOS.dockModoRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-dock-modo">${DOCK_MODO.map(([v, r]) => radio('dock_modo', v, r, atual ?? 'sempre')).join('')}</div>
 ${comSaibaMais(`<small>${TEXTOS.dockModoDica}</small>`, TEXTOS.dockModoDicaMais, 'dock_modo')}</div>`;
+
+/**
+ * "Tamanho do dock" (`dock_tamanho`, spec 030): Normal (o de hoje), Grande (112,5%) e Maior (125%).
+ * Um valor desconhecido marca o Normal.
+ */
+export const campoDockTamanho = (atual) => `<div class="campo"><span id="aj-dock-tamanho">${TEXTOS.dockTamanhoRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-dock-tamanho">${TEXTOS.dockTamanhoOps.map(([v, r]) => radio('dock_tamanho', v, r, tamanhoDoDock({ config: { dock_tamanho: atual } }))).join('')}</div>
+<small>${TEXTOS.dockTamanhoDica}</small></div>`;
+
+/** "Timers no dock recolhido" (`dock_max`, spec 030): de 1 a 6; fora disso (ou sem), o 4. */
+export const campoDockMax = (atual) => `<div class="campo"><span id="aj-dock-max">${TEXTOS.dockMaxRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-dock-max">${[1, 2, 3, 4, 5, 6].map((n) => radio('dock_max', n, n, maxDoDock({ config: { dock_max: atual } }))).join('')}</div>
+<small>${TEXTOS.dockMaxDica}</small></div>`;
 
 /**
  * Os botões do dock recolhido (`dock_botoes`): um, em etapas, ou dois. Com o título à vista, como os
@@ -835,8 +848,11 @@ export function htmlDosAjustes(snap) {
     'dock',
     TEXTOS.secoes.dock,
     `${campoDockModo(c.dock_modo)}
+${campoDockTamanho(c.dock_tamanho)}
+${campoDockMax(c.dock_max)}
 ${campoDockBotoes(c.dock_botoes)}
 ${caixa('dock_situacao', TEXTOS.dockSituacao, TEXTOS.dockSituacaoDica, c.dock_situacao, '', TEXTOS.dockSituacaoDicaMais)}
+${caixa('dock_encerrar', TEXTOS.dockEncerrar, TEXTOS.dockEncerrarDica, c.dock_encerrar !== false)}
 ${campoDockEspaco(c.dock_espaco)}`,
   )}
   ${secao('espera', TEXTOS.secoes.espera, campoEspera(c), TEXTOS.esperaSecaoDica, TEXTOS.esperaSecaoDicaMais)}
@@ -1321,7 +1337,7 @@ async function aoMudar(ev) {
     return salvarAtividade(a, nome === 'at_nome' ? { nome: v } : { cor: v });
   }
   // os valores são lidos agora, não quando a gravação sair da fila
-  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo') {
+  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'dock_tamanho' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo') {
     const v = el.value;
     return salvar((c) => (c[nome] = v));
   }
@@ -1330,7 +1346,7 @@ async function aoMudar(ev) {
     trocarAoMinimizar(v);
     return salvar((c) => (c.dock_modo = v));
   }
-  if (nome === 'espera_dock_min' || nome === 'espera_app_min' || nome === 'pausado_dock_min') {
+  if (nome === 'espera_dock_min' || nome === 'espera_app_min' || nome === 'pausado_dock_min' || nome === 'dock_max') {
     const v = Number(el.value);
     return salvar((c) => (c[nome] = v));
   }
@@ -1348,7 +1364,7 @@ async function aoMudar(ev) {
     const v = el.checked;
     return salvar((c) => (c.religar_hooks = v));
   }
-  if (nome === 'dock_situacao' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'contar_copia' || nome === 'varios_play' || nome === 'parar_play_claude') {
+  if (nome === 'dock_situacao' || nome === 'dock_encerrar' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'contar_copia' || nome === 'varios_play' || nome === 'parar_play_claude') {
     const v = el.checked;
     // spec 037: sem a busca automática, a contagem não sai: a caixa dela fica apagada na hora
     if (nome === 'atualizar_auto') {
@@ -1677,6 +1693,8 @@ export function atualizarAjustes(snap) {
     ['tema', c.tema],
     ['dock_botoes', c.dock_botoes],
     ['dock_espaco', c.dock_espaco ?? 'timer'],
+    ['dock_tamanho', tamanhoDoDock(snap)],
+    ['dock_max', maxDoDock(snap)],
     ['ao_fechar', c.ao_fechar],
     ['ao_minimizar', c.ao_minimizar],
     ['dock_modo', c.dock_modo ?? 'sempre'],
@@ -1690,9 +1708,10 @@ export function atualizarAjustes(snap) {
     const r = raiz.querySelector(`input[name="${nome}"][value="${valor}"]`);
     if (r && !r.checked) r.checked = true;
   }
-  for (const nome of ['dock_situacao', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude', 'religar_hooks']) {
+  for (const nome of ['dock_situacao', 'dock_encerrar', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude', 'religar_hooks']) {
     const cx = raiz.querySelector(`input[name="${nome}"]`);
-    if (cx && cx !== document.activeElement) cx.checked = Boolean(c[nome]);
+    // o ■ no dock (spec 030) é ligado por padrão
+    if (cx && cx !== document.activeElement) cx.checked = nome === 'dock_encerrar' ? c.dock_encerrar !== false : Boolean(c[nome]);
   }
   // a busca de atualização (rodada 25): ligada por padrão, e a data da última busca
   const auto = raiz.querySelector('input[name="atualizar_auto"]');

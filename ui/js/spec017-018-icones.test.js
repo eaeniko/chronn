@@ -205,7 +205,9 @@ const trecho = (de, ate) => {
 /** As funções do recolhido, da fonte do dock.js, com as dependências dele. */
 function funcoesDoRecolhido(snap) {
   const codigo = trecho('const porExtenso =', '/** A cor da Reunião') + trecho('function timerRecolhido(', 'function recolhido(');
-  const dep = { esc, esperaVoce, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, relogioDoRecolhido, snap };
+  // o ■ no dock (spec 030): ligado por padrão, como no dock.js
+  const comEncerrar = () => snap.config.dock_encerrar !== false;
+  const dep = { esc, esperaVoce, TEXTOS, iconeDaEtiqueta, espacoEmTexto, botaoPlay, botaoEncerrar, podeEncerrar, dicaDoLembrete, espacoNoRecolhido, varsDaCor, pontoRecolhido, relogioDoRecolhido, comEncerrar, snap };
   // eslint-disable-next-line no-new-func
   const montar = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep;\nconst corDaReuniao = () => '';\n${codigo}\nreturn { timerRecolhido, estadoDoSelo };`);
   return montar(dep);
