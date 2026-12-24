@@ -3,6 +3,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::tempo::Ms;
 
+/// Uma entrada da lista "Nunca contar" (spec 016): `valor` é a chave (o executável sem `.exe`, ou o
+/// domínio) e `nome` o que a lista mostra.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ignorado {
+    pub valor: String,
+    pub nome: String,
+}
+
+/// Os tempos da pergunta "Em qual timer contar?" (Ajustes, spec 016), em segundos; 0 é "Nunca
+/// perguntar".
+pub const PERGUNTAR_PROGRAMA_OPCOES: [u32; 4] = [30, 60, 120, 0];
+pub const PERGUNTAR_PROGRAMA_PADRAO_S: u32 = 60;
+
 /// Config gravada (JSON). Campos que nao existem mais (ex.: `teto_leitura_s`, sem uso desde que a
 /// leitura passou a seguir a conversa aberta) sao ignorados ao carregar e somem ao gravar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,6 +152,15 @@ pub struct ConfigApp {
     /// "Parar o ▶ quando o Claude termina e você sai da conversa" (Ajustes → O ▶, spec 009),
     /// desligado por padrão: o ▶ é seu e só para no ⏸, no ■ ou na inatividade (19/11).
     pub parar_play_claude: bool,
+    /// Depois de quantos segundos num programa sem regra o Chronn pergunta "Em qual timer contar?"
+    /// (spec 016); 0 nunca pergunta. Fora de `PERGUNTAR_PROGRAMA_OPCOES` vira 60.
+    pub perguntar_programa_s: u32,
+    /// "Nunca contar" (spec 016): programas e sites que nunca contam nem perguntam.
+    pub programas_ignorados: Vec<Ignorado>,
+    pub sites_ignorados: Vec<Ignorado>,
+    /// Os programas que já perguntaram "Em qual timer contar?" (spec 016, 24/12): cada um pergunta
+    /// uma vez só. O navegador conta como um programa (nenhum site entra aqui).
+    pub programas_perguntados: Vec<String>,
     /// "Religar os hooks sozinho" (Ajustes → Claude Code, spec 036), desligada por padrão; o
     /// "Religar sempre sozinho" do dock liga. Vale só nos lugares que a pessoa ligou.
     pub religar_hooks: bool,
@@ -232,6 +254,10 @@ impl Default for ConfigApp {
             total_topo: TOTAL_OS_DOIS.into(),
             varios_play: false,
             parar_play_claude: false,
+            perguntar_programa_s: PERGUNTAR_PROGRAMA_PADRAO_S,
+            programas_ignorados: vec![],
+            programas_perguntados: vec![],
+            sites_ignorados: vec![],
             religar_hooks: false,
             hooks_windows_ligados: false,
             hooks_religados_em: None,
@@ -393,8 +419,25 @@ impl ConfigApp {
         if !DOCK_MAX_OPCOES.contains(&c.dock_max) {
             c.dock_max = DOCK_MAX_PADRAO;
         }
+        // o tempo da pergunta de programa fora da lista (config estragada): 60 s (spec 016)
+        if !PERGUNTAR_PROGRAMA_OPCOES.contains(&c.perguntar_programa_s) {
+            c.perguntar_programa_s = PERGUNTAR_PROGRAMA_PADRAO_S;
+        }
+        c.programas_ignorados = ignorados_normalizados(c.programas_ignorados, crate::sites::chave_de_programa);
+        c.sites_ignorados = ignorados_normalizados(c.sites_ignorados, crate::sites::dominio_de);
+        c.programas_perguntados = c.programas_perguntados.iter().filter_map(|p| crate::sites::chave_de_programa(p)).collect();
         Ok(c.normalizada())
     }
+}
+
+/// A lista "Nunca contar" com a chave normalizada, sem as inválidas e sem repetidas (vale a primeira).
+fn ignorados_normalizados(lista: Vec<Ignorado>, chave: fn(&str) -> Option<String>) -> Vec<Ignorado> {
+    let mut vistos = std::collections::BTreeSet::new();
+    lista
+        .into_iter()
+        .filter_map(|i| chave(&i.valor).map(|valor| Ignorado { valor, nome: i.nome }))
+        .filter(|i| vistos.insert(i.valor.clone()))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -412,6 +455,13 @@ pub struct ConfigMotor {
     pub um_play_por_vez: bool,
     /// O ▶ para quando o Claude termina e você sai da conversa (spec 009).
     pub play_para_com_claude: bool,
+    /// Quanto tempo num programa sem regra até perguntar (spec 016); 0 nunca pergunta.
+    pub perguntar_programa_ms: Ms,
+    /// "Nunca contar" (spec 016): só as chaves.
+    pub programas_ignorados: Vec<String>,
+    pub sites_ignorados: Vec<String>,
+    /// Os programas que já tiveram a pergunta (`ConfigApp::programas_perguntados`).
+    pub programas_perguntados: Vec<String>,
 }
 
 impl ConfigMotor {
@@ -427,6 +477,10 @@ impl ConfigMotor {
             confirmar_conversa_nova: cfg.conversa_nova != CONVERSA_NOVA_REGRA,
             um_play_por_vez: !cfg.varios_play,
             play_para_com_claude: cfg.parar_play_claude,
+            perguntar_programa_ms: cfg.perguntar_programa_s as Ms * 1000,
+            programas_ignorados: cfg.programas_ignorados.iter().map(|i| i.valor.clone()).collect(),
+            sites_ignorados: cfg.sites_ignorados.iter().map(|i| i.valor.clone()).collect(),
+            programas_perguntados: cfg.programas_perguntados.clone(),
         }
     }
 }
@@ -705,5 +759,57 @@ mod testes {
         let c = ConfigApp::de_json(r#"{"modo_dev":false,"varios_play":true,"parar_play_claude":true}"#).unwrap();
         let m = ConfigMotor::de(&c, 0);
         assert!(!m.um_play_por_vez && m.play_para_com_claude);
+    }
+
+    #[test]
+    fn perguntar_programa_fora_da_lista_vira_60() {
+        assert_eq!(ConfigApp::default().perguntar_programa_s, 60);
+        for ok in PERGUNTAR_PROGRAMA_OPCOES {
+            let c = ConfigApp::de_json(&format!(r#"{{"modo_dev":false,"perguntar_programa_s":{ok}}}"#)).unwrap();
+            assert_eq!(c.perguntar_programa_s, ok);
+        }
+        let c = ConfigApp::de_json(r#"{"modo_dev":false,"perguntar_programa_s":45}"#).unwrap();
+        assert_eq!(c.perguntar_programa_s, 60);
+    }
+
+    #[test]
+    fn config_antiga_abre_com_os_padroes() {
+        let c = ConfigApp::de_json(r#"{"modo_dev":false,"total_topo":"real"}"#).unwrap();
+        assert_eq!(c.perguntar_programa_s, 60);
+        assert!(c.programas_ignorados.is_empty() && c.sites_ignorados.is_empty());
+    }
+
+    #[test]
+    fn ignorados_normalizados_sem_repetir() {
+        let j = r#"{"modo_dev":false,
+            "programas_ignorados":[{"valor":"C:\\x\\Explorer.EXE","nome":"Explorer"},{"valor":"explorer","nome":"de novo"},{"valor":"","nome":"vazio"},{"valor":"krita","nome":"Krita"}],
+            "sites_ignorados":[{"valor":"https://www.YouTube.com/x","nome":"YouTube"},{"valor":"youtube.com","nome":"outra vez"},{"valor":"buscar algo","nome":"ruim"},{"valor":"m.youtube.com","nome":"Mobile"}]}"#;
+        let c = ConfigApp::de_json(j).unwrap();
+        assert_eq!(
+            c.programas_ignorados,
+            vec![Ignorado { valor: "explorer".into(), nome: "Explorer".into() }, Ignorado { valor: "krita".into(), nome: "Krita".into() }]
+        );
+        assert_eq!(
+            c.sites_ignorados,
+            vec![Ignorado { valor: "youtube.com".into(), nome: "YouTube".into() }, Ignorado { valor: "m.youtube.com".into(), nome: "Mobile".into() }]
+        );
+        // ida e volta pelo JSON
+        let c2 = ConfigApp::de_json(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(c2, c);
+    }
+
+    #[test]
+    fn config_motor_leva_os_ignorados_e_o_tempo() {
+        let c = ConfigApp {
+            perguntar_programa_s: 120,
+            programas_ignorados: vec![Ignorado { valor: "explorer".into(), nome: "Explorer".into() }],
+            sites_ignorados: vec![Ignorado { valor: "youtube.com".into(), nome: "YouTube".into() }],
+            ..ConfigApp::default()
+        };
+        let m = ConfigMotor::de(&c, 0);
+        assert_eq!(m.perguntar_programa_ms, 120_000);
+        assert_eq!((m.programas_ignorados, m.sites_ignorados), (vec!["explorer".to_string()], vec!["youtube.com".to_string()]));
+        assert_eq!(ConfigMotor::de(&ConfigApp::default(), 0).perguntar_programa_ms, 60_000);
+        assert_eq!(ConfigMotor::de(&ConfigApp { perguntar_programa_s: 0, ..ConfigApp::default() }, 0).perguntar_programa_ms, 0);
     }
 }

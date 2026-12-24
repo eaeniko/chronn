@@ -123,6 +123,9 @@ const ESTADOS = {
   esperando: 'sino',
   pausado: 'pausa',
   segundo_plano: 'pausa',
+  // spec 016
+  usando: 'foco',
+  encerrado_hoje: 'parar',
 };
 
 const timer = (id, extra = {}) => ({

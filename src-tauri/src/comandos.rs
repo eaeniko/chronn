@@ -15,7 +15,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::estado_app::{
-    agora_ms, fuso_local, texto, trava, Descartado, Estado, Movido, Nucleo, PedidoNovoTimer, RegraDto, Zerado,
+    agora_ms, fuso_local, texto, trava, Descartado, Estado, Movido, Nucleo, PedidoNovoTimer, RegraDto, RegraJanelaDto,
+    Zerado,
 };
 use crate::janelas::{self, Lado};
 use crate::laco::avisar;
@@ -416,7 +417,7 @@ pub fn desligar_sessao(app: AppHandle, estado: State<'_, Estado>, sessao_id: Str
 // ---- perguntas ----
 
 /// `valor`: "contar" | "retomar" | "pausado" | "nao" | "ligar:{id}" | "ligar:{id}:regra" |
-/// "ligar:{id}:pasta:{caminho}" (rodada 27).
+/// "ligar:{id}:pasta:{caminho}" (rodada 27) | "agora_nao" | "nao_contar" (o programa novo, spec 016).
 #[tauri::command(rename_all = "snake_case")]
 pub fn responder(app: AppHandle, estado: State<'_, Estado>, pergunta_id: u64, valor: String) -> Result<Snapshot, String> {
     agir(&app, &estado, |n, agora| n.responder(pergunta_id, &valor, agora))
@@ -598,6 +599,71 @@ pub fn remover_regra_pasta(app: AppHandle, estado: State<'_, Estado>, id: i64) -
     };
     avisar(&app);
     Ok(v)
+}
+
+// ---- regras de programa e de site e o "Nunca contar" (spec 016) ----
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn regras_janela(estado: State<'_, Estado>) -> Result<Vec<RegraJanelaDto>, String> {
+    trava(&estado).regras_janela()
+}
+
+/// Grava a regra de programa (`tipo` "programa": o executável) ou de site ("site": o domínio) no
+/// timer e devolve a lista nova. O valor é normalizado; o que não serve volta como erro.
+#[tauri::command(rename_all = "snake_case")]
+pub fn salvar_regra_janela(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    tipo: String,
+    valor: String,
+    nome: Option<String>,
+    timer_id: i64,
+) -> Result<Vec<RegraJanelaDto>, String> {
+    let v = {
+        let mut n = trava(&estado);
+        n.salvar_regra_janela(&tipo, &valor, nome.as_deref(), timer_id)?;
+        n.regras_janela()?
+    };
+    avisar(&app);
+    Ok(v)
+}
+
+/// Remove a regra de programa ou de site e devolve a lista nova.
+#[tauri::command(rename_all = "snake_case")]
+pub fn remover_regra_janela(app: AppHandle, estado: State<'_, Estado>, id: i64) -> Result<Vec<RegraJanelaDto>, String> {
+    let v = {
+        let mut n = trava(&estado);
+        n.remover_regra_janela(id)?;
+        n.regras_janela()?
+    };
+    avisar(&app);
+    Ok(v)
+}
+
+/// Os programas com janela agora, com o nome e o ícone (o "+ Programa aberto…"). Assíncrono: a
+/// lista e os ícones são montados fora da thread da interface, sem a trava.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn programas_abertos() -> Result<Vec<crate::programas::ProgramaAberto>, String> {
+    tauri::async_runtime::spawn_blocking(crate::programas::programas_abertos).await.map_err(texto)
+}
+
+/// Os sites em foco há pouco (as sugestões do "+ Site…"), o mais novo primeiro. Só em memória.
+#[tauri::command(rename_all = "snake_case")]
+pub fn sites_recentes(estado: State<'_, Estado>) -> Vec<String> {
+    trava(&estado).motor.sites_recentes()
+}
+
+/// "Nunca contar" o programa ou o site (`nunca`), ou tirar da lista.
+#[tauri::command(rename_all = "snake_case")]
+pub fn nunca_contar(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    tipo: String,
+    valor: String,
+    nome: Option<String>,
+    nunca: bool,
+) -> Result<Snapshot, String> {
+    agir(&app, &estado, |n, _| n.nunca_contar(&tipo, &valor, nome.as_deref(), nunca).map(|_| vec![]))
 }
 
 // ---- janelas e dock ----

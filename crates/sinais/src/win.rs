@@ -1,15 +1,18 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 //! Leitura barata dos sinais do Windows. Nunca entra em pânico: falhas viram None / 0.
 use crate::{JanelaInfo, normalizar_processo};
+use core::ffi::c_void;
 use windows::Win32::Foundation::{CloseHandle, HWND, POINT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, WindowFromPoint,
+    FindWindowExW, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    WindowFromPoint,
 };
 use windows::core::{PWSTR, w};
 
@@ -37,6 +40,33 @@ pub fn posicao_mouse() -> (i32, i32) {
 pub fn janela_em_foco() -> Option<JanelaInfo> {
     // SAFETY: sem pré-condições; HWND nulo é tratado em `info_da_janela`.
     info_da_janela(unsafe { GetForegroundWindow() })
+}
+
+/// A classe da janela (`do_shell`: a barra de tarefas, o Iniciar e afins).
+pub fn classe_da_janela(hwnd: isize) -> String {
+    let mut cls = [0u16; 256];
+    // SAFETY: buffer válido; o retorno é o nº de caracteres copiados.
+    let n = unsafe { GetClassNameW(HWND(hwnd as *mut c_void), &mut cls) };
+    String::from_utf16_lossy(&cls[..n.max(0) as usize])
+}
+
+/// A janela de programa à vista a que `hwnd` pertence (spec 016, `janelas_de_fora`). Um menu, uma
+/// lista aberta ou um diálogo é da janela que o abriu: vale a dona, que tem o título (a marca do
+/// InPrivate) e o processo certos. Nada com ela fechada, minimizada, escondida pelo Windows (outra
+/// área de trabalho, o Iniciar fechado) ou de ferramenta (dicas, sobreposições).
+pub fn janela_de_programa(hwnd: isize) -> Option<JanelaInfo> {
+    let h = HWND(hwnd as *mut c_void);
+    // SAFETY: só leituras; um HWND que sumiu só faz as chamadas falharem
+    unsafe {
+        let dona = GetAncestor(h, GA_ROOTOWNER);
+        // a dona invisível é só um artifício de alguns programas: vale a própria janela
+        let h = if IsWindowVisible(dona).as_bool() { dona } else { h };
+        let mut escondida = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut escondida as *mut u32 as *mut c_void, 4);
+        let de_ferramenta = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+        let a_vista = IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && escondida == 0 && !de_ferramenta;
+        a_vista.then(|| info_da_janela(h)).flatten()
+    }
 }
 
 pub fn janela_sob_mouse() -> Option<JanelaInfo> {
@@ -115,7 +145,9 @@ fn info_da_janela(hwnd: HWND) -> Option<JanelaInfo> {
     Some(JanelaInfo { processo, titulo, classe, pid, hwnd: hwnd.0 as isize, em_foco: false })
 }
 
-fn caminho_do_processo(pid: u32) -> Option<String> {
+/// O caminho do executável do processo (spec 016: o nome amigável e o ícone do programa). Só em
+/// memória; nunca vai para log.
+pub fn caminho_do_processo(pid: u32) -> Option<String> {
     // SAFETY: o handle aberto é sempre fechado antes de retornar.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

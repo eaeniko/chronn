@@ -26,6 +26,10 @@
 //! Chat achado (nunca no cache dos ancestrais). Num campo (`Edit`), o `Value` seria o texto. Os
 //! sinais do Chat (`sinais_do_chat`) vão em duas fases: primeiro só os `Document`s; os botões só
 //! com a aba do Chat à vista, e deles só o nome dos itens da barra lateral e do "Stop response".
+//!
+//! A barra de endereço (spec 016, `endereco`): o `Edit` da barra do navegador em foco, guardado por
+//! janela. O valor só é pedido com a barra sem o foco do teclado (`valor_da_barra`): o que a pessoa
+//! digita nunca é lido (a leitura diz só `Barra::ComFoco`, e o laço repete o domínio de antes).
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
@@ -37,16 +41,18 @@ use windows::Win32::System::Variant::{VariantClear, VARIANT, VARIANT_0, VARIANT_
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationCondition,
     IUIAutomationElement, PropertyConditionFlags, PropertyConditionFlags_IgnoreCase, PropertyConditionFlags_None,
-    TreeScope_Descendants, TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId, UIA_PROPERTY_ID,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
-    UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_ValueValuePropertyId,
+    TreeScope_Descendants, TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
+    UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId, UIA_ProcessIdPropertyId, UIA_ValueValuePropertyId,
+    UIA_PROPERTY_ID,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 use crate::conversa::{
     aba_do_chat, caminho_da_consulta, classes_dos_itens, conversa_acima, conversa_da_pagina, conversa_na_subida, e_botao_de_enviar,
     e_campo_de_texto, e_pagina_do_chat, escrevendo_na_caixa, ler_conversa, nomes_de_parar_resposta, sinais_do_chat,
-    Acima, Caminho, ConversaLida, Documento, Pagina, PecaDoChat, SinaisChat, LIMITE_CONSULTA,
+    valor_da_barra, Acima, Barra, Caminho, ConversaLida, Documento, Pagina, PecaDoChat, SemBarra, SinaisChat, BUSCAR_A_BARRA_DE_NOVO,
+    CLASSE_DA_BARRA, ID_DA_BARRA, LIMITE_CONSULTA, MAX_SEM_BARRA,
 };
 
 /// Subir do elemento com foco até a conversa dele: no app do Claude são ~8 níveis.
@@ -63,6 +69,8 @@ const IRMAOS_DA_CAIXA: usize = 8;
 /// Tempo máximo da procura do botão (medida: 3 a 13 ms). Passou: "não achado" ("lendo"), para a
 /// amostra inteira não passar do `LIMITE_CONSULTA` e virar "não sei".
 const TETO_DA_CAIXA: Duration = Duration::from_millis(100);
+/// Spec 016: as barras de endereço guardadas (uma por janela de navegador), as mais recentes.
+const MAX_BARRAS: usize = 8;
 
 /// Os `Document`s de conversa achados na última busca inteira.
 struct Guardados {
@@ -90,6 +98,16 @@ pub struct Uia {
     /// Dos botões ao lado da caixa: o nome (é o de enviar?) e se está ativo.
     nome_e_ativo: IUIAutomationCacheRequest,
     guardados: Option<Guardados>,
+    /// Spec 016: o `Edit` da barra de endereço (Chromium: a classe; Firefox: o `AutomationId`).
+    so_barra: IUIAutomationCondition,
+    /// Da barra: só se ela tem o foco do teclado (o valor é pedido à parte, só sem o foco).
+    so_foco: IUIAutomationCacheRequest,
+    /// As barras achadas, por janela, a mais recente no fim (só em memória; até `MAX_BARRAS`).
+    barras: Vec<(isize, IUIAutomationElement)>,
+    /// As janelas em que a barra não foi achada: a busca nelas espera `BUSCAR_A_BARRA_DE_NOVO`.
+    sem_barra: SemBarra,
+    /// Quantas vezes a barra foi procurada na janela (para medir).
+    pub buscas_da_barra: u64,
     /// Quantas buscas inteiras rodaram (para medir).
     pub buscas: u64,
     /// Quantas leituras foram por cada caminho (para medir): pelo foco, guardados, busca inteira.
@@ -174,6 +192,13 @@ impl Uia {
             let nome_e_ativo = pedido(&auto, &[UIA_NamePropertyId, UIA_IsEnabledPropertyId])?;
             let so_classe = pedido(&auto, &[UIA_ClassNamePropertyId])?;
             let pecas = pedido(&auto, &[UIA_NamePropertyId, UIA_ClassNamePropertyId])?;
+            // spec 016: um `Edit` com a classe da barra do Chromium ou o id da do Firefox
+            let so_edit = auto.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i4(UIA_EditControlTypeId.0)).ok()?;
+            let pela_classe = condicao_de_texto(&auto, UIA_ClassNamePropertyId, CLASSE_DA_BARRA, PropertyConditionFlags_None)?;
+            let pelo_id = condicao_de_texto(&auto, UIA_AutomationIdPropertyId, ID_DA_BARRA, PropertyConditionFlags_None)?;
+            let qual_barra = auto.CreateOrCondition(&pela_classe, &pelo_id).ok()?;
+            let so_barra = auto.CreateAndCondition(&so_edit, &qual_barra).ok()?;
+            let so_foco = pedido(&auto, &[UIA_HasKeyboardFocusPropertyId])?;
             Some(Uia {
                 auto,
                 so_documentos,
@@ -185,6 +210,11 @@ impl Uia {
                 so_botoes,
                 nome_e_ativo,
                 guardados: None,
+                so_barra,
+                so_foco,
+                barras: vec![],
+                sem_barra: SemBarra::novo(BUSCAR_A_BARRA_DE_NOVO, MAX_SEM_BARRA),
+                buscas_da_barra: 0,
                 buscas: 0,
                 por_caminho: [0; 3],
             })
@@ -377,6 +407,71 @@ fn endereco_atual(e: &IUIAutomationElement, tipo: i32) -> String {
 }
 
 impl Uia {
+    /// Spec 016: o endereço na barra do navegador `hwnd` (o `Value` do `Edit` dela, em
+    /// `Barra::Valor`). O valor só é pedido com a barra sem o foco do teclado, e o foco é conferido
+    /// de novo depois (ele pode ter ido para a barra no meio): com a pessoa digitando, nada
+    /// (`Barra::ComFoco`, `valor_da_barra`). A janela sem barra dá `Barra::SemBarra`. A barra fica
+    /// guardada por janela e é procurada de novo quando some (a primeira busca, ~200 ms no Edge;
+    /// com ela guardada, ~0,5 ms por leitura). Quem chama tira o domínio na mesma thread: o
+    /// endereço inteiro não sai dela.
+    pub fn endereco(&mut self, hwnd: isize) -> Barra {
+        let barra = match self.barra_guardada(hwnd).or_else(|| self.achar_barra(hwnd)) {
+            Some(b) => b,
+            None => return Barra::SemBarra,
+        };
+        // SAFETY: interface COM válida, com o foco no cache; um elemento que sumiu só faz falhar
+        // (na dúvida, conta como foco: nada é lido)
+        let foco_antes = unsafe { barra.CachedHasKeyboardFocus() }.map_or(true, |b| b.as_bool());
+        let valor = if foco_antes {
+            None
+        } else {
+            // SAFETY: idem; o `VARIANT` é liberado em `texto_do_variant`
+            Some(texto_do_variant(unsafe { barra.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }.ok())).filter(|t| !t.is_empty())
+        };
+        // SAFETY: idem
+        let foco_depois = valor.is_some() && unsafe { barra.CurrentHasKeyboardFocus() }.map_or(true, |b| b.as_bool());
+        valor_da_barra(foco_antes || foco_depois, valor)
+    }
+
+    /// A barra guardada da janela, com o foco do teclado lido agora. A que sumiu sai da lista.
+    fn barra_guardada(&mut self, hwnd: isize) -> Option<IUIAutomationElement> {
+        let i = self.barras.iter().position(|(h, _)| *h == hwnd)?;
+        let (h, e) = self.barras.remove(i);
+        // SAFETY: interface COM válida; um elemento que sumiu só faz a chamada falhar
+        let atual = unsafe { e.BuildUpdatedCache(&self.so_foco) }.ok()?;
+        self.barras.push((h, e));
+        Some(atual)
+    }
+
+    /// Procura a barra na janela (a primeira, em pré-ordem: a barra de ferramentas vem antes da
+    /// página) e a guarda, com o foco do teclado em cache. Na janela sem barra (o app instalado do
+    /// navegador, as DevTools soltas), a busca percorre a árvore inteira sem achar: depois de
+    /// `BUSCAS_SEGUIDAS`, ela só é procurada de novo a cada `BUSCAR_A_BARRA_DE_NOVO` (`sem_barra`).
+    fn achar_barra(&mut self, hwnd: isize) -> Option<IUIAutomationElement> {
+        let agora = Instant::now();
+        if !self.sem_barra.pode_buscar(hwnd, agora) {
+            return None;
+        }
+        self.buscas_da_barra += 1;
+        // SAFETY: interfaces COM válidas; o HWND pode ter sumido, e aí a chamada só falha
+        let achada = unsafe {
+            self.auto
+                .ElementFromHandle(HWND(hwnd as *mut c_void))
+                .and_then(|raiz| raiz.FindFirstBuildCache(TreeScope_Descendants, &self.so_barra, &self.so_foco))
+                .ok()
+        };
+        let Some(e) = achada else {
+            self.sem_barra.marcar(hwnd, agora);
+            return None;
+        };
+        if self.barras.len() >= MAX_BARRAS {
+            self.barras.remove(0);
+        }
+        self.sem_barra.achou(hwnd);
+        self.barras.push((hwnd, e.clone()));
+        Some(e)
+    }
+
     /// Os sinais do Chat na janela `hwnd` do app do Claude (rodada 27), à vista ou não, em duas
     /// fases. `None` se a consulta falhar.
     /// 1. Só os `Document`s (nome, visibilidade e endereço em cache: a condição é só `Document`).
@@ -544,6 +639,41 @@ mod tests {
             tempos[n / 2],
             tempos[n * 9 / 10],
             tempos[n - 1]
+        );
+    }
+
+    /// Spec 016, contra o navegador em foco (abra o Edge e rode com ele na frente): mede a leitura da
+    /// barra de endereço e diz se achou um domínio, sem mostrar o endereço nem o domínio.
+    /// `cargo test -p sinais fumaça_barra -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fumaça_barra_do_navegador_em_foco() {
+        let j = crate::win::janela_em_foco().expect("uma janela em foco");
+        println!("processo em foco é um navegador Chromium ou Firefox: {}", ["msedge", "chrome", "brave", "vivaldi", "opera", "firefox"].contains(&j.processo.as_str()));
+        let mut uia = Uia::novo().expect("UI Automation");
+        let t = Instant::now();
+        let lido = |b: &Barra| matches!(b, Barra::Valor(Some(_)));
+        let primeiro = uia.endereco(j.hwnd);
+        println!(
+            "primeira leitura (com a busca da barra): {} ms; leu um valor: {}; barra com o foco: {}; sem barra: {}",
+            t.elapsed().as_millis(),
+            lido(&primeiro),
+            primeiro == Barra::ComFoco,
+            primeiro == Barra::SemBarra
+        );
+        let mut tempos = vec![];
+        let mut lidos = 0;
+        for _ in 0..20 {
+            let t = Instant::now();
+            lidos += lido(&uia.endereco(j.hwnd)) as u32;
+            tempos.push(t.elapsed().as_micros());
+        }
+        tempos.sort_unstable();
+        println!(
+            "com a barra guardada: mediana {} µs, máx {} µs; valores lidos {lidos} de 20; buscas da barra {}",
+            tempos[tempos.len() / 2],
+            tempos[tempos.len() - 1],
+            uia.buscas_da_barra
         );
     }
 

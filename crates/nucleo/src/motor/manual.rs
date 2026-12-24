@@ -1,15 +1,16 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 use super::chat::SinaisDoChat;
 use super::leitura::{Conversa, Onde, TROCA_SUAVE_MS};
+use super::programa::Foco;
 use super::Motor;
-use crate::modelo::{EstadoSessao, MotivoFim, Mudanca, Origem, Pergunta, TrechoAberto, ATIVIDADE_REUNIAO};
+use crate::modelo::{ChaveJanela, EstadoSessao, MotivoFim, Mudanca, Origem, Pergunta, TrechoAberto, ATIVIDADE_REUNIAO};
 use crate::tempo::Ms;
 
 /// O "Desfazer" do ■ vale por isto (a faixa da tela fica 10 s).
 pub const DESFAZER_ENCERRAR_MS: Ms = 60_000;
 
-/// O que um ■ mudou, para desfazer: quando, os trechos manual e do Claude que ele fechou e como
-/// estavam as travas das sessoes do timer antes dele.
+/// O que um ■ mudou, para desfazer: quando, os trechos manual, do Claude e da janela em foco que ele
+/// fechou e como estavam as travas das sessoes do timer (e a da janela) antes dele.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesfazerEncerrar {
     pub em: Ms,
@@ -18,6 +19,8 @@ pub struct DesfazerEncerrar {
     pub leitura: Vec<(String, Option<u32>)>,
     /// As sessoes do timer cujo trecho uma tarefa em segundo plano segurava (spec 035).
     pub por_tarefa: Vec<(String, super::PorTarefa)>,
+    /// A trava da janela em foco do timer antes do ■ (spec 016; a do ⏸, se havia).
+    pub janela: Option<(ChaveJanela, u32)>,
 }
 
 /// Uma amostra do PC (a cada 5 s): ociosidade e a janela em uso.
@@ -44,6 +47,16 @@ pub struct Amostra {
     /// A janela em uso (o HWND da `JanelaInfo`; rodada 28): liga a sessão do terminal à janela em que
     /// você escreveu. Só em memória: nunca vai para o banco, para log, para arquivo nem para erro.
     pub janela: Option<isize>,
+    /// A janela com o foco do Windows (spec 016): o programa e o site que contam pelas regras de
+    /// janela. `None`: nenhuma janela em foco. Só em memória.
+    pub foco: Option<Foco>,
+    /// Com o Chronn em foco, a última janela de fora que teve o foco, pelo aviso do Windows e não
+    /// só pelas amostras: o clique no dock para ver a linha "agora" vem muitas vezes antes da
+    /// amostra. Só a linha "agora" e as etiquetas olham para ela: nunca conta. Só em memória.
+    pub foco_de_fora: Option<Foco>,
+    /// Com o Chronn em foco, a janela de fora debaixo do mouse (a janela em uso), se é outra. Só a
+    /// linha "agora" olha para ela: nunca conta. Só em memória.
+    pub sob_mouse: Option<Foco>,
 }
 
 impl Motor {
@@ -67,6 +80,8 @@ impl Motor {
         self.tirar_da_ausencia(timer_id);
         out.extend(self.tirar_das_perguntas(Some(timer_id)));
         out.extend(self.desencerrar(Some(timer_id)));
+        // o ▶ solta na hora a trava da janela em foco do timer (spec 016)
+        self.programas.travas.remove(&timer_id);
         out.extend(self.pausar_outros_manuais(timer_id, agora));
         self.play_armado.remove(&timer_id);
         match self.manual_aberto(timer_id).map(|t| t.atividade_id) {
@@ -124,7 +139,7 @@ impl Motor {
         let fechados: Vec<TrechoAberto> = self
             .abertos
             .iter()
-            .filter(|t| t.timer_id == Some(timer_id) && matches!(t.origem, Origem::Manual | Origem::Claude))
+            .filter(|t| t.timer_id == Some(timer_id) && matches!(t.origem, Origem::Manual | Origem::Claude | Origem::Janela))
             .cloned()
             .collect();
         let ids: Vec<String> =
@@ -132,11 +147,12 @@ impl Motor {
         let bloqueadas = ids.iter().map(|id| (id.clone(), self.bloqueadas.get(id).copied())).collect();
         let leitura = ids.iter().map(|id| (id.clone(), self.leitura_bloqueada.get(id).copied())).collect();
         let por_tarefa = ids.iter().filter_map(|id| Some((id.clone(), *self.por_tarefa.get(id)?))).collect();
+        let janela = self.programas.travas.get(&timer_id).cloned();
         out.extend(self.pausar(timer_id, agora));
         // o ■ não deixa pausado no dock
         self.pausado_desde.remove(&timer_id);
         if self.encerrados.insert(timer_id) {
-            self.desfazer.insert(timer_id, DesfazerEncerrar { em: agora, fechados, bloqueadas, leitura, por_tarefa });
+            self.desfazer.insert(timer_id, DesfazerEncerrar { em: agora, fechados, bloqueadas, leitura, por_tarefa, janela });
             out.push(self.mudanca_encerrados());
         }
         out
@@ -144,8 +160,8 @@ impl Motor {
 
     /// "Desfazer" do ■ (ate `DESFAZER_ENCERRAR_MS` depois): tira a marca, devolve as travas das
     /// sessoes como estavam (a leitura volta na proxima amostra) e reabre, no instante do ■, o
-    /// play manual e o Claude que ainda trabalha: sem buraco. Ja desfeito por mensagem, play ou
-    /// virada do dia, nao faz nada.
+    /// play manual, o Claude que ainda trabalha e o trecho da janela em foco (spec 016): sem
+    /// buraco. Ja desfeito por mensagem, play ou virada do dia, nao faz nada.
     pub fn desfazer_encerrar(&mut self, timer_id: i64, agora: Ms) -> Vec<Mudanca> {
         let mut out = self.corte_do_dia(agora);
         let Some(d) = self.desfazer.remove(&timer_id) else { return out };
@@ -165,6 +181,13 @@ impl Motor {
                 None => self.leitura_bloqueada.remove(&id),
             };
         }
+        // a janela em foco (spec 016): a chave do trecho que o ■ fechou é a da trava que ele pôs (sem
+        // ela, você já saiu do programa: a amostra decide); a trava volta como estava antes do ■
+        let mut chave = self.programas.travas.get(&timer_id).map(|(c, _)| c.clone());
+        match d.janela {
+            Some(antes) => self.programas.travas.insert(timer_id, antes),
+            None => self.programas.travas.remove(&timer_id),
+        };
         for t in d.fechados {
             match (t.origem, t.sessao_id) {
                 // na atividade em que estava (a reuniao volta como reuniao)
@@ -199,6 +222,11 @@ impl Motor {
                     if trabalha || por.is_some() {
                         self.bloqueadas.remove(&sessao);
                         out.extend(self.abrir_claude(&sessao, Some(timer_id), d.em));
+                    }
+                }
+                (Origem::Janela, _) => {
+                    if let Some(c) = chave.take().filter(|_| self.programas.contando.is_none()) {
+                        out.extend(self.abrir_janela((timer_id, c), d.em));
                     }
                 }
                 _ => {}
@@ -387,8 +415,8 @@ impl Motor {
     }
 
     /// Fecha os trechos do timer (`so_atividade`: so os dessa atividade) e poe as travas do pause:
-    /// as sessoes ligadas so voltam com uma mensagem sua, e a conversa lida so volta a contar
-    /// saindo dela e voltando.
+    /// as sessoes ligadas so voltam com uma mensagem sua, e a conversa lida e a regra da janela em
+    /// foco (spec 016) so voltam a contar saindo delas e voltando.
     fn pausar_trechos(&mut self, timer_id: i64, so_atividade: Option<i64>, agora: Ms) -> Vec<Mudanca> {
         // A sessao lida e a conversa aberta, se sao deste timer, so voltam a contar leitura saindo
         // da conversa e voltando (ou escrevendo nela).
@@ -402,6 +430,7 @@ impl Motor {
         for id in lidas {
             self.leitura_bloqueada.insert(id, 0);
         }
+        self.travar_janela(timer_id, so_atividade);
         let mut out = self.fechar_se(agora, MotivoFim::Pausa, |t| {
             t.timer_id == Some(timer_id) && so_atividade.is_none_or(|a| t.atividade_id == a)
         });
@@ -421,7 +450,8 @@ impl Motor {
     pub fn pausar_tudo(&mut self, agora: Ms) -> Vec<Mudanca> {
         let mut out = self.corte_do_dia(agora);
         let mut timers: Vec<i64> = vec![];
-        for id in self.abertos.iter().filter_map(|t| t.timer_id) {
+        // e o timer que a janela em foco ia passar a contar (spec 016): a troca dele trava
+        for id in self.abertos.iter().filter_map(|t| t.timer_id).chain(self.timer_esperando_janela()) {
             if !timers.contains(&id) {
                 timers.push(id);
             }
@@ -438,11 +468,12 @@ impl Motor {
     }
 
     /// O "Pausar tudo" de um espaço (rodada 20): o ⏸ de cada timer dado que tem algo aberto (o
-    /// manual, o Claude, a leitura). Os timers de outros espaços seguem rodando.
+    /// manual, o Claude, a leitura, a janela em foco) ou que a janela em foco ia passar a contar.
+    /// Os timers de outros espaços seguem rodando.
     pub fn pausar_timers(&mut self, ids: &[i64], agora: Ms) -> Vec<Mudanca> {
         let mut out = self.corte_do_dia(agora);
         let mut timers: Vec<i64> = vec![];
-        for id in self.abertos.iter().filter_map(|t| t.timer_id) {
+        for id in self.abertos.iter().filter_map(|t| t.timer_id).chain(self.timer_esperando_janela()) {
             if ids.contains(&id) && !timers.contains(&id) {
                 timers.push(id);
             }
@@ -474,7 +505,8 @@ impl Motor {
                 }
                 !timer_ids.is_empty()
             }
-            Pergunta::SessaoNova { .. } | Pergunta::ConversaNova { .. } => true,
+            // a do programa novo (spec 016) fica até ser respondida, mesmo saindo do programa
+            Pergunta::SessaoNova { .. } | Pergunta::ConversaNova { .. } | Pergunta::ProgramaNovo { .. } => true,
         });
         out
     }
@@ -545,6 +577,8 @@ impl Motor {
         // Buraco entre amostras maior que o tempo de uso: a leitura acaba na amostra anterior.
         if let Some(p) = anterior.filter(|p| a.t - p > self.cfg.uso_ms) {
             out.extend(self.leitura_acaba_no_buraco(p));
+            // a janela em foco também (spec 016)
+            out.extend(self.programa_acaba_no_buraco(p));
             // o trecho que só uma tarefa em segundo plano segurava também não conta o buraco
             // (spec 035, revisão I1)
             out.extend(self.fechar_por_tarefa_no_buraco(p, a.t));
@@ -584,6 +618,8 @@ impl Motor {
         let play = self.play_armado_na_amostra(&leitura, conclusiva, saida, a.t);
         out.extend(leitura);
         out.extend(play);
+        // o programa ou o site em foco (spec 016), depois da leitura, que vence
+        out.extend(self.programa_na_amostra(a));
         // a sessão lida nesta amostra (0.6.1): o lembrete dela conta desde aqui
         if let Some(id) = self.lendo_agora().map(str::to_string) {
             self.lida_em.insert(id, a.t);

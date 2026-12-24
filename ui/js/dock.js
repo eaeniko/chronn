@@ -49,6 +49,9 @@ import {
   esquecerEscolhas,
   sempreDoBotao,
   pedidoDeLigar,
+  linhaDoAgora,
+  pedidoDoPrograma,
+  naoContarDaPergunta,
 } from './componentes.js';
 import { faixa, faixaEncerrado, usarFaixa } from './editar.js';
 import { DICAS, gatilhos, criarFila } from './dicas.js';
@@ -304,8 +307,9 @@ function expandidoHtml(agora) {
     ? `<small class="dx-mais">${TEXTOS.perguntasDepois(resto.length)}</small>`
     : '';
   const pergunta = p ? `<div class="dx-ask${perguntaGrande(p) ? ' sn' : ''}">${htmlDaPergunta(p)}${mais}</div>` : '';
-  // o aviso de ligada sozinha vem antes da pergunta: dura só ~15 s e não pode ficar rolado para fora
-  const asks = avisoDeLigacao('dx-aviso') + pergunta + lendoAgora();
+  // o aviso de ligada sozinha vem antes da pergunta: dura só ~15 s e não pode ficar rolado para fora.
+  // Spec 016 (1A): o programa ou o site em foco que não conta, depois do "lendo:"
+  const asks = avisoDeLigacao('dx-aviso') + pergunta + lendoAgora() + linhaDoAgora(snap.foco_agora);
   // com algo rodando, o "Pausar tudo" toma o lugar da contagem (as linhas acesas já mostram quais).
   // Spec 038: pausa todos os espaços, e a dica diz o que roda fora da aba
   const pausarTudo = n ? `<button class="dpa" data-acao="pausar-tudo" title="${esc(dicaPausarTudoDoDock(snap, aba))}">${TEXTOS.pausarTudo}</button>` : '';
@@ -385,6 +389,17 @@ function fecharAviso(id, motivo = 'venceu') {
   }
   chamar('aviso_fechar', { id }).catch(() => {});
 }
+
+// spec 016: a regra criada pela lista que o dock pediu (a janela principal volta a se esconder): a
+// faixa "Blender passa a contar em Trabalho." com o "Desfazer" sai aqui, com os avisos do dock. O
+// "Desfazer" só chama os dois comandos das regras (o `desfazerDaRegra`)
+const DESFAZ_REGRA = ['salvar_regra_janela', 'remover_regra_janela'];
+window.__TAURI__.event.listen('faixa-de-regra', ({ payload }) => {
+  const desfazer = DESFAZ_REGRA.includes(payload?.desfazer?.[0]) ? payload.desfazer : null;
+  if (!payload?.texto) return;
+  if (desfazer) faixa(payload.texto, TEXTOS.desfazer, () => chamar(desfazer[0], desfazer[1]), 10_000);
+  else faixa(payload.texto);
+});
 
 window.__TAURI__.event.listen('aviso-clicado', async (ev) => {
   const a = avisoAtual;
@@ -717,6 +732,17 @@ async function aoClicar(ev) {
       break;
     case 'outro':
       await escolherTimer(pedidoDeLigar(d));
+      break;
+    // spec 016: o "Ligar" da linha "agora" e o "Escolher o timer…" da pergunta do programa novo abrem
+    // a lista na janela principal, como o "Outro timer…"; o "+ Novo timer…" abre o "Novo timer" lá
+    case 'ligar-programa':
+      await escolherTimer(pedidoDoPrograma(d));
+      break;
+    case 'novo-timer-programa':
+      await escolherTimer({ ...pedidoDoPrograma(d), abrir_novo: true });
+      break;
+    case 'nao-contar':
+      await naoContarDaPergunta(d, agir, faixa);
       break;
     case 'trocar': {
       // a sessão já tem timer (sem pergunta): o "+ Novo timer…" não entra. O aviso diz o timer

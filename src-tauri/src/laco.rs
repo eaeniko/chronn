@@ -1,15 +1,16 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 //! Laço de 5 s: fila dos hooks → motor, nomes das sessões, amostra do Windows (com a conversa
-//! aberta no app do Claude e os sinais do Chat), tique.
+//! aberta no app do Claude, os sinais do Chat e, spec 016, o programa e o site em foco), tique.
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::time::Duration;
 
 use nucleo::claude_registros::LeitorDoNome;
 use nucleo::diagnostico_leitura::Lentas;
-use nucleo::motor::{Amostra, ChatAberto, Conversa, SinaisDoChat};
+use nucleo::motor::{Amostra, ChatAberto, Conversa, Foco, SinaisDoChat};
+use nucleo::sites::{e_navegador, janela_anonima, le_o_site};
 use nucleo::tempo::Ms;
-use sinais::conversa::{e_app_do_claude, ConversaLida, LeitorConversa, SinaisChat, LIMITE_CONSULTA};
+use sinais::conversa::{e_app_do_claude, ConversaLida, LeitorConversa, MemoriaDaBarra, SinaisChat, LIMITE_CONSULTA};
 use sinais::JanelaInfo;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -74,6 +75,61 @@ pub fn amostra_de(
         chat: None,
         // o HWND (rodada 28): só em memória, para ligar a sessão do terminal à janela
         janela: Some(j.hwnd),
+        foco: None,
+        foco_de_fora: None,
+        sob_mouse: None,
+    }
+}
+
+/// Spec 016: o foco da amostra a partir da janela com o foco do Windows (`j`, com o mesmo HWND da
+/// janela em uso quando ela é a do foco). A janela do Chronn (`proprio_pid`) é neutra e não pede
+/// nada. O título só serve para reconhecer a janela anônima (`janela_anonima`), aqui, e não entra
+/// no `Foco`. A barra de endereço (`ler_site`, que devolve só o domínio) só é lida num navegador
+/// que lê o site (`le_o_site`: na 0.7.0, só o Edge; revisão final I2) e que não está numa janela
+/// anônima; nos outros, o foco fica sem site (o navegador conta inteiro, como um programa).
+/// `nome`: o nome amigável; `tela_cheia`: a janela cobre o monitor.
+pub fn foco_de(
+    j: Option<JanelaInfo>,
+    proprio_pid: u32,
+    nome: impl FnOnce(&JanelaInfo) -> String,
+    tela_cheia: impl FnOnce(&JanelaInfo) -> bool,
+    ler_site: impl FnOnce(&JanelaInfo) -> Option<String>,
+) -> Option<Foco> {
+    let j = j?;
+    if j.pid == proprio_pid {
+        return Some(Foco { processo: j.processo, janela: j.hwnd, neutra: true, ..Default::default() });
+    }
+    let anonima = janela_anonima(&j.processo, &j.titulo);
+    let site = if le_o_site(&j.processo) && !anonima { ler_site(&j) } else { None };
+    Some(Foco { nome: nome(&j), tela_cheia: tela_cheia(&j), site, anonima, janela: j.hwnd, neutra: false, processo: j.processo })
+}
+
+/// As janelas de fora que a linha "agora" olha com o Chronn em foco (spec 016,
+/// `sinais::janelas_de_fora`): a última que teve o foco e a debaixo do mouse. A lista aberta de um
+/// campo do próprio Chronn é do processo do WebView2, e não de um programa.
+pub fn janelas_do_agora(
+    foco: Option<&JanelaInfo>,
+    em_uso: Option<&JanelaInfo>,
+    ultima: impl FnOnce() -> Option<isize>,
+    janela: impl Fn(isize) -> Option<JanelaInfo>,
+    proprio_pid: u32,
+) -> (Option<JanelaInfo>, Option<JanelaInfo>) {
+    let fora = |j: &JanelaInfo| crate::programas::do_shell(&j.classe) || j.processo == "msedgewebview2";
+    sinais::janelas_de_fora(foco, em_uso, ultima, janela, proprio_pid, fora)
+}
+
+/// Lê (`ler`: `foco_de`) as janelas de fora na amostra. A debaixo do mouse só quando a linha precisa
+/// dela (`agora_pede_o_mouse`): a barra de endereço de um navegador por onde o mouse só passou não é
+/// lida à toa.
+pub fn ler_as_de_fora(
+    estado: &Estado,
+    a: &mut Amostra,
+    (ultima, sob_mouse): (Option<JanelaInfo>, Option<JanelaInfo>),
+    mut ler: impl FnMut(Option<JanelaInfo>) -> Option<Foco>,
+) {
+    a.foco_de_fora = ler(ultima);
+    if sob_mouse.is_some() && trava(estado).motor.agora_pede_o_mouse(a.foco_de_fora.as_ref()) {
+        a.sob_mouse = ler(sob_mouse);
     }
 }
 
@@ -198,6 +254,9 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
     // entrar ou sair do "segundo plano" (ou uma tarefa nova, que muda o "até quando" da etiqueta
     // "tarefa rodando"; spec 035) só muda a etiqueta: a tela precisa saber
     let etiqueta_fim = (&n.motor.segundo_plano, &n.motor.tarefas) != (&segundo_plano.0, &segundo_plano.1);
+    // spec 016 (revisão final I1): a linha "agora" (o foco que não conta) e as etiquetas "pausado
+    // até sair" e "encerrado hoje" mudam com o foco e com a trava que solta, sem `Mudanca`
+    let foco_antes = (n.motor.agora_do_foco(), nucleo::snapshot::parado_no_foco_agora(&n.motor));
     mud.extend(n.motor.amostra(&amostra));
     mud.extend(n.motor.tique(agora));
     n.aplicar(&mud)?;
@@ -208,7 +267,8 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
     let esperas = n.esperas_mudaram(agora);
     // "lendo" ↔ "escrevendo" só muda a etiqueta: nenhuma `Mudanca`, mas a tela precisa saber
     let etiqueta = n.motor.escrevendo_agora() != escrevia;
-    Ok(mudou || !mud.is_empty() || esperas || etiqueta || zerou || etiqueta_fim || varios)
+    let foco = foco_antes != (n.motor.agora_do_foco(), nucleo::snapshot::parado_no_foco_agora(&n.motor));
+    Ok(mudou || !mud.is_empty() || esperas || etiqueta || zerou || etiqueta_fim || varios || foco)
 }
 
 /// Spec 001: a amostra (já aplicada no motor) e as consultas lentas dela vão para o diagnóstico
@@ -251,6 +311,12 @@ pub fn iniciar(app: AppHandle) {
         // os sinais do Chat (rodada 27): outra thread, o mesmo teto, a cada ciclo, com a janela do
         // app do Claude em uso ou não
         let mut chat = LeitorConversa::do_chat();
+        // spec 016: a barra de endereço do navegador em foco, noutra thread, com o mesmo teto; só o
+        // domínio sai dela (o `dominio_de` roda lá)
+        let mut barra = LeitorConversa::da_barra(nucleo::sites::dominio_de);
+        // o último domínio lido na barra, com a janela (só em memória): com a pessoa digitando na
+        // barra, ou a consulta sem resposta no prazo, o site segue o de antes (revisão final M2)
+        let mut memoria_da_barra = MemoriaDaBarra::default();
         // spec 034: o id da sessão do Claude Code pelo id da página (os metadados do app)
         let mut sessoes_do_app = nucleo::sessoes_do_app::SessoesDoApp::do_usuario();
         let fila = fila::caminhos::fila();
@@ -291,7 +357,16 @@ pub fn iniciar(app: AppHandle) {
                 let (fuso, dia) = fuso_local();
                 trava(&estado).atualizar_fuso(fuso, dia);
                 let agora = agora_ms();
-                let (ocioso, janela) = amostrador.amostrar(agora);
+                let (ocioso, janela, foco) = amostrador.amostrar_com_foco(agora);
+                // spec 016: com o Chronn em foco (o clique no dock), as janelas de fora que a linha
+                // "agora" olha; elas nunca contam tempo
+                let de_fora = janelas_do_agora(
+                    foco.as_ref(),
+                    janela.as_ref(),
+                    janelas::ultima_janela_de_fora,
+                    sinais::win::janela_de_programa,
+                    std::process::id(),
+                );
                 let (atrasadas, seguradas, recomecos, refeitos) = (conversa.atrasadas, conversa.seguradas, conversa.recomecos, conversa.refeitos);
                 let mut a = amostra_de(
                     agora,
@@ -300,6 +375,28 @@ pub fn iniciar(app: AppHandle) {
                     |hwnd, em_foco| conversa.ler(hwnd, em_foco, LIMITE_CONSULTA),
                     |p| sessoes_do_app.cli_da_sessao(p),
                 );
+                // spec 016: o programa e o site em foco (o nome e o ícone guardados por executável)
+                let atrasadas_barra = barra.atrasadas;
+                let ler = |j: Option<JanelaInfo>, ler_site: &mut dyn FnMut(&JanelaInfo) -> Option<String>| {
+                    foco_de(
+                        j,
+                        std::process::id(),
+                        |j| match sinais::win::caminho_do_processo(j.pid) {
+                            Some(c) => crate::programas::nome_amigavel(&c),
+                            None => crate::programas::nome_do_exe(&j.processo),
+                        },
+                        |j| crate::programas::tela_cheia(j.hwnd, &j.classe),
+                        ler_site,
+                    )
+                };
+                let foco = sinais::dona_no_navegador(foco, e_navegador, sinais::win::janela_de_programa);
+                a.foco = ler(foco, &mut |j| memoria_da_barra.em_foco(j, barra.ler(j.hwnd, true, LIMITE_CONSULTA)));
+                ler_as_de_fora(&estado, &mut a, de_fora, |j| {
+                    ler(j, &mut |j| memoria_da_barra.de_fora(j, || barra.ler(j.hwnd, true, LIMITE_CONSULTA)))
+                });
+                if barra.atrasadas != atrasadas_barra {
+                    log_debug!("worktimer: a leitura da barra de endereço passou de 300 ms ({} vezes até agora)", barra.atrasadas);
+                }
                 if conversa.refeitos != refeitos {
                     log_debug!("worktimer: o cliente da UI Automation foi refeito por respostas vazias ({} vezes até agora)", conversa.refeitos);
                 }
@@ -734,6 +831,113 @@ mod testes {
         None
     }
 
+    /// Os fechos do `foco_de` contando as chamadas: (nome, tela cheia, barra).
+    struct Chamadas {
+        nome: std::cell::Cell<u32>,
+        tela: std::cell::Cell<u32>,
+        barra: std::cell::Cell<u32>,
+    }
+
+    impl Chamadas {
+        fn novas() -> Chamadas {
+            Chamadas { nome: Default::default(), tela: Default::default(), barra: Default::default() }
+        }
+        fn foco(&self, j: Option<JanelaInfo>, proprio: u32) -> Option<Foco> {
+            foco_de(
+                j,
+                proprio,
+                |j| {
+                    self.nome.set(self.nome.get() + 1);
+                    format!("Nome de {}", j.processo)
+                },
+                |_| {
+                    self.tela.set(self.tela.get() + 1);
+                    true
+                },
+                |j| {
+                    self.barra.set(self.barra.get() + 1);
+                    (j.hwnd == 42).then(|| "youtube.com".to_string())
+                },
+            )
+        }
+        fn contagem(&self) -> (u32, u32, u32) {
+            (self.nome.get(), self.tela.get(), self.barra.get())
+        }
+    }
+
+    fn janela_titulo(processo: &str, titulo: &str, pid: u32) -> Option<JanelaInfo> {
+        Some(JanelaInfo { processo: processo.into(), titulo: titulo.into(), classe: "Chrome_WidgetWin_1".into(), pid, hwnd: 42, em_foco: true })
+    }
+
+    #[test]
+    fn foco_de_chronn_e_neutro_sem_ler_nada() {
+        let c = Chamadas::novas();
+        let f = c.foco(janela_titulo("work-timer", "Chronn", 7), 7).expect("o foco");
+        assert!(f.neutra);
+        assert_eq!((f.processo.as_str(), f.janela, f.site, f.anonima, f.tela_cheia), ("work-timer", 42, None, false, false));
+        assert_eq!(c.contagem(), (0, 0, 0), "nada é pedido na janela do Chronn");
+        // nenhuma janela em foco: nenhum foco, nada pedido
+        assert_eq!(c.foco(None, 7), None);
+        assert_eq!(c.contagem(), (0, 0, 0));
+    }
+
+    #[test]
+    fn foco_de_anonima_nao_le_a_barra() {
+        let c = Chamadas::novas();
+        let f = c.foco(janela_titulo("msedge", "Nova guia - [InPrivate] - Microsoft Edge", 8), 7).expect("o foco");
+        assert!(f.anonima && !f.neutra);
+        assert_eq!(f.site, None);
+        assert_eq!(c.contagem().2, 0, "a barra da janela anônima não é lida");
+    }
+
+    #[test]
+    fn foco_de_fora_do_navegador_nao_le_a_barra() {
+        let c = Chamadas::novas();
+        let f = c.foco(janela_titulo("blender", "cena.blend - Blender", 8), 7).expect("o foco");
+        assert_eq!(f, Foco { processo: "blender".into(), nome: "Nome de blender".into(), janela: 42, neutra: false, site: None, anonima: false, tela_cheia: true });
+        assert_eq!(c.contagem(), (1, 1, 0));
+    }
+
+    #[test]
+    fn foco_de_navegador_le_o_dominio() {
+        let c = Chamadas::novas();
+        let f = c.foco(janela_titulo("msedge", "Um vídeo - YouTube - Microsoft Edge", 8), 7).expect("o foco");
+        assert_eq!(f, Foco { processo: "msedge".into(), nome: "Nome de msedge".into(), janela: 42, neutra: false, site: Some("youtube.com".into()), anonima: false, tela_cheia: true });
+        assert_eq!(c.contagem(), (1, 1, 1));
+        // o título não entra no foco: o mesmo foco com outro título
+        let c = Chamadas::novas();
+        assert_eq!(c.foco(janela_titulo("msedge", "Outra página", 8), 7), Some(f));
+    }
+
+    /// Revisão final I2 (spec 016): na 0.7.0 só o Edge lê o site (a janela InPrivate dele é a única
+    /// conferida). O Chrome e o Firefox seguem como programa: a barra nem é pedida (nenhuma UI
+    /// Automation), e o foco fica sem site (sem pergunta "Site novo" e sem site recente).
+    #[test]
+    fn foco_de_so_o_edge_le_o_site() {
+        for processo in ["chrome", "firefox", "brave", "vivaldi", "opera"] {
+            let c = Chamadas::novas();
+            let f = c.foco(janela_titulo(processo, "Um vídeo - YouTube", 8), 7).expect("o foco");
+            assert_eq!((f.processo.as_str(), f.site.as_deref(), f.anonima), (processo, None, false), "{processo}");
+            assert_eq!(c.contagem(), (1, 1, 0), "{processo}: a barra não é pedida");
+        }
+        // as marcas do título valem em todos: a janela anônima nunca conta
+        let c = Chamadas::novas();
+        assert!(c.foco(janela_titulo("chrome", "Nova guia (Incognito)", 8), 7).expect("o foco").anonima);
+        let c = Chamadas::novas();
+        assert_eq!(c.foco(janela_titulo("msedge", "Um vídeo - YouTube", 8), 7).expect("o foco").site.as_deref(), Some("youtube.com"));
+        assert_eq!(c.contagem().2, 1, "o Edge pede a barra");
+    }
+
+    /// Revisão M2 da parte A: o `nucleo::sites::chave_de_programa` reescreve o
+    /// `sinais::normalizar_processo` (o `nucleo` não depende do `sinais`); aqui, onde os dois se
+    /// encontram, eles não podem divergir.
+    #[test]
+    fn chave_de_programa_igual_ao_normalizar_processo() {
+        for entrada in [r"C:\Programas\Blender\blender.exe", "C:/Programas/Krita/krita.exe", r"C:\x\Code.EXE", "msedge", r"D:\a b\Meu App.exe", "explorer.Exe"] {
+            assert_eq!(nucleo::sites::chave_de_programa(entrada), Some(sinais::normalizar_processo(entrada)), "{entrada}");
+        }
+    }
+
     #[test]
     fn amostra_acha_a_sessao_do_code_pelo_id_da_pagina() {
         // spec 034: o id da página vira o da sessão do Claude Code pelos metadados do app
@@ -923,6 +1127,131 @@ mod testes {
         let n = trava(&e);
         assert!(n.banco.abertos().unwrap().is_empty());
         assert_eq!(n.motor.sessoes["chat:0a1b"].estado, nucleo::modelo::EstadoSessao::EsperandoVoce);
+    }
+
+    /// Amostra com o foco num programa fora do Chronn (sem conversa do Claude), usando o PC.
+    fn no_programa(t: Ms, processo: &str, nome: &str) -> Amostra {
+        let foco = Foco { processo: processo.into(), nome: nome.into(), janela: 7, ..Default::default() };
+        Amostra { t, foco: Some(foco), ..am(t, 0) }
+    }
+
+    /// Revisão final I1 (spec 016): trocar de um programa sem regra a outro só muda a linha
+    /// "agora" (nenhuma `Mudanca`), e a tela precisa saber: senão ela mostra o programa de antes, e
+    /// o "Ligar" liga o errado.
+    #[test]
+    fn a_linha_agora_que_muda_avisa_a_tela() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(9, 0));
+        let agora = |e: &Estado, t: Ms| trava(e).snapshot(t).unwrap().foco_agora.map(|a| a.valor);
+        assert!(ciclo(&e, &f, no_programa(h(9, 0), "blender", "Blender")).unwrap(), "a linha aparece");
+        assert_eq!(agora(&e, h(9, 0)).as_deref(), Some("blender"));
+        assert!(!ciclo(&e, &f, no_programa(h(9, 0) + 5_000, "blender", "Blender")).unwrap(), "o mesmo programa: nada muda");
+        assert!(ciclo(&e, &f, no_programa(h(9, 0) + 10_000, "krita", "Krita")).unwrap(), "a linha troca de programa");
+        assert_eq!(agora(&e, h(9, 0) + 10_000).as_deref(), Some("krita"));
+        assert!(trava(&e).motor.perguntas.is_empty(), "nenhuma pergunta no meio");
+        // o Chronn em foco não apaga a linha: nada muda
+        let mut chronn = no_programa(h(9, 0) + 15_000, "work-timer", "Chronn");
+        chronn.foco.as_mut().unwrap().neutra = true;
+        assert!(!ciclo(&e, &f, chronn).unwrap());
+        // nenhuma janela em foco: a linha some
+        assert!(ciclo(&e, &f, am(h(9, 0) + 20_000, 0)).unwrap(), "a linha some");
+        assert_eq!(agora(&e, h(9, 0) + 20_000), None);
+    }
+
+    /// O bug da 0.7.0 (24/12): o foco no dock (o clique para expandi-lo) e o Edge debaixo do mouse.
+    /// A linha aparece e a tela é avisada; a janela InPrivate não aparece nem tem a barra lida.
+    #[test]
+    fn a_linha_agora_com_o_foco_no_dock_mostra_o_edge() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(9, 0));
+        let proprio = std::process::id();
+        let janela = |processo: &str, titulo: &str, pid: u32, hwnd: isize| JanelaInfo { hwnd, ..janela_titulo(processo, titulo, pid).unwrap() };
+        let dock = janela("work-timer", "Chronn", proprio, 9);
+        // a amostra como o laço a monta, com o dock em foco
+        let no_dock = |t: Ms, em_uso: &JanelaInfo, ultima: Option<&JanelaInfo>| {
+            let c = Chamadas::novas();
+            let abertas = |h: isize| [Some(em_uso), ultima].into_iter().flatten().find(|j| j.hwnd == h).cloned();
+            let de_fora = janelas_do_agora(Some(&dock), Some(em_uso), || ultima.map(|j| j.hwnd), abertas, proprio);
+            let mut a = amostra_de(t, 0, Some(JanelaInfo { em_foco: em_uso.hwnd == dock.hwnd, ..em_uso.clone() }), |_, _| None, sem_metadados);
+            a.foco = c.foco(Some(dock.clone()), proprio);
+            ler_as_de_fora(&e, &mut a, de_fora, |j| c.foco(j, proprio));
+            (a, c.contagem().2)
+        };
+        let agora = |t: Ms| trava(&e).snapshot(t).unwrap().foco_agora.map(|a| (a.tipo, a.valor));
+        let claude = janela("claude", "Claude", 5, 41);
+        let edge = janela("msedge", "Um jogo - Microsoft Edge", 6, 42);
+        let privada = janela("msedge", "Um jogo - [InPrivate] - Microsoft Edge", 6, 42);
+        let s = |n: i64| h(9, 0) + n * 5_000;
+        // do Claude ao dock: nada a mostrar
+        ciclo(&e, &f, no_dock(s(0), &dock, Some(&claude)).0).unwrap();
+        assert_eq!(agora(s(0)), None);
+        // o mouse no Edge, sem clicar nele
+        assert!(ciclo(&e, &f, no_dock(s(1), &edge, Some(&claude)).0).unwrap(), "a linha aparece: a tela é avisada");
+        assert_eq!(agora(s(1)), Some(("site".into(), "youtube.com".into())));
+        // a janela InPrivate debaixo do mouse, e depois como a última que teve o foco
+        for (n, uso, ultima) in [(2, &privada, &claude), (3, &dock, &privada)] {
+            let (a, barra) = no_dock(s(n), uso, Some(ultima));
+            assert_eq!(barra, 0, "a barra da janela InPrivate não é lida");
+            ciclo(&e, &f, a).unwrap();
+            assert_eq!(agora(s(n)), None);
+        }
+        // o Edge clicado e largado entre duas amostras, com o mouse já no dock
+        assert!(ciclo(&e, &f, no_dock(s(4), &dock, Some(&edge)).0).unwrap());
+        assert_eq!(agora(s(4)), Some(("site".into(), "youtube.com".into())));
+        // outro Edge debaixo do mouse: a última já responde, e a barra dele não é lida
+        let outro = janela("msedge", "Outro - Microsoft Edge", 6, 43);
+        let (a, barra) = no_dock(s(5), &outro, Some(&edge));
+        assert_eq!((barra, a.sob_mouse), (1, None), "só a barra da última");
+        assert!(trava(&e).banco.abertos().unwrap().is_empty(), "nada conta tempo");
+    }
+
+    /// Revisão final I1 (spec 016): sair do programa travado pelo ⏸ ("pausado até sair") ou do
+    /// timer encerrado pelo ■ ("encerrado hoje") só muda a etiqueta (nenhuma `Mudanca`, e a linha
+    /// "agora" fica como estava, sem nada): a tela precisa saber.
+    #[test]
+    fn a_etiqueta_da_trava_que_sai_avisa_a_tela() {
+        etiqueta_do_foco_que_sai(true, "pausado_ate_sair");
+        etiqueta_do_foco_que_sai(false, "encerrado_hoje");
+    }
+
+    /// O Trabalho contando pelo Blender, parado pelo ⏸ (`pausar`) ou pelo ■; depois, o Krita (a
+    /// regra do Pessoal) e o Blender de novo, antes da troca valer.
+    fn etiqueta_do_foco_que_sai(pausar: bool, esperada: &str) {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(9, 0));
+        let t = {
+            let mut n = trava(&e);
+            let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+            let u = n.banco.criar_timer(None, "Pessoal", "#b00").unwrap();
+            n.salvar_regra_janela("programa", "blender", Some("Blender"), t).unwrap();
+            n.salvar_regra_janela("programa", "krita", Some("Krita"), u).unwrap();
+            t
+        };
+        let etiqueta = |ms: Ms| {
+            let s = trava(&e).snapshot(ms).unwrap();
+            s.grupos.iter().flat_map(|g| &g.timers).find(|x| x.id == t).and_then(|x| x.situacao.clone())
+        };
+        for i in 0..3 {
+            ciclo(&e, &f, no_programa(h(9, 0) + i * 5_000, "blender", "Blender")).unwrap();
+        }
+        assert_eq!(etiqueta(h(9, 0) + 10_000).as_deref(), Some("usando"));
+        {
+            let mut n = trava(&e);
+            let mud = if pausar { n.motor.pausar(t, h(9, 0) + 11_000) } else { n.motor.encerrar(t, h(9, 0) + 11_000) };
+            n.aplicar(&mud).unwrap();
+        }
+        assert!(!ciclo(&e, &f, no_programa(h(9, 0) + 15_000, "blender", "Blender")).unwrap(), "{esperada}: no Blender, nada muda");
+        assert_eq!(etiqueta(h(9, 0) + 15_000).as_deref(), Some(esperada));
+        // no Krita: a etiqueta sai, sem nenhuma `Mudanca` (a troca espera) e sem a linha "agora"
+        assert!(ciclo(&e, &f, no_programa(h(9, 0) + 20_000, "krita", "Krita")).unwrap(), "{esperada}: a etiqueta sai");
+        assert_eq!(etiqueta(h(9, 0) + 20_000), None);
+        assert_eq!(trava(&e).snapshot(h(9, 0) + 20_000).unwrap().foco_agora, None);
+        // de volta ao Blender antes da troca valer: a etiqueta volta
+        assert!(ciclo(&e, &f, no_programa(h(9, 0) + 25_000, "blender", "Blender")).unwrap(), "{esperada}: a etiqueta volta");
+        assert_eq!(etiqueta(h(9, 0) + 25_000).as_deref(), Some(esperada));
     }
 
     #[test]

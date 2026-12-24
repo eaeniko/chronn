@@ -3,6 +3,30 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.0] - 2026-12-24
+
+### Added
+- Link a program or a site to a timer. The timer counts on its own while that program or site has
+  the focus and you are using the PC. It pauses 5 seconds after you leave, and the row says
+  "using Blender".
+- ⏸ holds the rule until you leave the program, and ■ until the end of the day. The rule waits
+  while you read a Claude conversation. Time that overlaps in the same timer counts once.
+- "New program" and "New site" questions on the dock: "Which timer should count?" after 1 minute
+  of use in a row (30 seconds, 2 minutes or never in Settings). Each program asks only once, and
+  a browser is one program. Choosing a timer counts from the start of that use. There is no
+  question in full screen, with a manual ▶ running or while Chronn recognizes a Claude
+  conversation.
+- The expanded dock and the main window show what has the focus now when it does not count, with
+  a "Link" button.
+- Editing a timer has "Programs and sites for this timer", with a list of the open programs.
+  Settings → Programs and sites lists every link and what never counts.
+
+### Privacy
+- For now, Chronn reads the site only in Microsoft Edge. Its InPrivate windows never count or
+  show up. In other browsers, it counts the whole browser, like any program.
+- Chronn keeps only the program or the site you choose and the names of the programs it already
+  asked about, never the page address or the window title. Everything stays on your PC.
+
 ## [0.6.9] - 2026-12-17
 
 ### Added

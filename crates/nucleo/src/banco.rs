@@ -78,7 +78,24 @@ const COLUNAS_V5: [(&str, &str); 3] =
 pub const CHAVE_ENCERRADOS: &str = "encerrados";
 
 /// Versão do esquema que este código conhece.
-pub const VERSAO_ESQUEMA: i64 = 12;
+pub const VERSAO_ESQUEMA: i64 = 13;
+
+/// A versão 13 (spec 016): `regras_janela`, a regra que liga um programa (pelo executável) ou um
+/// site (pelo domínio) a um timer. Rodar de novo não muda nada; um app da versão 12 abre o banco (a
+/// tabela fica de fora do que ele grava).
+fn migrar_v13(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS regras_janela (
+            id INTEGER PRIMARY KEY,
+            tipo TEXT NOT NULL CHECK (tipo IN ('programa','site')),
+            valor TEXT NOT NULL,
+            nome TEXT,
+            timer_id INTEGER NOT NULL REFERENCES timers(id),
+            UNIQUE(tipo, valor)
+        );
+        PRAGMA user_version = 13;",
+    )
+}
 
 /// A versão 12 (0.6.1): `contas.rotulo`, o rótulo da conta lido do `~/.claude.json` ("Nome ·
 /// ni•••@dominio · Pro"), nunca o id. Rodar de novo não muda nada; um app da versão 11 abre o banco
@@ -218,6 +235,14 @@ fn relogio_do_sistema() -> (Ms, i32) {
     (l.timestamp_millis(), l.offset().local_minus_utc() / 60)
 }
 
+/// Uma linha de `regras_janela` (id, tipo, valor, nome, timer_id, nas cinco primeiras colunas).
+fn regra_janela_de(r: &rusqlite::Row) -> Result<RegraJanela> {
+    let tipo: String = r.get(1)?;
+    let tipo = TipoJanela::de_str(&tipo)
+        .ok_or_else(|| rusqlite::Error::InvalidColumnType(1, "tipo".into(), rusqlite::types::Type::Text))?;
+    Ok(RegraJanela { id: r.get(0)?, tipo, valor: r.get(2)?, nome: r.get(3)?, timer_id: r.get(4)? })
+}
+
 /// A coluna existe na tabela?
 fn tem_coluna(conn: &Connection, tabela: &str, coluna: &str) -> Result<bool> {
     let mut st = conn.prepare(&format!("PRAGMA table_info({tabela})"))?;
@@ -343,6 +368,7 @@ impl Banco {
             migrar_v10(&tx)?;
             migrar_v11(&tx)?;
             migrar_v12(&tx)?;
+            migrar_v13(&tx)?;
             tx.commit()?;
         }
         marcar_application_id(&conn)?;
@@ -964,7 +990,8 @@ impl Banco {
                 Mudanca::Reatribuir { .. } => self.mexeu_no_passado(None),
                 // muda também as linhas abertas, que podem ser de antes do `desde` (spec 007)
                 Mudanca::ReatribuirDesde { .. } => self.mexeu_no_passado(None),
-                Mudanca::Sessao(_) | Mudanca::Encerrados { .. } | Mudanca::Conta { .. } | Mudanca::Pergunta(..) | Mudanca::PerguntaResolvida(_) => {}
+                Mudanca::Sessao(_) | Mudanca::Encerrados { .. } | Mudanca::Conta { .. } | Mudanca::Pergunta(..) | Mudanca::PerguntaResolvida(_)
+                | Mudanca::ProgramaPerguntado(_) => {}
             }
         }
         let tx = self.conn.unchecked_transaction()?;
@@ -1050,6 +1077,14 @@ impl Banco {
                             origem = CASE WHEN excluded.visto_em >= visto_em THEN COALESCE(excluded.origem, origem) ELSE origem END",
                         params![id, origem, visto_em],
                     )?;
+                }
+                // spec 016: na mesma transação (`salvar_config_app` usa a mesma conexão)
+                Mudanca::ProgramaPerguntado(p) => {
+                    let mut c = self.config_app()?;
+                    if !c.programas_perguntados.contains(p) {
+                        c.programas_perguntados.push(p.clone());
+                        self.salvar_config_app(&c)?;
+                    }
                 }
                 Mudanca::Pergunta(..) | Mudanca::PerguntaResolvida(_) => {}
             }
@@ -1362,6 +1397,44 @@ impl Banco {
     /// Remove a regra; `false` se ela nao existia.
     pub fn remover_regra_pasta(&self, id: i64) -> Result<bool> {
         Ok(self.conn.execute("DELETE FROM regras_pasta WHERE id = ?1", params![id])? > 0)
+    }
+
+    // ---- regras de janela (spec 016) ----
+
+    pub fn regras_janela(&self) -> Result<Vec<RegraJanela>> {
+        let mut st = self.conn.prepare("SELECT id, tipo, valor, nome, timer_id FROM regras_janela ORDER BY id")?;
+        let v = st.query_map([], regra_janela_de)?;
+        v.collect()
+    }
+
+    /// Cria a regra; a mesma chave (tipo e valor) de outro timer passa para este, e o nome novo (se
+    /// vier) troca o antigo. Devolve o id da linha. O valor chega normalizado (quem normaliza é o app).
+    pub fn criar_regra_janela(&self, tipo: TipoJanela, valor: &str, nome: Option<&str>, timer_id: i64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO regras_janela (tipo, valor, nome, timer_id) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(tipo, valor) DO UPDATE SET timer_id = excluded.timer_id, nome = COALESCE(excluded.nome, nome)",
+            params![tipo.as_str(), valor, nome, timer_id],
+        )?;
+        self.conn.query_row(
+            "SELECT id FROM regras_janela WHERE tipo = ?1 AND valor = ?2",
+            params![tipo.as_str(), valor],
+            |r| r.get(0),
+        )
+    }
+
+    /// Regras com o nome do timer (inclusive de timer arquivado), por `id`.
+    pub fn regras_janela_com_timer(&self) -> Result<Vec<(RegraJanela, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT r.id, r.tipo, r.valor, r.nome, r.timer_id, COALESCE(t.nome, '') FROM regras_janela r
+             LEFT JOIN timers t ON t.id = r.timer_id ORDER BY r.id",
+        )?;
+        let v = st.query_map([], |r| Ok((regra_janela_de(r)?, r.get(5)?)))?;
+        v.collect()
+    }
+
+    /// Remove a regra; `false` se ela nao existia.
+    pub fn remover_regra_janela(&self, id: i64) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM regras_janela WHERE id = ?1", params![id])? > 0)
     }
 
     // ---- configuracao ----
@@ -2980,5 +3053,59 @@ mod testes {
         // valor estragado conta como nenhum
         b.gravar_valor(CHAVE_ENCERRADOS, "lixo").unwrap();
         assert_eq!(b.encerrados().unwrap(), None);
+    }
+
+    // ---- spec 016: as regras de janela (esquema v13) ----
+
+    fn tem_tabela_regras_janela(b: &Banco) -> bool {
+        b.conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'regras_janela'", [], |r| r.get::<_, i64>(0)).unwrap() == 1
+    }
+
+    #[test] fn migra_v12_para_v13_cria_regras_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("w.db");
+        {
+            // um banco da versão 12, sem a tabela
+            let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+            b.conn.execute_batch("DROP TABLE regras_janela; PRAGMA user_version = 12;").unwrap();
+            let t = b.criar_timer(None, "Trabalho", "#111").unwrap();
+            b.criar_regra_pasta("C:\\p", t).unwrap();
+        }
+        let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+        let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 13);
+        assert_eq!(VERSAO_ESQUEMA, 13);
+        assert!(tem_tabela_regras_janela(&b));
+        assert!(b.regras_janela().unwrap().is_empty());
+        assert_eq!(b.regras_pasta().unwrap().len(), 1, "o que já havia fica");
+        // o CHECK do tipo
+        assert!(b.conn.execute("INSERT INTO regras_janela (tipo, valor, timer_id) VALUES ('outro', 'x', 1)", []).is_err());
+    }
+
+    #[test] fn regra_janela_unica_por_chave() {
+        let b = Banco::abrir_memoria().unwrap();
+        let a = b.criar_timer(None, "Trabalho", "#111").unwrap();
+        let c = b.criar_timer(None, "Pessoal", "#222").unwrap();
+        let id = b.criar_regra_janela(TipoJanela::Programa, "krita", Some("Krita"), a).unwrap();
+        // a mesma chave noutro timer: troca o timer e devolve o mesmo id; sem nome novo, o nome fica
+        assert_eq!(b.criar_regra_janela(TipoJanela::Programa, "krita", None, c).unwrap(), id);
+        let r = b.regras_janela().unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].timer_id, r[0].nome.as_deref()), (c, Some("Krita")));
+        // com nome novo, o nome muda
+        b.criar_regra_janela(TipoJanela::Programa, "krita", Some("Krita 5"), c).unwrap();
+        assert_eq!(b.regras_janela().unwrap()[0].nome.as_deref(), Some("Krita 5"));
+        // programa e site com o mesmo valor convivem
+        let site = b.criar_regra_janela(TipoJanela::Site, "krita", None, a).unwrap();
+        assert_ne!(site, id);
+        let r = b.regras_janela().unwrap();
+        assert_eq!(r.iter().map(|x| (x.tipo, x.id)).collect::<Vec<_>>(), [(TipoJanela::Programa, id), (TipoJanela::Site, site)]);
+        assert_eq!(r[0].chave(), ChaveJanela { tipo: TipoJanela::Programa, valor: "krita".into() });
+        // com o nome do timer, e o remover
+        let v = b.regras_janela_com_timer().unwrap();
+        assert_eq!((v[0].1.as_str(), v[1].1.as_str()), ("Pessoal", "Trabalho"));
+        assert!(b.remover_regra_janela(id).unwrap());
+        assert!(!b.remover_regra_janela(id).unwrap());
+        assert_eq!(b.regras_janela().unwrap().len(), 1);
     }
 }

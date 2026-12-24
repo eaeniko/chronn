@@ -228,6 +228,9 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 /* a lista segura pelo menos 4 linhas à vista; as perguntas, em cima, rolam se não couberem (a
    barra fina vem do tema.css) */
 .dx-lista { flex: 1 1 0; min-height: min(11rem, 55%); overflow-y: auto; margin: 0 calc(-1 * var(--e-1)); padding: 0 var(--e-1); }
+/* spec 016: com a pergunta grande (a do programa novo, a da sessão nova), ela fica inteira à vista no
+   expandido de 450 px, com o "Não contar" embaixo; quem rola é a lista, que segura umas duas linhas */
+.dx-asks:has(.dx-ask.sn) + .dx-lista { min-height: min(4.5rem, 25%); }
 /* spec 038: o painel da aba vazia entra no Tab; o anel de foco dos botões, por dentro (a lista rola) */
 .dx-lista:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: var(--r-md); }
 /* spec 038 (US 038.3, a R1): a faixa "Recentes" no topo da lista, separada dos grupos por uma linha fina */
@@ -247,7 +250,7 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
   padding: 0 var(--e-1); border-radius: var(--r-pill); background: color-mix(in srgb, var(--s) var(--chip), var(--pn));
 }
 .dx-r .sit.esperando { --s: var(--sinal); font-weight: 600; }
-.dx-r .sit.pausado { --s: var(--tx3); }
+.dx-r .sit.pausado, .dx-r .sit.encerrado_hoje { --s: var(--tx3); }
 .dx-r.on { background: var(--pn); color: var(--tx); }
 .dx-r.on i { box-shadow: 0 0 0 .1875rem color-mix(in srgb, var(--c) 30%, transparent); }
 .dx-r .t { margin-left: auto; font-size: var(--f-14); color: var(--mu); }
@@ -270,6 +273,22 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-aviso + .dx-ask { margin-top: var(--e-1); }
 .dx-lendo { margin: var(--e-2) 2px 0; font-size: var(--f-12); color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dx-lendo b { color: var(--tx2); font-weight: 550; }
+/* spec 016 (1A, a .ag do mockup): "agora: Blender · não conta" numa linha com fundo, depois do
+   "lendo:": o ícone genérico do tipo à esquerda, o texto que corta com reticências e o "Ligar" como
+   botão pequeno encostado à direita, com o alvo de 28 px */
+.dx-agora {
+  display: flex; align-items: center; gap: var(--e-2); margin-top: var(--e-2); padding: 2px 2px 2px var(--e-2); min-width: 0;
+  border-radius: var(--r-md); background: var(--pn2); font-size: var(--f-12); color: var(--tx2);
+}
+.dx-agora > .ico { width: var(--ic-14); height: var(--ic-14); flex-shrink: 0; color: var(--tx3); }
+.dx-agora-t { display: flex; gap: .3em; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+.dx-agora-t > span { flex-shrink: 0; }
+.dx-agora b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx); font-weight: 600; }
+.dx-agora-bt {
+  margin-left: auto; flex-shrink: 0; min-height: 1.75rem; padding: 0 var(--e-3); border-radius: var(--r-sm);
+  background: var(--btn); color: var(--tx); font-size: var(--f-12); font-weight: 600;
+}
+.dx-agora-bt:hover { background: var(--btn-h); }
 .dx-ask b { color: var(--tx); font-weight: 600; }
 .dx-ask .mu { color: var(--mu); }
 .dx-ask .o { margin-top: var(--e-1); gap: var(--e-1); }

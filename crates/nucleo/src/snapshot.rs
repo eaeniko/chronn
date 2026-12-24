@@ -4,7 +4,10 @@ use serde::Serialize;
 
 use crate::banco::Banco;
 use crate::config::{texto_de_corte, ConfigApp};
-use crate::modelo::{Atividade, ContaClaude, EstadoSessao, Grupo, Ligacao, MotivoFim, Origem, Pergunta, Sessao, Timer, Trecho, ATIVIDADE_REUNIAO};
+use crate::modelo::{
+    Atividade, ContaClaude, EstadoSessao, Grupo, Ligacao, MotivoFim, Origem, Pergunta, RegraJanela, Sessao, TipoJanela, Timer, Trecho,
+    ATIVIDADE_REUNIAO,
+};
 use crate::motor::{chave_de_pasta, raiz_do_projeto, sugestao_de_pasta, Motor, AVISO_LIGADA_MS};
 use crate::pastas::VariosLidos;
 use crate::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms, MIN};
@@ -60,6 +63,20 @@ pub struct Snapshot {
     /// O que os timers fora da tela (arquivados, ou de grupo ou espaço arquivado; spec 004)
     /// contaram hoje: o total do dia soma (a soma e o tempo real), e a dica diz quanto é deles.
     pub escondidos_hoje: Vec<EscondidoHojeDto>,
+    /// A linha "agora" do dock expandido (spec 016): o último foco fora do Chronn, quando ele não
+    /// conta pelo foco (`Motor::agora_do_foco`). O nome `agora` já é o instante do estado.
+    pub foco_agora: Option<AgoraDto>,
+}
+
+/// O que está em foco e não conta (spec 016, a linha "agora: Blender · não conta · Ligar").
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AgoraDto {
+    /// "programa" ou "site".
+    pub tipo: String,
+    /// A chave: o executável normalizado ou o domínio.
+    pub valor: String,
+    /// O nome para a tela: o amigável do programa, ou o domínio.
+    pub nome: String,
 }
 
 /// Um timer fora da tela com tempo hoje (spec 004): o que o total do dia precisa dele.
@@ -170,7 +187,13 @@ pub struct TimerDto {
     /// `"segundo_plano"` (a sessão espera você com uma tarefa em segundo plano ainda rodando, sem
     /// contar: o ⏸ soltou o trecho; rodada 13). Os dois últimos valem até a virada do dia; cada
     /// lugar da tela corta pelo tempo dele (`espera_ultima` e os Ajustes "Esperando você").
+    /// Spec 016, com o nome em `programa`: `"usando"` (conta pelo programa ou site em foco),
+    /// `"pausado_ate_sair"` (o ⏸ travou a regra do foco até você sair dela) e `"encerrado_hoje"` (o
+    /// ■ deixou inerte a regra do foco).
     pub situacao: Option<String>,
+    /// O nome que a etiqueta da janela em foco mostra (spec 016; "usando Blender", "pausado até
+    /// sair do Blender"): o `nome` da regra, ou o valor dela.
+    pub programa: Option<String>,
     /// Com a situação `"tarefa"` (spec 035): desde quando o trecho segue só pela tarefa (o fim do
     /// turno) e até quando ela conta no máximo (o teto; nulo depois da notificação de fim).
     pub tarefa_desde: Option<Ms>,
@@ -308,6 +331,21 @@ pub struct PerguntaDto {
     /// A pergunta `sessao_nova` (0.6.1): a pasta de agora é larga demais para uma regra (a pasta do
     /// usuário, o drive, o home de uma distro): o dock diz para abrir o `claude` dentro do projeto.
     pub pasta_larga: bool,
+    /// A pergunta `programa_novo` (spec 016): o programa ou o site dela.
+    pub programa: Option<ProgramaDaPergunta>,
+}
+
+/// O programa ou o site da pergunta `programa_novo` (spec 016).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProgramaDaPergunta {
+    /// "programa" ou "site".
+    pub tipo: String,
+    /// A chave: o executável normalizado ("blender") ou o domínio.
+    pub valor: String,
+    /// O nome amigável do programa, ou o domínio.
+    pub nome: String,
+    /// O nome amigável do navegador, só no site.
+    pub navegador: Option<String>,
 }
 
 /// Uma pasta da lista do "Sempre que for na pasta" (rodada 27).
@@ -332,14 +370,17 @@ const COR_SEM_GRUPO: &str = "#8a8f98";
 pub const OPCAO_NOVO_TIMER: &str = "novo";
 
 /// Motivo de o timer estar rodando, como chave (rodada 23: a interface monta o texto): Claude
-/// ("claude") vence leitura ("leitura", ou "escrita" na conversa lida), que vence o play manual
-/// ("manual"). A reunião manual (👥) vem na frente: "reuniao", ou "reuniao+claude" com o Claude
-/// trabalhando junto (a sobreposição permitida).
+/// ("claude") vence leitura ("leitura", ou "escrita" na conversa lida), que vence o programa ou o
+/// site em foco ("janela", spec 016), que vence o play manual ("manual"). A reunião manual (👥)
+/// vem na frente: "reuniao", ou "reuniao+claude" com o Claude trabalhando junto (a sobreposição
+/// permitida).
 fn motivo(origens: &[Origem], escrevendo: bool, reuniao: bool) -> Option<String> {
     let m = if origens.contains(&Origem::Claude) {
         Some("claude")
     } else if origens.contains(&Origem::Leitura) {
         Some(if escrevendo { "escrita" } else { "leitura" })
+    } else if origens.contains(&Origem::Janela) {
+        Some("janela")
     } else if origens.contains(&Origem::Manual) && !reuniao {
         Some("manual")
     } else {
@@ -387,21 +428,64 @@ pub fn proximo_vencimento(motor: &Motor, cfg: &ConfigApp, pausados: &[Ms], agora
 
 /// O que o timer está fazendo (a etiqueta). A reunião manual (👥) vem na frente: é o que você
 /// está fazendo e o que precisa lembrar de parar. Depois, Claude trabalhando, a leitura (ou a
-/// escrita), o ▶ manual ("manual", rodada 13), e por fim as sessões que esperam você (o
-/// lembrete, com o timer parado): "esperando" quando alguma terminou tudo, "segundo_plano" quando
-/// todas as que esperam têm uma tarefa em segundo plano rodando (`Motor::em_segundo_plano`).
+/// escrita), o programa ou o site em foco ("usando", spec 016), o ▶ manual ("manual", rodada 13),
+/// a regra do foco parada ("pausado_ate_sair" pelo ⏸, "encerrado_hoje" pelo ■; `parado_no_foco`)
+/// e por fim as sessões que esperam você (o lembrete, com o timer parado): "esperando" quando
+/// alguma terminou tudo, "segundo_plano" quando todas as que esperam têm uma tarefa em segundo
+/// plano rodando (`Motor::em_segundo_plano`).
 fn situacao(motor: &Motor, timer_id: i64, origens: &[Origem], reuniao: bool, dia_inicio: Ms, agora: Ms) -> Option<String> {
     let claude = situacao_claude(motor, timer_id, origens, dia_inicio, agora);
     let s = if reuniao {
         "reuniao"
     } else if matches!(claude.as_deref(), Some("trabalhando" | "tarefa" | "lendo" | "escrevendo")) {
         return claude;
+    } else if origens.contains(&Origem::Janela) {
+        "usando"
     } else if origens.contains(&Origem::Manual) {
         "manual"
+    } else if let Some((s, _)) = parado_no_foco(motor, timer_id) {
+        s
     } else {
         return claude;
     };
     Some(s.to_string())
+}
+
+/// O nome que a etiqueta mostra para uma regra de janela: o `nome` dela, ou o valor.
+fn nome_da_regra(r: &RegraJanela) -> String {
+    r.nome.clone().unwrap_or_else(|| r.valor.clone())
+}
+
+/// A regra do último foco fora do Chronn é do timer, e ele está parado nela (spec 016): o ■
+/// ("encerrado_hoje"), ou a trava do ⏸ nessa mesma regra ("pausado_ate_sair"), com o nome dela.
+fn parado_no_foco(motor: &Motor, timer_id: i64) -> Option<(&'static str, String)> {
+    let r = motor.regra_do_ultimo_foco().filter(|r| r.timer_id == timer_id)?;
+    let s = if motor.encerrado(Some(timer_id)) {
+        "encerrado_hoje"
+    } else if motor.trava_janela(timer_id) == Some(&r.chave()) {
+        "pausado_ate_sair"
+    } else {
+        return None;
+    };
+    Some((s, nome_da_regra(r)))
+}
+
+/// A etiqueta parada no foco de agora (spec 016; `parado_no_foco`): o timer da regra do último
+/// foco, a situação e o nome. Só um timer pode ter uma (o da regra do último foco). Nenhuma
+/// `Mudanca` a muda: o laço compara antes e depois da amostra para avisar a tela (revisão final
+/// I1).
+pub fn parado_no_foco_agora(motor: &Motor) -> Option<(i64, &'static str, String)> {
+    let t = motor.regra_do_ultimo_foco()?.timer_id;
+    parado_no_foco(motor, t).map(|(s, nome)| (t, s, nome))
+}
+
+/// O programa ou o site da etiqueta do timer (spec 016): a regra pela qual ele conta agora, ou a
+/// do foco em que ele está parado (`parado_no_foco`).
+fn programa_da_etiqueta(motor: &Motor, timer_id: i64) -> Option<String> {
+    match motor.contando_janela(timer_id) {
+        Some(c) => Some(motor.programas.regras.iter().find(|r| r.chave() == *c).map_or_else(|| c.valor.clone(), nome_da_regra)),
+        None => parado_no_foco(motor, timer_id).map(|(_, nome)| nome),
+    }
 }
 
 /// O que o Claude está fazendo no timer, sem os manuais (rodada 14): trabalhando (ou "tarefa",
@@ -726,6 +810,30 @@ fn pergunta_dto(
             },
             contar_ou_nao(*de, *ate),
         ),
+        // o programa ou o site novo (spec 016), com o título da sessão nova; "escolher" e "novo"
+        // a página trata, como o "outro" e o "novo" da sessão nova
+        Pergunta::ProgramaNovo { chave, .. } => {
+            let nao_contar = if chave.tipo == TipoJanela::Site { "pg.nao_contar_site" } else { "pg.nao_contar_programa" };
+            (
+                "programa_novo",
+                t_("pg.em_qual_timer"),
+                vec![
+                    ("escolher".to_string(), t_("pg.escolher_o_timer")),
+                    (OPCAO_NOVO_TIMER.to_string(), t_("pg.novo_timer")),
+                    ("agora_nao".to_string(), t_("pg.agora_nao")),
+                    ("nao_contar".to_string(), t_(nao_contar)),
+                ],
+            )
+        }
+    };
+    let programa = match p {
+        Pergunta::ProgramaNovo { chave, nome, navegador, .. } => Some(ProgramaDaPergunta {
+            tipo: chave.tipo.as_str().to_string(),
+            valor: chave.valor.clone(),
+            nome: nome.clone(),
+            navegador: navegador.clone(),
+        }),
+        _ => None,
     };
     // a pasta do usuário (ou o drive, ou o home de uma distro) não vira regra: o dock diz para
     // abrir o `claude` dentro do projeto (0.6.1)
@@ -746,6 +854,7 @@ fn pergunta_dto(
         conta_rotulo: None,
         conta_curta: None,
         pasta_larga,
+        programa,
     }
 }
 
@@ -797,6 +906,7 @@ fn perguntas_de_conta(i: Idioma, contas: &[ContaClaude], espacos: &[crate::model
                 conta_rotulo: rotulo_na_tela(c, contas),
                 conta_curta: Some(c.id.chars().take(4).collect()),
                 pasta_larga: false,
+                programa: None,
             }
         })
         .collect()
@@ -924,6 +1034,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
             rodando: !origens.is_empty(),
             motivo: motivo(&origens, motor.escrevendo_agora(), reuniao),
             situacao: situacao(motor, t.id, &origens, reuniao, dia_inicio, agora),
+            programa: programa_da_etiqueta(motor, t.id),
             tarefa_desde: motor.tarefa_no_timer(t.id, agora).map(|(d, _)| d),
             tarefa_ate: motor.tarefa_no_timer(t.id, agora).and_then(|(_, a)| a),
             espera_desde: motor
@@ -1078,6 +1189,19 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
         let c = banco.conteudo_do_espaco(e.id)?;
         (e.ativos, e.arquivados) = (c.ativos, c.arquivados);
     }
+    // as perguntas na ordem em que nasceram, com as do programa novo (spec 016) depois de todas as
+    // outras, as da conta também: o dock mostra só a primeira, e a do programa novo não expira nem
+    // sai com ⏸ ou ▶ (sem resposta, tapava a sessão nova e a volta; revisão final I3)
+    let programa_novo = |p: &Pergunta| matches!(p, Pergunta::ProgramaNovo { .. });
+    let dto = |(id, p): &(u64, Pergunta)| pergunta_dto(*id, p, &timers, &rotulos, &atividades, dia_inicio, corte, motor, i, varios_lidos);
+    let perguntas = motor
+        .perguntas
+        .iter()
+        .filter(|(_, p)| !programa_novo(p))
+        .map(dto)
+        .chain(perguntas_de_conta(i, &contas, &espacos_dos_botoes, motor, dia))
+        .chain(motor.perguntas.iter().filter(|(_, p)| programa_novo(p)).map(dto))
+        .collect();
 
     Ok(Snapshot {
         dia: dia_texto,
@@ -1085,12 +1209,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
         agora,
         rodando: grupos_dto.iter().flat_map(|g| &g.timers).filter(|t| t.rodando).count(),
         grupos: grupos_dto,
-        perguntas: motor
-            .perguntas
-            .iter()
-            .map(|(id, p)| pergunta_dto(*id, p, &timers, &rotulos, &atividades, dia_inicio, corte, motor, i, varios_lidos))
-            .chain(perguntas_de_conta(i, &contas, &espacos_dos_botoes, motor, dia))
-            .collect(),
+        perguntas,
         lendo: motor.lendo_agora().map(str::to_string),
         escrevendo: motor.escrevendo_agora(),
         avisos: avisos(i, motor, &timers, agora),
@@ -1103,6 +1222,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
         hooks_religados: vec![],
         leitura_app: Default::default(),
         escondidos_hoje,
+        foco_agora: motor.agora_do_foco().map(|(c, nome)| AgoraDto { tipo: c.tipo.as_str().to_string(), valor: c.valor, nome }),
         contas: contas
             .iter()
             .map(|c| ContaDto {
@@ -2217,5 +2337,207 @@ mod testes {
         };
         let d = sessao_dto(Idioma::Pt, &s, &[]);
         assert_eq!((d.criada_em, d.ultimo_evento), (h(8, 0), h(9, 5)));
+    }
+
+    // Spec 016: as etiquetas da janela em foco, a pergunta do programa novo e a linha "agora".
+
+    /// O foco em `processo` (com o nome amigável `nome`), com uso.
+    fn foco_em(t: Ms, processo: &str, nome: &str) -> crate::motor::Amostra {
+        crate::motor::Amostra {
+            t,
+            ocioso_ms: 1_000,
+            processo: Some(processo.into()),
+            em_foco: true,
+            foco: Some(crate::motor::Foco { processo: processo.into(), nome: nome.into(), janela: 7, ..Default::default() }),
+            ..Default::default()
+        }
+    }
+    fn blender_em(t: Ms) -> crate::motor::Amostra { foco_em(t, "blender", "Blender") }
+    /// O foco no dock do Chronn.
+    fn no_dock(t: Ms) -> crate::motor::Amostra {
+        let mut a = foco_em(t, "work-timer", "Chronn");
+        a.neutra = true;
+        a.foco.as_mut().unwrap().neutra = true;
+        a
+    }
+    fn regra_do_blender(timer_id: i64) -> RegraJanela {
+        RegraJanela { id: 1, tipo: TipoJanela::Programa, valor: "blender".into(), nome: Some("Blender".into()), timer_id }
+    }
+    /// O timer `t` contando pelo Blender desde 9:00 (amostras até 9:00:10), gravado no banco.
+    fn usando_blender(b: &Banco, t: i64) -> Motor {
+        let mut m = motor(h(8, 0));
+        m.definir_regras_janela(vec![regra_do_blender(t)]);
+        for i in 0..3 {
+            b.aplicar(&m.amostra(&blender_em(h(9, 0) + i * 5_000))).unwrap();
+        }
+        assert_eq!(m.contando_janela(t).map(|c| c.valor.as_str()), Some("blender"));
+        m
+    }
+    fn etiqueta(b: &Banco, m: &Motor, t: i64, agora: Ms) -> (Option<String>, Option<String>) {
+        let s = montar(b, m, agora).unwrap();
+        let x = s.grupos.iter().flat_map(|g| &g.timers).find(|x| x.id == t).unwrap();
+        (x.situacao.clone(), x.programa.clone())
+    }
+    fn par(s: &str, p: &str) -> (Option<String>, Option<String>) { (Some(s.into()), Some(p.into())) }
+
+    #[test]
+    fn etiqueta_usando() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let m = usando_blender(&b, t);
+        let s = montar(&b, &m, h(9, 1)).unwrap();
+        let timer = s.grupos.iter().flat_map(|g| &g.timers).find(|x| x.id == t).unwrap();
+        assert!(timer.rodando);
+        assert_eq!(timer.motivo.as_deref(), Some("janela"));
+        assert_eq!((timer.situacao.clone(), timer.programa.clone()), par("usando", "Blender"));
+        assert_eq!(timer.trechos, vec![TrechoDto { inicio: h(9, 0), fim: None, origem: "janela".into(), atividade_id: 1 }]);
+        // a regra de site (sem nome): o domínio dela
+        let mut m = motor(h(8, 0));
+        m.definir_regras_janela(vec![RegraJanela { id: 2, tipo: TipoJanela::Site, valor: "youtube.com".into(), nome: None, timer_id: t }]);
+        for i in 0..2 {
+            let mut a = foco_em(h(10, 0) + i * 5_000, "msedge", "Microsoft Edge");
+            a.foco.as_mut().unwrap().site = Some("m.youtube.com".into());
+            b.aplicar(&m.amostra(&a)).unwrap();
+        }
+        assert_eq!(etiqueta(&b, &m, t, h(10, 1)), par("usando", "youtube.com"));
+    }
+
+    #[test]
+    fn etiqueta_pausado_ate_sair() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let mut m = usando_blender(&b, t);
+        b.aplicar(&m.pausar(t, h(9, 1))).unwrap();
+        b.aplicar(&m.amostra(&blender_em(h(9, 1) + 5_000))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 1) + 6_000), par("pausado_ate_sair", "Blender"));
+        // olhando o dock (o Chronn em foco): segue
+        b.aplicar(&m.amostra(&no_dock(h(9, 1) + 10_000))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 1) + 11_000), par("pausado_ate_sair", "Blender"));
+        // noutro programa (a trava ainda espera a segunda amostra fora): sem a etiqueta
+        b.aplicar(&m.amostra(&foco_em(h(9, 1) + 15_000, "explorer", "Explorer"))).unwrap();
+        assert!(m.trava_janela(t).is_some());
+        assert_eq!(etiqueta(&b, &m, t, h(9, 1) + 16_000), (None, None));
+    }
+
+    #[test]
+    fn etiqueta_encerrado_hoje() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let mut m = usando_blender(&b, t);
+        b.aplicar(&m.encerrar(t, h(9, 1))).unwrap();
+        b.aplicar(&m.amostra(&blender_em(h(9, 1) + 5_000))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 1) + 6_000), par("encerrado_hoje", "Blender"));
+        b.aplicar(&m.amostra(&foco_em(h(9, 1) + 10_000, "explorer", "Explorer"))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 1) + 11_000), (None, None));
+    }
+
+    /// A ordem: o Claude trabalhando vence o "usando", que vence o ▶.
+    #[test]
+    fn claude_vence_usando() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Projeto A", "#a00").unwrap();
+        let mut m = usando_blender(&b, t);
+        m.regras_pasta = vec![RegraPasta { id: 1, pasta: "G:\\Projeto A".into(), timer_id: t }];
+        b.aplicar(&m.evento(&ev(h(9, 1), "UserPromptSubmit", "s1"))).unwrap();
+        let s = montar(&b, &m, h(9, 2)).unwrap();
+        let timer = s.grupos.iter().flat_map(|g| &g.timers).find(|x| x.id == t).unwrap();
+        assert_eq!((timer.situacao.as_deref(), timer.motivo.as_deref()), (Some("trabalhando"), Some("claude")));
+        // o Claude terminou: "usando" de novo (a sessão que espera você fica atrás)
+        b.aplicar(&m.evento(&ev(h(9, 3), "Stop", "s1"))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 4)), par("usando", "Blender"));
+        // com o ▶ junto: "usando"
+        b.aplicar(&m.play(t, h(9, 5))).unwrap();
+        assert_eq!(etiqueta(&b, &m, t, h(9, 6)), par("usando", "Blender"));
+    }
+
+    #[test]
+    fn pergunta_programa_novo_dto() {
+        let b = Banco::abrir_memoria().unwrap();
+        let mut m = motor(h(9, 0));
+        let p = |tipo, valor: &str, nome: &str, navegador: Option<&str>| Pergunta::ProgramaNovo {
+            chave: ChaveJanela { tipo, valor: valor.into() },
+            nome: nome.into(),
+            navegador: navegador.map(str::to_string),
+            processo: valor.into(),
+            desde: h(9, 0),
+        };
+        m.perguntas.push((1, p(TipoJanela::Programa, "blender", "Blender", None)));
+        m.perguntas.push((2, p(TipoJanela::Site, "youtube.com", "youtube.com", Some("Microsoft Edge"))));
+        let opcoes = |p: &PerguntaDto| p.opcoes.iter().map(|o| (o.0.clone(), o.1.clone())).collect::<Vec<_>>();
+        let pares = |v: [(&str, &str); 4]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let pt = montar_em(&b, &m, h(9, 1), Idioma::Pt, &VariosLidos::default()).unwrap();
+        let (prog, site) = (&pt.perguntas[0], &pt.perguntas[1]);
+        assert_eq!((prog.id, prog.tipo.as_str(), prog.texto.as_str()), (1, "programa_novo", "Em qual timer contar?"));
+        assert_eq!(
+            opcoes(prog),
+            pares([("escolher", "Escolher o timer…"), ("novo", "+ Novo timer…"), ("agora_nao", "Agora não"), ("nao_contar", "Não contar este programa")])
+        );
+        assert_eq!(
+            prog.programa,
+            Some(ProgramaDaPergunta { tipo: "programa".into(), valor: "blender".into(), nome: "Blender".into(), navegador: None })
+        );
+        assert_eq!((prog.sessao_id.as_deref(), prog.pasta.as_deref(), prog.pastas.len()), (None, None, 0));
+        assert_eq!(site.opcoes[3], ("nao_contar".to_string(), "Não contar este site".to_string()));
+        assert_eq!(
+            site.programa,
+            Some(ProgramaDaPergunta { tipo: "site".into(), valor: "youtube.com".into(), nome: "youtube.com".into(), navegador: Some("Microsoft Edge".into()) })
+        );
+        let en = montar_em(&b, &m, h(9, 1), Idioma::En, &VariosLidos::default()).unwrap();
+        assert_eq!(en.perguntas[0].texto, "Which timer should count it?");
+        assert_eq!(
+            opcoes(&en.perguntas[0]),
+            pares([("escolher", "Choose the timer…"), ("novo", "+ New timer…"), ("agora_nao", "Not now"), ("nao_contar", "Don’t count this program")])
+        );
+        assert_eq!(en.perguntas[1].opcoes[3].1, "Don’t count this site");
+    }
+
+    /// Revisão final I3: o dock mostra só a primeira pergunta, e a do programa novo não expira nem
+    /// sai com ⏸ ou ▶. Ela vai depois de todas as outras (as de sessão, a da volta, a da conta), na
+    /// ordem em que nasceram: a do programa novo das 9:01 sem resposta não tapa a sessão nova das
+    /// 9:30.
+    #[test]
+    fn a_pergunta_do_programa_novo_vai_depois_das_outras() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let mut m = motor(h(9, 0));
+        let programa = |valor: &str| Pergunta::ProgramaNovo {
+            chave: ChaveJanela { tipo: TipoJanela::Programa, valor: valor.into() },
+            nome: valor.into(),
+            navegador: None,
+            processo: valor.into(),
+            desde: h(9, 0),
+        };
+        m.perguntas.push((1, programa("blender")));
+        m.perguntas.push((2, Pergunta::SessaoNova { sessao_id: "s1".into(), cwd: "G:\\Novo".into(), sugestao: "Novo".into() }));
+        m.perguntas.push((3, programa("krita")));
+        m.perguntas.push((4, Pergunta::VoltaInatividade { timer_ids: vec![t], de: h(9, 40), ate: h(10, 0), atividades: Default::default() }));
+        // a pergunta da conta (com dois espaços), que vem do banco
+        let conta = "1a2b3c4d5e6f7a8b";
+        b.aplicar(&[Mudanca::Conta { id: conta.into(), origem: Some("cli".into()), visto_em: h(9, 0) }]).unwrap();
+        b.criar_espaco("Pessoal", "#e86bd0").unwrap();
+        let s = montar(&b, &m, h(10, 1)).unwrap();
+        let ordem: Vec<(&str, u64)> = s.perguntas.iter().map(|p| (p.tipo.as_str(), p.id)).collect();
+        let tipos: Vec<&str> = ordem.iter().map(|(t, _)| *t).collect();
+        assert_eq!(tipos[..3].iter().filter(|t| **t == "programa_novo").count(), 0, "{ordem:?}");
+        assert_eq!(&ordem[3..], [("programa_novo", 1), ("programa_novo", 3)], "{ordem:?}");
+        assert_eq!(ordem[..2].iter().map(|(_, id)| *id).collect::<Vec<_>>(), [2, 4], "as do motor na ordem em que nasceram");
+        assert_eq!(ordem[2], ("conta_nova", id_da_pergunta_de_conta(conta)));
+    }
+
+    #[test]
+    fn agora_no_snapshot() {
+        let b = Banco::abrir_memoria().unwrap();
+        let t = b.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let mut m = motor(h(8, 0));
+        assert_eq!(montar(&b, &m, h(9, 0)).unwrap().foco_agora, None);
+        m.amostra(&blender_em(h(9, 0)));
+        let blender = Some(AgoraDto { tipo: "programa".into(), valor: "blender".into(), nome: "Blender".into() });
+        assert_eq!(montar(&b, &m, h(9, 0)).unwrap().foco_agora, blender);
+        // olhando o dock: a linha fica
+        m.amostra(&no_dock(h(9, 0) + 5_000));
+        assert_eq!(montar(&b, &m, h(9, 0) + 6_000).unwrap().foco_agora, blender);
+        // ligado: a linha some
+        m.definir_regras_janela(vec![regra_do_blender(t)]);
+        assert_eq!(montar(&b, &m, h(9, 0) + 7_000).unwrap().foco_agora, None);
     }
 }

@@ -15,11 +15,12 @@ use crate::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms};
 
 /// As tabelas que o apagar guarda e o "Desfazer" põe de volta, na ordem de pôr de volta (o grupo
 /// e o timer antes do que aponta para eles), com a coluna que liga a linha ao timer (ou ao grupo).
-const TABELAS_DO_TIMER: [(&str, &str); 6] = [
+const TABELAS_DO_TIMER: [(&str, &str); 7] = [
     ("timers", "id"),
     ("trechos", "timer_id"),
     ("ajustes", "timer_id"),
     ("regras_pasta", "timer_id"),
+    ("regras_janela", "timer_id"),
     ("timer_atividades_ocultas", "timer_id"),
     ("zerados_atividade", "timer_id"),
 ];
@@ -167,6 +168,10 @@ impl Banco {
                 )?;
                 // a mesma pasta não tem duas regras (UNIQUE): a do destino, se já havia, fica
                 tx.execute(&format!("UPDATE regras_pasta SET timer_id = ?{n} WHERE timer_id IN ({lista})"), params_from_iter(&valores))?;
+                // a regra de programa e de site vai junto: o UPDATE só troca o timer, e a chave
+                // (tipo, valor) não muda, então o UNIQUE(tipo, valor) nunca entra em conflito (uma
+                // chave já tem uma regra só, de um timer só)
+                tx.execute(&format!("UPDATE regras_janela SET timer_id = ?{n} WHERE timer_id IN ({lista})"), params_from_iter(&valores))?;
             }
             None => {
                 valores.push(agora.into());
@@ -176,6 +181,7 @@ impl Banco {
                 )?;
                 valores.pop();
                 tx.execute(&format!("DELETE FROM regras_pasta WHERE timer_id IN ({lista})"), params_from_iter(&valores))?;
+                tx.execute(&format!("DELETE FROM regras_janela WHERE timer_id IN ({lista})"), params_from_iter(&valores))?;
             }
         }
         tx.commit()
@@ -260,7 +266,8 @@ impl Banco {
 
     /// O "Desfazer" do apagar: põe de volta as linhas (com os mesmos ids), os lugares e as
     /// ligações das sessões (só das que seguem sem timer), numa transação. Só aceita as tabelas e
-    /// as colunas que o apagar guarda; um id que já foi usado de novo recusa tudo.
+    /// as colunas que o apagar guarda; um id que já foi usado de novo recusa tudo, menos nas regras
+    /// de programa e de site (`regras_janela`), em que a que bate com outra fica de fora.
     pub fn por_de_volta(&self, a: &Apagado) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         for l in &a.linhas {
@@ -274,7 +281,11 @@ impl Banco {
             if l.colunas.is_empty() || l.colunas.iter().any(|c| !existem.contains(c)) {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            let sql = format!("INSERT INTO {} ({}) VALUES ({})", l.tabela, l.colunas.join(", "), marcas(l.colunas.len()));
+            // a regra de programa ou de site (spec 016) que já foi ligada a outro timer dentro da
+            // janela do "Desfazer" (o `UNIQUE(tipo, valor)`) fica com ele: só ela não volta, e o
+            // resto volta (revisão final M4)
+            let inserir = if l.tabela == "regras_janela" { "INSERT OR IGNORE" } else { "INSERT" };
+            let sql = format!("{inserir} INTO {} ({}) VALUES ({})", l.tabela, l.colunas.join(", "), marcas(l.colunas.len()));
             for linha in &l.valores {
                 if linha.len() != l.colunas.len() {
                     return Err(rusqlite::Error::InvalidQuery);
@@ -303,7 +314,7 @@ impl Banco {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::modelo::{EstadoSessao, MotivoFim, Mudanca, Origem, Sessao};
+    use crate::modelo::{EstadoSessao, MotivoFim, Mudanca, Origem, Sessao, TipoJanela};
     use crate::tempo::ms_local;
 
     const F: i32 = -180;
@@ -449,5 +460,68 @@ mod testes {
         b.por_de_volta(&ap).unwrap();
         let x = b.timers_com(true).unwrap().into_iter().find(|x| x.id == t).unwrap();
         assert_eq!((x.grupo_id, x.arquivado), (Some(g), false));
+    }
+
+    #[test]
+    fn arquivar_movendo_leva_as_regras_janela() {
+        let b = banco();
+        let a = b.criar_timer(None, "A", "#fff").unwrap();
+        let c = b.criar_timer(None, "C", "#fff").unwrap();
+        b.criar_regra_janela(TipoJanela::Programa, "krita", None, a).unwrap();
+        b.criar_regra_janela(TipoJanela::Site, "exemplo.com", None, a).unwrap();
+        b.mover_ligacoes(&[a], Some(c), h(10, 0)).unwrap();
+        assert!(b.regras_janela().unwrap().iter().all(|r| r.timer_id == c));
+        assert_eq!(b.regras_janela().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn nao_contar_mais_tira_as_regras_janela() {
+        let b = banco();
+        let a = b.criar_timer(None, "A", "#fff").unwrap();
+        let fica = b.criar_timer(None, "Fica", "#fff").unwrap();
+        b.criar_regra_janela(TipoJanela::Programa, "krita", None, a).unwrap();
+        b.criar_regra_janela(TipoJanela::Site, "exemplo.com", None, fica).unwrap();
+        b.mover_ligacoes(&[a], None, h(10, 0)).unwrap();
+        let r = b.regras_janela().unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].valor.as_str(), r[0].timer_id), ("exemplo.com", fica));
+    }
+
+    #[test]
+    fn apagar_e_desfazer_devolve_as_regras_janela() {
+        let b = banco();
+        let a = b.criar_timer(None, "A", "#fff").unwrap();
+        let id = b.criar_regra_janela(TipoJanela::Programa, "krita", Some("Krita"), a).unwrap();
+        let antes = b.regras_janela().unwrap();
+        let ap = b.apagar_timers(&[a]).unwrap();
+        assert!(b.regras_janela().unwrap().is_empty());
+        let ap: Apagado = serde_json::from_str(&serde_json::to_string(&ap).unwrap()).unwrap();
+        b.por_de_volta(&ap).unwrap();
+        assert_eq!(b.regras_janela().unwrap(), antes);
+        assert_eq!(b.regras_janela().unwrap()[0].id, id, "o mesmo id");
+    }
+
+    /// Revisão final M4 (spec 016): o programa do timer apagado ligado a outro timer dentro da
+    /// janela do "Desfazer" batia no `UNIQUE(tipo, valor)` e derrubava o "Desfazer" inteiro. Agora
+    /// o timer, as horas e as outras regras voltam; a regra ligada no meio fica com o outro timer.
+    #[test]
+    fn desfazer_com_a_regra_ligada_a_outro_timer_no_meio() {
+        let b = banco();
+        let a = b.criar_timer(None, "A", "#fff").unwrap();
+        let c = b.criar_timer(None, "C", "#fff").unwrap();
+        trecho(&b, a, h(9, 0), h(10, 0));
+        b.criar_regra_janela(TipoJanela::Programa, "krita", Some("Krita"), a).unwrap();
+        b.criar_regra_janela(TipoJanela::Site, "exemplo.com", None, a).unwrap();
+        let antes = b.tempo_guardado(h(23, 0), 0, F).unwrap();
+        let ap = b.apagar_timers(&[a]).unwrap();
+        // dentro da janela do "Desfazer": o Krita ligado ao C
+        b.criar_regra_janela(TipoJanela::Programa, "krita", Some("Krita"), c).unwrap();
+        let ap: Apagado = serde_json::from_str(&serde_json::to_string(&ap).unwrap()).unwrap();
+        b.por_de_volta(&ap).unwrap();
+        assert!(b.timers().unwrap().iter().any(|t| t.id == a), "o timer volta");
+        assert_eq!(b.tempo_guardado(h(23, 0), 0, F).unwrap()[&a], antes[&a], "as horas voltam");
+        let mut r: Vec<(String, i64)> = b.regras_janela().unwrap().into_iter().map(|r| (r.valor, r.timer_id)).collect();
+        r.sort();
+        assert_eq!(r, [("exemplo.com".to_string(), a), ("krita".to_string(), c)]);
     }
 }

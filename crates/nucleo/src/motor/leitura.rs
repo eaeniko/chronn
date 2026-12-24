@@ -56,7 +56,7 @@ pub struct JanelaEmUso {
 }
 
 impl JanelaEmUso {
-    fn de(a: &Amostra) -> JanelaEmUso {
+    pub(super) fn de(a: &Amostra) -> JanelaEmUso {
         JanelaEmUso { processo: a.processo.clone(), titulo: a.titulo.clone(), conversa: a.conversa.clone(), janela: a.janela }
     }
 }
@@ -154,7 +154,7 @@ impl Motor {
             && (self.lendo_agora() == Some(s.id.as_str()) || s.terminou_em.is_some_and(|t| agora < t + ESPERA_RECENTE_MS))
     }
 
-    fn no_claude(&self, j: &JanelaEmUso) -> bool {
+    pub(super) fn no_claude(&self, j: &JanelaEmUso) -> bool {
         j.processo.as_deref().is_some_and(|p| {
             let p = p.to_lowercase();
             self.cfg.programas_claude.iter().any(|c| c.to_lowercase() == p)
@@ -268,7 +268,8 @@ impl Motor {
     }
 
     /// Onde voce esta nesta amostra. As janelas do app (principal e dock) sao neutras por ate
-    /// `NEUTRA_MAX_MS` seguidos.
+    /// `NEUTRA_MAX_MS` seguidos. Com o foco num programa ou site do "nunca conta" (spec 016), voce
+    /// esta fora do Claude: o "nunca conta" vence a leitura.
     pub(crate) fn onde_da_amostra(&mut self, a: &Amostra) -> Onde {
         if a.neutra {
             self.saiu_do_app = None;
@@ -276,6 +277,9 @@ impl Motor {
             return if a.t - desde > NEUTRA_MAX_MS { Onde::NeutraVencida(desde) } else { Onde::Neutra };
         }
         self.saiu_do_app = self.neutra_desde.take();
+        if self.foco_ignorado(a) {
+            return Onde::Fora { em_foco: true };
+        }
         let j = JanelaEmUso::de(a);
         if self.no_claude(&j) { Onde::Claude(j) } else { Onde::Fora { em_foco: a.em_foco } }
     }

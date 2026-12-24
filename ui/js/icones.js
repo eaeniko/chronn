@@ -95,8 +95,9 @@ export function preencherIcones(raiz) {
 /**
  * O ícone de cada parte da etiqueta (`etiquetaComposta`): o brilho para o Claude trabalhando e a
  * "tarefa rodando" (spec 035), o play para o "▶ ligado", o olho para a leitura, o lápis para a
- * escrita, as pessoas para a reunião (com o Claude junto ou não), o sino para o "esperando você" e
- * a pausa para o pausado e o "segundo plano" (spec 035). A dica diz qual é qual.
+ * escrita, as pessoas para a reunião (com o Claude junto ou não), o sino para o "esperando você",
+ * a pausa para o pausado e o "segundo plano" (spec 035), o foco para o "usando Blender" e o ■ para o
+ * "encerrado hoje" (spec 016). A dica diz qual é qual.
  */
 export const ICONE_DO_ESTADO = {
   trabalhando: 'ia',
@@ -109,6 +110,9 @@ export const ICONE_DO_ESTADO = {
   esperando: 'sino',
   pausado: 'pausa',
   segundo_plano: 'pausa',
+  // spec 016: o programa ou o site em foco contando (o alvo) e o ■ que o deixa parado até amanhã
+  usando: 'foco',
+  encerrado_hoje: 'parar',
 };
 
 /**

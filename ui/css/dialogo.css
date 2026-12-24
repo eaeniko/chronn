@@ -129,6 +129,35 @@
 .pastas-timer .pt-conf { margin: 0; display: flex; flex-direction: column; gap: var(--e-1); }
 .pastas-timer .pt-conf p { margin: 0; }
 .pastas-timer .pt-erro { margin: 0; color: var(--perigo); font-size: var(--f-14); }
+/* spec 016: "Programas e sites deste timer" (editar timer) e as listas dos Ajustes: o ícone do
+   programa (o do executável, ou o genérico do conjunto), o nome com o .exe pequeno e o "Tirar" */
+:is(.programas-timer, .pg-bloco) .pt-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--e-1); }
+:is(.programas-timer, .pg-bloco) .pt-lista li { display: flex; align-items: center; gap: var(--e-2); min-width: 0; min-height: 1.75rem; }
+:is(.programas-timer, .pg-bloco) .pt-vazio { margin: 0; font-size: var(--f-14); color: var(--mu); }
+:is(.programas-timer, .pg-bloco) .pt-bts { display: flex; gap: var(--e-1); flex-wrap: wrap; }
+:is(.programas-timer, .pg-bloco) .pt-erro { margin: 0; color: var(--perigo); font-size: var(--f-14); }
+.pg-ic { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; flex-shrink: 0; color: var(--tx3); }
+.pg-ic .ico { width: var(--ic-16); height: var(--ic-16); }
+.pg-img { width: 1.25rem; height: 1.25rem; object-fit: contain; }
+.pg-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-14); color: var(--tx); }
+.pg-n small { font-size: var(--f-12); color: var(--mu); }
+/* o painel do "+ Programa aberto…" (a busca e a lista) e do "+ Site…" (o campo e as sugestões) */
+.pg-painel { display: flex; flex-direction: column; gap: var(--e-1); padding: var(--e-2); border: 1px solid var(--bd); border-radius: var(--r-lg); }
+.pg-painel [role="listbox"] { max-height: 15rem; }
+.pg-painel .busca:focus { border-color: color-mix(in srgb, var(--foco) 60%, var(--bd)); outline: none; }
+.pg-painel .pt-bts { justify-content: flex-end; }
+.pg-sug { display: flex; flex-direction: column; gap: 2px; }
+/* a dica do "+ Site…": por enquanto, os sites valem só no Edge (revisão final I2) */
+.pg-dica { font-size: var(--f-12); color: var(--mu); }
+.pg-sub { padding: var(--e-1) var(--e-1) 0; font-size: var(--f-12); color: var(--mu); }
+/* o item: o ícone à esquerda, o nome e o .exe no meio, a marca ("ligado a Pessoal") à direita */
+.it.pg-it { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--e-2); align-items: center; }
+.pg-it .pg-ic { grid-column: 1; grid-row: 1 / span 2; }
+.pg-it .it-n { grid-column: 2; grid-row: 1; }
+.pg-it .it-p { grid-column: 2; grid-row: 2; }
+.pg-it .it-t { grid-column: 3; grid-row: 1 / span 2; }
+/* a sugestão do site: uma linha só */
+.pg-it:not(:has(.it-p)) .pg-ic { grid-row: 1; }
 /* o ✎ da sessão ligada (rodada 15) */
 .dlg input[readonly] { color: var(--tx2); background: var(--pn2); }
 .dlg input.mono { font: var(--f-14)/1.4 var(--mono); }

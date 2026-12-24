@@ -7,6 +7,7 @@ import { relogio, relogioGrande, curto, horaMin, msDoTimer, contasAcumuladas, ho
 import { TEXTOS } from './textos.js';
 import { icone, iconeDoEstado, LOGO_EM_TRACO } from './icones.js';
 import { NOME_APP } from './nome.js';
+import { chamar } from './api.js';
 
 export { msDoTimer, rotuloDeLink, rotuloDoDestino, podeEncerrar };
 
@@ -94,6 +95,8 @@ export function motivoNaTela(timer, agora) {
   if (e?.p2) return `<span class="etq"${e.dica ? ` title="${esc(e.dica)}"` : ''}>${htmlEtiqueta(e)}</span>`;
   // spec 035: "Claude: tarefa rodando", com desde quando e até quando na dica
   if (e?.p1.k === 'tarefa') return `<span class="etq" title="${esc(e.dica ?? e.texto)}">${htmlEtiqueta(e)}</span>`;
+  // spec 016: o programa ou o site que conta, pelo nome ("usando Blender"), no lugar do genérico
+  if (e?.p1.k === 'usando') return esc(e.texto);
   return esc(TEXTOS.motivo(timer.motivo));
 }
 
@@ -647,6 +650,7 @@ export function opcoesDaPergunta(p, classe = '') {
       // depois do destacado (o 0), os de índice ímpar começam uma linha: o último deles, sozinho, é largo
       const c = i === 0 ? (n === 2 ? 'y' : 'y largo') : n > 2 && i === n - 1 && i % 2 === 1 ? 'largo' : '';
       const attrs = `${c ? ` class="${c}"` : ''} title="${esc(rotulo)}"`;
+      if (p.tipo === 'programa_novo') return botaoDoPrograma(p, valor, rotulo, attrs);
       if (valor === 'outro' || valor === 'novo') {
         const acao = valor === 'outro' ? 'outro' : 'novo-timer';
         const sempre = p.tipo === 'sessao_nova' ? ' data-sempre="0"' : '';
@@ -693,6 +697,12 @@ export function sempreDoBotao(d) {
  * tem pasta).
  */
 export function textoDaPergunta(p) {
+  // spec 016: "Programa novo · Blender", na linha da pasta
+  if (p.tipo === 'programa_novo') {
+    const prog = p.programa ?? {};
+    const sobre = `${prog.tipo === 'site' ? TEXTOS.siteNovo : TEXTOS.programaNovo} · ${prog.nome || prog.valor || ''}`;
+    return `<div class="ask-t">${esc(p.texto)}</div><div class="ask-pasta" title="${esc(sobre)}">${esc(sobre)}</div>`;
+  }
   if (p.tipo === 'sessao_nova') {
     const pasta = p.pasta ? `<div class="ask-pasta" title="${esc(p.pasta)}">${esc(p.pasta_curta || p.pasta)}</div>` : '';
     return `<div class="ask-t">${esc(TEXTOS.sessaoNovaPergunta)}</div>${pasta}`;
@@ -871,15 +881,101 @@ export function perguntaContaNova(p) {
   return `<div class="sn-sobre">${esc(TEXTOS.contaNovaSobre)}</div><div class="sn-titulo">${esc(TEXTOS.contaNovaTitulo)}</div>${linhas ? `<dl class="sn-info">${linhas}</dl>` : ''}<div class="o sn-o">${botoes}</div>`;
 }
 
-/** As perguntas que usam o cartão grande (`sn`) no dock: a sessão nova e a conta nova. */
-export const perguntaGrande = (p) => p?.tipo === 'sessao_nova' || p?.tipo === 'conta_nova';
+// ---- o programa ou o site novo (spec 016, opção 2A) ----
+
+/**
+ * O programa ou o site que um botão leva (`data-tipo`, `data-valor` e `data-nome`): a linha "agora"
+ * do dock e os botões da pergunta do programa novo.
+ */
+export const programaDoBotao = (d) => ({ tipo: d.tipo, valor: d.valor, nome: d.nome || d.valor });
+
+/** Os atributos do programa ou do site num botão (o que o `programaDoBotao` lê). */
+const atributosDoPrograma = (prog) => ` data-tipo="${esc(prog.tipo)}" data-valor="${esc(prog.valor)}" data-nome="${esc(prog.nome || prog.valor)}"`;
+
+/**
+ * Um botão da pergunta do programa novo (`attrs`: a classe e a dica). "Escolher o timer…" e "+ Novo
+ * timer…" abrem a lista de timers e o "Novo timer" na janela principal, pelo caminho do "Outro
+ * timer…" da sessão; "Não contar este programa" responde e mostra a faixa (`naoContarDaPergunta`);
+ * o "Agora não" responde direto.
+ */
+function botaoDoPrograma(p, valor, rotulo, attrs) {
+  const acao = { escolher: 'ligar-programa', novo: 'novo-timer-programa', nao_contar: 'nao-contar' }[valor];
+  if (!acao) return `<button${attrs} data-acao="responder" data-pergunta="${p.id}" data-valor="${esc(valor)}">${esc(rotulo)}</button>`;
+  return `<button${attrs} data-acao="${acao}" data-pergunta="${p.id}"${atributosDoPrograma(p.programa ?? {})}>${esc(rotulo)}</button>`;
+}
+
+/**
+ * "Em qual timer contar?" do programa ou do site novo (spec 016, 2A): o cartão da sessão nova, com
+ * "Programa novo" (ou "Site novo") em cima, a linha "Programa: Blender (blender.exe)" ou "Site:
+ * youtube.com" e, no site, "Aberto no: Microsoft Edge"; "Escolher o timer…" destacado e largo,
+ * "+ Novo timer…" e "Agora não" lado a lado e o "Não contar este…" discreto, embaixo.
+ */
+export function perguntaProgramaNovo(p) {
+  const prog = p.programa ?? {};
+  const site = prog.tipo === 'site';
+  const nome = prog.nome || prog.valor || '';
+  const linha = (rotulo, dd) => `<div class="sn-l"><dt>${esc(rotulo)}</dt>${dd}</div>`;
+  const linhas = site
+    ? linha(TEXTOS.rotuloSite, `<dd class="sn-nome" title="${esc(prog.valor)}">${esc(prog.valor)}</dd>`) +
+      (prog.navegador ? linha(TEXTOS.rotuloAbertoNo, `<dd>${esc(prog.navegador)}</dd>`) : '')
+    : linha(TEXTOS.rotuloPrograma, `<dd class="sn-nome" title="${esc(`${nome} (${prog.valor}.exe)`)}">${esc(nome)} <span class="mu">(${esc(prog.valor)}.exe)</span></dd>`);
+  const classe = { escolher: 'y largo sn-principal', nao_contar: 'largo sn-nao' };
+  const botoes = p.opcoes.map(([v, r]) => botaoDoPrograma(p, v, r, `${classe[v] ? ` class="${classe[v]}"` : ''} title="${esc(r)}"`)).join('');
+  return `<div class="sn-sobre">${esc(site ? TEXTOS.siteNovo : TEXTOS.programaNovo)}</div><div class="sn-titulo">${esc(TEXTOS.emQualTimer)}</div><dl class="sn-info">${linhas}</dl><div class="o sn-o">${botoes}</div>`;
+}
+
+/**
+ * O "Não contar este programa" (spec 016): responde `nao_contar` (o núcleo põe o programa ou o site
+ * no "Nunca contar") e mostra a `faixa` "Blender nunca conta." com o "Desfazer", que o tira de lá.
+ * `agir`: o chamar de quem pediu, que mostra o erro e devolve nulo.
+ */
+export async function naoContarDaPergunta(d, agir, faixa) {
+  const prog = programaDoBotao(d);
+  const r = await agir('responder', { pergunta_id: Number(d.pergunta), valor: 'nao_contar' });
+  if (r === null) return;
+  faixa(TEXTOS.nuncaConta(prog.nome), TEXTOS.desfazer, () => chamar('nunca_contar', { ...prog, nunca: false }), 10_000);
+}
+
+/**
+ * A linha "agora" do dock expandido (spec 016, 1A) e do topo da janela principal (24/12): o programa ou o site em foco que não conta
+ * (`snap.foco_agora`; nulo, nada), com o ícone do tipo, "agora: Blender · não conta" e o botão
+ * "Ligar", que abre a lista de timers na janela principal.
+ */
+export function linhaDoAgora(foco) {
+  if (!foco?.valor) return '';
+  const nome = foco.nome || foco.valor;
+  const dica = `${TEXTOS.agoraFoco}: ${nome} · ${TEXTOS.naoConta}`;
+  // o ícone genérico do tipo (o do programa não vem no snapshot): a janela, ou o link do site. O
+  // nome comprido corta com reticências; o "não conta" e o "Ligar" ficam
+  const ehSite = foco.tipo === 'site';
+  return `<div class="dx-agora" title="${esc(dica)}">${icone(ehSite ? 'link' : 'abrir')}<span class="dx-agora-t"><span>${TEXTOS.agoraFoco}:</span><b>${esc(nome)}</b><span>· ${TEXTOS.naoConta}</span></span><button type="button" class="dx-agora-bt" data-acao="ligar-programa"${atributosDoPrograma({ ...foco, nome })} aria-label="${esc(TEXTOS.ligarProgramaA(nome))}">${TEXTOS.ligar}</button></div>`;
+}
+
+/**
+ * O pedido do "Ligar a um timer" de um programa ou de um site (spec 016) que o dock manda à janela
+ * principal: o mesmo da sessão (`pedir_ligar_sessao`), sem a sessão e com o programa. A lista
+ * sempre oferece o "+ Novo timer…".
+ */
+export function pedidoDoPrograma(d) {
+  const pergunta = d.pergunta !== undefined && d.pergunta !== '' ? Number(d.pergunta) : null;
+  return { sessao_id: '', pergunta_id: pergunta, nome: null, cwd: null, timer_id: null, com_novo: true, programa: programaDoBotao(d) };
+}
+
+/** As perguntas que usam o cartão grande (`sn`) no dock: a sessão nova, a conta nova e o programa novo. */
+export const perguntaGrande = (p) => p?.tipo === 'sessao_nova' || p?.tipo === 'conta_nova' || p?.tipo === 'programa_novo';
 
 /**
  * Uma pergunta inteira no dock: a de sessão nova pelo desenho novo (rodada 27) e a da conta nova
  * (rodada 28); as outras, o texto e os botões de sempre.
  */
 export const htmlDaPergunta = (p) =>
-  p.tipo === 'sessao_nova' ? perguntaSessaoNova(p) : p.tipo === 'conta_nova' ? perguntaContaNova(p) : `${textoDaPergunta(p)}${opcoesDaPergunta(p)}`;
+  p.tipo === 'sessao_nova'
+    ? perguntaSessaoNova(p)
+    : p.tipo === 'conta_nova'
+      ? perguntaContaNova(p)
+      : p.tipo === 'programa_novo'
+        ? perguntaProgramaNovo(p)
+        : `${textoDaPergunta(p)}${opcoesDaPergunta(p)}`;
 
 /** O estado de uma sessão na tela ("trabalhando", "esperando você", "parada"). */
 export const estadoDaSessao = (estado) => TEXTOS.estadoSessao(estado);

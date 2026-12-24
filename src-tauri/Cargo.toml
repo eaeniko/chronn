@@ -1,6 +1,6 @@
 [package]
 name = "work-timer"
-version = "0.6.9"
+version = "0.7.0"
 edition = "2021"
 
 [build-dependencies]
@@ -23,6 +23,9 @@ tauri-plugin-updater = "2"
 # (unificação de features); o rustls dele vem sem o provedor de cripto, que o app instala (`ring`)
 reqwest = { version = "0.13", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
+# o ícone dos programas abertos em PNG (spec 016): a versão que o `tray-icon` do Tauri já usa
+png = "0.18"
 
 [dev-dependencies]
 tempfile = "3"

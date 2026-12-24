@@ -454,8 +454,11 @@ pub fn pedir_novo_timer(app: &AppHandle, pedido: PedidoNovoTimer) {
 
 /// O "Ligar a um timer" pedido pelo dock: a sessão, o que mostrar se ela não estiver na lista
 /// das recentes, e se a lista oferece o "+ Novo timer…" (só com a pergunta da sessão).
+/// Spec 016: o "Ligar" da linha "agora" e a pergunta do programa novo pedem a mesma lista com o
+/// `programa` (sem sessão): a página liga a regra dele.
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct PedidoLigar {
+    #[serde(default)]
     pub sessao_id: String,
     pub pergunta_id: Option<u64>,
     pub nome: Option<String>,
@@ -468,6 +471,22 @@ pub struct PedidoLigar {
     pub sempre: Option<bool>,
     #[serde(default)]
     pub pasta: Option<String>,
+    /// O programa ou o site a ligar (spec 016); nulo, a sessão, como antes.
+    #[serde(default)]
+    pub programa: Option<ProgramaDoPedido>,
+    /// O "+ Novo timer…" da pergunta do programa novo (spec 016): abre direto o "Novo timer".
+    #[serde(default)]
+    pub abrir_novo: bool,
+}
+
+/// O programa ou o site do `PedidoLigar` (spec 016): a chave da regra e o nome que a tela mostra.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProgramaDoPedido {
+    /// "programa" ou "site".
+    pub tipo: String,
+    /// O executável normalizado ("blender") ou o domínio.
+    pub valor: String,
+    pub nome: String,
 }
 
 static LIGAR: Mutex<Option<PedidoLigar>> = Mutex::new(None);
@@ -1808,6 +1827,15 @@ pub fn vigiar_primeiro_plano(app: &AppHandle) {
     let _ = app;
 }
 
+/// A última janela de fora do Chronn que teve o foco (o HWND; spec 016, a linha "agora"): pelo
+/// gancho, e não pela amostra de 5 s, que perde a janela que veio e foi antes do clique no dock.
+pub fn ultima_janela_de_fora() -> Option<isize> {
+    #[cfg(windows)]
+    return win::ultima_de_fora();
+    #[cfg(not(windows))]
+    None
+}
+
 /// O "Trazer o dock para cá" da bandeja (US 006.3): o dock aparece no monitor do mouse (ou no
 /// principal), na posição padrão, restaurado, na área de trabalho de agora, por cima de tudo e com
 /// a página recarregada (cobre a pintura em branco). Esse lugar vira a escolha.
@@ -1918,6 +1946,7 @@ fn escrever_no_log(linha: &str) {
 #[cfg(windows)]
 mod win {
     use super::{Monitor, Ret};
+    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::OnceLock;
     use tauri::AppHandle;
     use windows::core::BOOL;
@@ -2139,7 +2168,19 @@ mod win {
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
 
-    unsafe extern "system" fn primeiro_plano(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    /// A última janela de fora do Chronn que teve o foco (o gancho não avisa as do próprio
+    /// processo), sem as do Windows (a barra de tarefas a caminho do dock não apaga a de antes); 0:
+    /// nenhuma desde que o app abriu. Só o HWND, só em memória.
+    static ULTIMA_DE_FORA: AtomicIsize = AtomicIsize::new(0);
+
+    pub fn ultima_de_fora() -> Option<isize> {
+        Some(ULTIMA_DE_FORA.load(Ordering::Relaxed)).filter(|h| *h != 0)
+    }
+
+    unsafe extern "system" fn primeiro_plano(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
+        if !h.is_invalid() && !crate::programas::do_shell(&sinais::win::classe_da_janela(h.0 as isize)) {
+            ULTIMA_DE_FORA.store(h.0 as isize, Ordering::Relaxed);
+        }
         if let Some(app) = APP.get() {
             // nada de pânico atravessando o Windows
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::trocou_o_primeiro_plano(app)));
@@ -2171,6 +2212,21 @@ mod win {
 mod testes {
     use super::*;
     use crate::APP_NOME;
+
+    #[test]
+    fn pedido_de_ligar_leva_o_programa_sem_sessao() {
+        // spec 016: o "Ligar" da linha "agora" (sem sessão) e o "+ Novo timer…" da pergunta
+        let p: PedidoLigar = serde_json::from_str(
+            r#"{"pergunta_id":9,"nome":null,"cwd":null,"timer_id":null,"com_novo":true,"programa":{"tipo":"programa","valor":"blender","nome":"Blender"},"abrir_novo":true}"#,
+        )
+        .unwrap();
+        assert_eq!(p.sessao_id, "");
+        assert_eq!(p.programa, Some(ProgramaDoPedido { tipo: "programa".into(), valor: "blender".into(), nome: "Blender".into() }));
+        assert!(p.abrir_novo);
+        // o pedido da sessão, como antes: sem programa
+        let s: PedidoLigar = serde_json::from_str(r#"{"sessao_id":"s1","pergunta_id":null,"nome":null,"cwd":null,"timer_id":null,"com_novo":false}"#).unwrap();
+        assert_eq!((s.sessao_id.as_str(), s.programa, s.abrir_novo), ("s1", None, false));
+    }
 
     #[test]
     fn serie_de_dialogos_do_dock_conta_e_zera() {

@@ -12,6 +12,7 @@ import { espacosAtivos, comAbas, gruposPorEspaco, gruposPorContexto, espacoDoCon
 import { TEXTOS, aoTrocarIdioma } from './textos.js';
 import { arquivarTimer, apagarTimer } from './arquivados.js';
 import { normalizarBusca, timerBate, sessaoBate, ID_LISTA, campoDeBusca, ligarBusca, atributosDeOpcao } from './busca.js';
+import { icone } from './icones.js';
 
 // os textos que outros módulos leem daqui (`export let`), refeitos a cada troca de idioma
 aoTrocarIdioma(() => {
@@ -190,13 +191,17 @@ function montarDialogo(
 
   function teclado(ev) {
     if (ev.key === 'Escape') {
+      // o Esc num painel de dentro (o "+ Programa aberto…" e o "+ Site…", spec 016) fecha só o
+      // painel, que trata a tecla; o seguinte, já fora dele, fecha o diálogo
+      if (ev.target.closest?.('[data-sem-envio]')) return;
       ev.preventDefault();
       ev.stopPropagation();
       if (!protegido && !enviando) fechar();
       return;
     }
-    // Enter no "Mais opções" (summary) abre e fecha, como um botão
-    if (ev.key === 'Enter' && !ev.target.matches('button, textarea, select, summary')) {
+    // Enter no "Mais opções" (summary) abre e fecha, como um botão; um campo com o Enter dele (a busca
+    // e o site do "Programas e sites deste timer", spec 016) trata a tecla e não envia
+    if (ev.key === 'Enter' && !ev.target.matches('button, textarea, select, summary') && !ev.target.closest('[data-sem-envio]')) {
       // Enter envia também com o foco numa caixa ou numa cor
       ev.preventDefault();
       // a repetição do Enter segurado não envia: a tecla que escolheu o item da lista ainda está
@@ -912,8 +917,10 @@ export function ligarAoExistente(timer, pedido, criarOutro) {
  * de pasta se a caixa ficar marcada), o que resolve a pergunta. Cancelar não muda a pergunta.
  * Ao criar, o estado é conferido de novo: com a pergunta já resolvida, nada é criado; com um
  * timer de mesmo nome (e sem `mesmoNome`), oferece ligar a ele (`ligarAoExistente`).
+ * Spec 016: `nome`, o nome sugerido sem pedido (o do programa); `depoisDeCriar(id)`, o que fazer com
+ * o timer novo antes de o diálogo fechar (ligar o programa: um erro fica no diálogo).
  */
-export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = false, espacoId = null } = {}) {
+export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = false, espacoId = null, nome: sugerido = null, depoisDeCriar = null } = {}) {
   const grupo = snap.grupos.find((g) => g.id === grupoId && g.id !== null) ?? null;
   const usadas = (grupo?.timers ?? todosTimers(snap)).map((t) => t.cor);
   const corInicial = grupo && !grupo.timers.length && PALETA.includes(grupo.cor) ? grupo.cor : corLivre(usadas);
@@ -926,7 +933,7 @@ export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = fal
       // só nome, grupo e cor à vista; o resto em "Mais opções" (aberto quando veio de uma sessão,
       // com o "sempre nesta pasta" à vista)
       corpo:
-        campoTexto('nome', TEXTOS.nome, pedido?.nome ?? '', '', 'autofocus') +
+        campoTexto('nome', TEXTOS.nome, pedido?.nome ?? sugerido ?? '', '', 'autofocus') +
         campoGrupo(snap, grupo?.id ?? null, espacoId ?? espacoPreEscolhido(snap, null)) +
         campoCor(corInicial) +
         maisOpcoes((pedido ? camposDaSessao(pedido) : '') + campoCard({}), Boolean(pedido)),
@@ -963,6 +970,7 @@ export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = fal
           }
         }
         if (pedido && id !== null) await ligar(pedido.sessao_id, id, true, marcado(form, 'regra'), false, pedido.pasta || null);
+        if (depoisDeCriar && id !== null) await depoisDeCriar(id);
         ok(id);
       },
       aoFechar: (enviado) => {
@@ -1204,6 +1212,385 @@ function ligarPastasDoTimer(form, timer) {
     });
 }
 
+// ---- programas e sites (spec 016) ----
+
+/** Os navegadores (a lista do núcleo): ligar o programa liga o navegador inteiro, com todos os sites. */
+const NAVEGADORES = ['msedge', 'chrome', 'brave', 'vivaldi', 'opera', 'firefox'];
+export const ehNavegador = (processo) => NAVEGADORES.includes(String(processo ?? '').toLowerCase());
+
+/** O "usando o PC nos últimos N min" da dica (a config `uso_s`; 3 min por padrão). */
+const usoMin = (snap) => Math.max(1, Math.round((snap?.config?.uso_s ?? 180) / 60));
+
+/**
+ * O ícone de um programa ou de um site nas listas: o do executável, com o programa aberto
+ * (`programas`, a lista do `programas_abertos`); sem ele, o genérico do conjunto (a janela; no site,
+ * o link).
+ */
+export function iconeDoPrograma(tipo, valor, programas = []) {
+  const aberto = tipo === 'programa' ? (programas ?? []).find((p) => p.processo === valor) : null;
+  if (aberto?.icone?.startsWith('data:image/')) return `<span class="pg-ic"><img class="pg-img" src="${esc(aberto.icone)}" alt=""></span>`;
+  const ehSite = tipo === 'site';
+  return `<span class="pg-ic">${icone(ehSite ? 'link' : 'abrir')}</span>`;
+}
+
+/** O nome e, pequeno, o `.exe` (ou "site"): "Blender <small>blender.exe</small>". */
+export const nomeComChave = (tipo, valor, nome) =>
+  `${esc(nome || valor)} <small>${tipo === 'site' ? esc(TEXTOS.marcaSite) : `${esc(valor)}.exe`}</small>`;
+
+/**
+ * O que a lista dos programas abertos diz de cada um no editar do timer `timerId`, pelas `regras`:
+ * o já ligado a ele, desabilitado ("ligado a este timer"); o de outro timer, "ligado a Pessoal"
+ * (escolhido, passa para este).
+ */
+export const marcaDasRegras = (regras, timerId) => (p) => {
+  const r = (regras ?? []).find((x) => x.tipo === 'programa' && x.valor === p.processo);
+  if (!r) return { desabilitado: false, marca: '' };
+  return r.timer_id === timerId ? { desabilitado: true, marca: TEXTOS.ligadoAEste } : { desabilitado: false, marca: TEXTOS.ligadoA(r.timer_nome) };
+};
+
+/**
+ * A lista do "+ Programa aberto…" (o que o campo de busca redesenha): os `programas` com janela, cada
+ * um com o ícone, o nome amigável e o `.exe` (o navegador, "· o navegador inteiro"), e a `marcar(p)`
+ * (`{ desabilitado, marca }`). A busca olha o nome e o `.exe`. Cada um é uma opção do listbox
+ * (`data-i`: a posição na lista, o id estável do combobox).
+ */
+export function itensDeProgramasAbertos(programas, marcar, busca = '') {
+  const q = normalizarBusca(busca);
+  const achados = (programas ?? []).map((p, i) => [p, i]).filter(([p]) => !q || [p.nome, p.processo].some((x) => normalizarBusca(x).includes(q)));
+  if (!achados.length) return `<p class="dlg-p" role="presentation">${esc(q ? TEXTOS.nenhumProgramaCom(busca.trim()) : TEXTOS.nenhumProgramaAberto)}</p>`;
+  return achados
+    .map(([p, i]) => {
+      const { desabilitado, marca } = marcar(p);
+      const exe = `${p.processo}.exe${ehNavegador(p.processo) ? ` · ${TEXTOS.navegadorInteiro}` : ''}`;
+      return `<button type="button" class="it pg-it" data-i="${i}"${atributosDeOpcao(desabilitado)}>${iconeDoPrograma('programa', p.processo, [p])}<span class="it-n">${esc(p.nome)}</span><small class="it-p">${esc(exe)}</small>${marca ? `<small class="it-t">${esc(marca)}</small>` : ''}</button>`;
+    })
+    .join('');
+}
+
+/** As sugestões do "+ Site…": os `sites` em foco há pouco que batem com o `texto`, com o título. */
+export function sugestoesDeSite(sites, texto = '') {
+  const q = normalizarBusca(texto);
+  const v = (sites ?? []).filter((x) => !q || normalizarBusca(x).includes(q));
+  if (!v.length) return '';
+  return `<small class="pg-sub">${TEXTOS.abertosHaPouco}</small>${v.map((x) => `<button type="button" class="it pg-it" data-site="${esc(x)}">${iconeDoPrograma('site', x)}<span class="it-n">${esc(x)}</span></button>`).join('')}`;
+}
+
+/**
+ * O "+ Programa aberto…" e o "+ Site…" (os botões, com o aberto marcado) e o painel aberto embaixo
+ * deles (`estado.aberto`: 'programa', 'site' ou nulo): a lista dos programas com a busca (combobox),
+ * ou o campo do site (placeholder `youtube.com`) com o erro junto dele, a dica de que os sites
+ * valem só no Edge (revisão final I2; o campo a cita no `aria-describedby`), as sugestões e o botão
+ * `botaoSite`. `at(nome)`: o atributo da ação de cada botão (o editar e os Ajustes têm os seus). O
+ * painel marca `data-sem-envio`: o Enter nele não envia o diálogo em volta.
+ */
+export function escolhedorDePrograma(at, estado, programas, marcar, botaoSite) {
+  const aberto = estado?.aberto ?? null;
+  const botoes = `<div class="pt-bts"><button type="button" class="bt mini" ${at('programas')} aria-expanded="${aberto === 'programa'}">${TEXTOS.programaAberto}</button><button type="button" class="bt mini" ${at('site')} aria-expanded="${aberto === 'site'}">${TEXTOS.maisSite}</button></div>`;
+  if (aberto === 'programa') {
+    return `${botoes}<div class="pg-painel" data-sem-envio>${campoDeBusca(TEXTOS.buscarPrograma, estado.busca ?? '')}<div class="lista" id="${ID_LISTA}" role="listbox" aria-label="${TEXTOS.listaDeProgramas}">${itensDeProgramasAbertos(programas, marcar, estado.busca ?? '')}</div></div>`;
+  }
+  if (aberto === 'site') {
+    const erro = estado.erro ? `<p class="pt-erro" id="pg-site-erro" role="alert">${esc(estado.erro)}</p>` : '';
+    const descrito = erro ? ' aria-invalid="true" aria-describedby="pg-site-erro pg-site-dica"' : ' aria-describedby="pg-site-dica"';
+    return `${botoes}<div class="pg-painel" data-sem-envio><input type="text" name="pg-site" class="busca" placeholder="youtube.com" aria-label="${TEXTOS.rotuloSite}" autocomplete="off" spellcheck="false" autofocus${descrito} value="${esc(estado.site ?? '')}">${erro}<small class="pg-dica" id="pg-site-dica">${TEXTOS.dicaSitesSoNoEdge}</small><div class="pg-sug">${sugestoesDeSite(estado.sites, estado.site ?? '')}</div><div class="pt-bts"><button type="button" class="bt mini" ${at('fechar')}>${TEXTOS.cancelar}</button><button type="button" class="bt mini pri" ${at('site-ok')}>${botaoSite}</button></div></div>`;
+  }
+  return botoes;
+}
+
+/**
+ * Depois de desenhar o painel aberto em `bloco`: a busca da lista dos programas (`ligarBusca`; o
+ * texto fica em `estado.busca`, e `itens(busca)` devolve o HTML da lista), ou o filtro das sugestões
+ * do site e o Enter nele (`aoSite`); o Esc em qualquer lugar do painel chama `aoFechar` (fecha só o
+ * painel; o diálogo em volta deixa a tecla com ele). Com `focar` (o painel aberto agora pela pessoa,
+ * ou o erro do site), o foco no campo; redesenhado por outro motivo, o foco não pula.
+ */
+export function ligarEscolhedor(bloco, estado, { itens, aoSite, aoFechar, focar = false }) {
+  const painel = bloco.querySelector('.pg-painel');
+  if (!painel) return;
+  painel.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    aoFechar();
+  });
+  if (estado.aberto === 'programa') {
+    ligarBusca(painel, (texto) => {
+      estado.busca = texto;
+      return itens(texto);
+    });
+    if (focar) painel.querySelector('[data-busca]')?.focus();
+    return;
+  }
+  const campo = painel.querySelector('[name="pg-site"]');
+  if (!campo) return;
+  const sug = painel.querySelector('.pg-sug');
+  campo.addEventListener('input', () => {
+    estado.site = campo.value;
+    if (sug) sug.innerHTML = sugestoesDeSite(estado.sites, campo.value);
+  });
+  campo.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    if (!ev.repeat) aoSite(campo.value);
+  });
+  if (!focar) return;
+  campo.focus();
+  campo.setSelectionRange(campo.value.length, campo.value.length);
+}
+
+/**
+ * O "Desfazer" de ligar um programa ou um site (`prog`: `{ tipo, valor, nome }`) a um timer, pelas
+ * regras de `antes` e de `depois`: a que era de outro timer volta para ele; a nova sai. `[comando,
+ * argumentos]`, ou nulo sem a regra.
+ */
+export function desfazerDaRegra(antes, depois, prog) {
+  const mesma = (r) => r.tipo === prog.tipo && r.valor === prog.valor;
+  const era = (antes ?? []).find(mesma);
+  if (era) return ['salvar_regra_janela', { tipo: era.tipo, valor: era.valor, nome: era.nome ?? null, timer_id: era.timer_id }];
+  const nova = (depois ?? []).find(mesma);
+  return nova ? ['remover_regra_janela', { id: nova.id }] : null;
+}
+
+/** A faixa com o "Desfazer" de um `[comando, argumentos]` (o `desfazerDaRegra`); `depois` recebe o que o comando devolveu. */
+const faixaDeRegra = (msg, desfazer, depois = () => {}) =>
+  desfazer ? faixa(msg, TEXTOS.desfazer, async () => depois(await chamar(desfazer[0], desfazer[1])), 10_000) : faixa(msg);
+
+/**
+ * "Programas e sites deste timer" no editar timer (spec 016, desenho 3), logo abaixo das pastas: as
+ * regras dele (`regras`: todas as do `regras_janela`), cada uma com o ícone (do programa aberto, nos
+ * `programas`; sem ele, o genérico), o nome e "Tirar"; vazia, "Nenhum programa ou site." (com
+ * `estado.carregando`, as regras ainda não chegaram: nada); e o "+ Programa aberto…" e o
+ * "+ Site…" (`escolhedorDePrograma`, com o `estado` do painel).
+ */
+export function corpoProgramasDoTimer(regras, timerId, programas = [], estado = {}) {
+  const deste = (regras ?? []).filter((r) => r.timer_id === timerId);
+  const lista = deste.length
+    ? `<ul class="pt-lista pg-lista">${deste
+        .map(
+          (r) =>
+            `<li>${iconeDoPrograma(r.tipo, r.valor, programas)}<span class="pg-n">${nomeComChave(r.tipo, r.valor, r.nome)}</span><button type="button" class="bt mini" data-prog="tirar" data-id="${r.id}" aria-label="${esc(`${TEXTOS.tirar} ${r.nome || r.valor}`)}">${TEXTOS.tirar}</button></li>`,
+        )
+        .join('')}</ul>`
+    : estado.carregando
+      ? ''
+      : `<p class="pt-vazio">${TEXTOS.nenhumPrograma}</p>`;
+  const erro = estado.erroLista ? `<p class="pt-erro" role="alert">${esc(estado.erroLista)}</p>` : '';
+  const escolhedor = escolhedorDePrograma((n) => `data-prog="${n}"`, estado, programas, marcaDasRegras(regras, timerId), TEXTOS.ligar);
+  return `<span>${TEXTOS.programasDesteTimer}</span>${lista}${erro}${escolhedor}<small>${TEXTOS.programasDesteTimerDica(estado.usoMin ?? 3)}</small>`;
+}
+
+/** Avisa quem mostra as regras de programa e site (os Ajustes) que elas mudaram (`regras` nulo: sem a lista nova, leia de novo). */
+function regrasJanelaMudaram(regras) {
+  document.dispatchEvent(new CustomEvent('regras-janela-mudaram', { detail: regras }));
+}
+
+/**
+ * As regras de programa e site e os ícones delas (spec 016): as regras desenham assim que chegam
+ * (`aoRegras`; a falha, `aoErro`), com o ícone genérico; os programas abertos (os ícones, que podem
+ * demorar) chegam depois (`aoProgramas`), e a falha deles fica sem aviso (o genérico fica).
+ * `chamarFn`: o `chamar` (o teste passa o dele).
+ */
+export function carregarRegrasDoTimer(chamarFn, { aoRegras, aoProgramas, aoErro }) {
+  const regras = chamarFn('regras_janela').then(aoRegras, aoErro);
+  const programas = chamarFn('programas_abertos').then(aoProgramas, (e) => console.error('worktimer: programas_abertos', e));
+  return Promise.all([regras, programas]);
+}
+
+/** Liga a seção "Programas e sites deste timer" (tudo grava na hora, fora do "Salvar" do timer). */
+function ligarProgramasDoTimer(form, timer, uso) {
+  const bloco = form.querySelector('[data-bloco="programas-timer"]');
+  if (!bloco) return;
+  let regras = [];
+  let programas = [];
+  const estado = { aberto: null, busca: '', site: '', sites: [], erro: '', erroLista: '', usoMin: uso, carregando: true };
+  const marcar = () => marcaDasRegras(regras, timer.id);
+  // o foco vai ao campo do painel só quando a pessoa o abre (ou erra o site): um "Tirar" ou um
+  // "Desfazer" com o painel aberto não o puxa para lá
+  const desenhar = (focar = false) => {
+    bloco.innerHTML = corpoProgramasDoTimer(regras, timer.id, programas, estado);
+    ligarEscolhedor(bloco, estado, { itens: (q) => itensDeProgramasAbertos(programas, marcar(), q), aoSite: (v) => ligarSite(v), aoFechar: fecharEFocar, focar });
+  };
+  const mudou = (v) => {
+    regras = v;
+    regrasJanelaMudaram(v);
+    if (bloco.isConnected) desenhar();
+  };
+  const fechar = () => Object.assign(estado, { aberto: null, busca: '', site: '', erro: '', erroLista: '' });
+  // fechado o painel (o Esc, o "Cancelar", o escolhido), o foco volta ao botão que o abriu
+  function fecharEFocar() {
+    const qual = estado.aberto;
+    fechar();
+    desenhar();
+    bloco.querySelector(`[data-prog="${qual === 'site' ? 'site' : 'programas'}"]`)?.focus();
+  }
+  // liga ao timer; o que era de outro timer passa para este, com a faixa e o "Desfazer"
+  const ligarAqui = async (prog) => {
+    const antes = regras;
+    const depois = await chamar('salvar_regra_janela', { tipo: prog.tipo, valor: prog.valor, nome: prog.nome ?? null, timer_id: timer.id });
+    regras = depois;
+    regrasJanelaMudaram(depois);
+    if (bloco.isConnected) fecharEFocar();
+    const era = antes.find((r) => r.tipo === prog.tipo && r.valor === prog.valor);
+    if (era && era.timer_id !== timer.id) faixaDeRegra(TEXTOS.passaAContarEm(prog.nome || prog.valor, timer.nome), desfazerDaRegra(antes, depois, prog), mudou);
+  };
+  async function ligarSite(valor) {
+    if (!valor.trim()) {
+      estado.erro = TEXTOS.digaOSite;
+      return desenhar(true);
+    }
+    try {
+      await ligarAqui({ tipo: 'site', valor: valor.trim(), nome: null });
+    } catch (e) {
+      console.error('worktimer: site do timer', e);
+      estado.site = valor;
+      estado.erro = texto(e);
+      desenhar(true);
+    }
+  }
+  const abrir = async (qual) => {
+    if (estado.aberto === qual) {
+      fechar();
+      return desenhar();
+    }
+    fechar();
+    // a lista dos programas abertos e os sites de há pouco são lidos a cada vez (mudam sempre)
+    if (qual === 'programa') programas = await chamar('programas_abertos');
+    else estado.sites = await chamar('sites_recentes');
+    estado.aberto = qual;
+    desenhar(true);
+  };
+  const tirar = async (id) => {
+    const r = regras.find((x) => x.id === id);
+    if (!r) return;
+    mudou(await chamar('remover_regra_janela', { id }));
+    faixaDeRegra(TEXTOS.saiuDesteTimer(r.nome || r.valor), ['salvar_regra_janela', { tipo: r.tipo, valor: r.valor, nome: r.nome ?? null, timer_id: r.timer_id }], mudou);
+  };
+  bloco.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-prog], .it');
+    if (!b || b.disabled) return;
+    try {
+      if (b.dataset.i !== undefined) {
+        const p = programas[Number(b.dataset.i)];
+        if (p) await ligarAqui({ tipo: 'programa', valor: p.processo, nome: p.nome });
+        return;
+      }
+      if (b.dataset.site !== undefined) return await ligarSite(b.dataset.site);
+      switch (b.dataset.prog) {
+        case 'tirar':
+          return await tirar(Number(b.dataset.id));
+        case 'programas':
+          return await abrir('programa');
+        case 'site':
+          return await abrir('site');
+        case 'site-ok':
+          return await ligarSite(bloco.querySelector('[name="pg-site"]')?.value ?? '');
+        case 'fechar':
+          return fecharEFocar();
+      }
+    } catch (e) {
+      console.error('worktimer: programas do timer', e);
+      estado.erroLista = texto(e);
+      desenhar();
+    }
+  });
+  // as regras na hora, com o ícone genérico; o de cada programa aberto quando a lista chegar (com o
+  // painel aberto, ele já leu a dele)
+  carregarRegrasDoTimer(chamar, {
+    aoRegras: (r) => {
+      regras = r;
+      estado.carregando = false;
+      if (bloco.isConnected) desenhar();
+    },
+    aoProgramas: (p) => {
+      if (estado.aberto) return;
+      programas = p ?? [];
+      if (bloco.isConnected) desenhar();
+    },
+    aoErro: (e) => {
+      console.error('worktimer: regras_janela', e);
+      estado.carregando = false;
+      estado.erroLista = texto(e);
+      if (bloco.isConnected) desenhar();
+    },
+  });
+}
+
+/**
+ * O que ligar o programa ou o site `prog` ao timer `timerId` faz (spec 016), pelo `snap` de agora:
+ * com a pergunta `perguntaId` ainda de pé, a resposta `ligar:<id>:regra` (o núcleo cria a regra);
+ * sem pergunta (o "Ligar" da linha "agora"), ou com ela já resolvida entre abrir a lista e escolher
+ * (no dock, ou sozinha), a regra direto. `[comando, argumentos]`.
+ */
+export function comoLigarPrograma(snap, perguntaId, prog, timerId) {
+  if (perguntaId !== null && (snap?.perguntas ?? []).some((p) => p.id === perguntaId)) {
+    return ['responder', { pergunta_id: perguntaId, valor: `ligar:${timerId}:regra` }];
+  }
+  const nome = prog.tipo === 'programa' ? prog.nome || prog.valor : null;
+  return ['salvar_regra_janela', { tipo: prog.tipo, valor: prog.valor, nome, timer_id: timerId }];
+}
+
+/**
+ * "Ligar Blender a…" (spec 016): a lista de timers do "Ligar a um timer" para um programa ou um site
+ * (`prog`: `{ tipo, valor, nome }`), pedida pelo "Ligar" da linha "agora" ou pela pergunta do programa
+ * novo (`perguntaId`). Escolhido o timer, com a pergunta ainda de pé, a resposta `ligar:<id>:regra`
+ * (o núcleo cria a regra); sem ela, `salvar_regra_janela` e `aoLigar(texto, desfazer)` com a faixa
+ * "Blender passa a contar em Trabalho." (`desfazer`: o `desfazerDaRegra`). O "+ Novo timer…" abre o
+ * "Novo timer" com o nome do programa (`abrirNovo`: direto, sem a lista) e liga ao criar.
+ * Devolve quando o diálogo abre.
+ */
+export async function ligarProgramaATimer(lerSnap, prog, { perguntaId = null, comNovo = true, abrirNovo = false, aoLigar = faixaDeRegra } = {}) {
+  const nome = prog.nome || prog.valor;
+  // a pergunta respondida noutro lugar (o dock, a outra janela) não é respondida de novo
+  const ligar = async (timerId) => {
+    const snap = await chamar('obter_estado');
+    const [comando, args] = comoLigarPrograma(snap, perguntaId, prog, timerId);
+    if (comando === 'responder') {
+      await chamar(comando, args);
+      // a resposta não devolve as regras: os Ajustes abertos leem de novo
+      regrasJanelaMudaram(null);
+      return;
+    }
+    const antes = await chamar('regras_janela');
+    const depois = await chamar(comando, args);
+    regrasJanelaMudaram(depois);
+    const t = todosTimers(snap).find((x) => x.id === timerId);
+    aoLigar(TEXTOS.passaAContarEm(nome, t?.nome ?? ''), desfazerDaRegra(antes, depois, prog), regrasJanelaMudaram);
+  };
+  const novo = (busca) => novoTimer(lerSnap(), null, null, { nome: busca || (prog.tipo === 'programa' ? nome : ''), depoisDeCriar: ligar });
+  if (abrirNovo) {
+    novo(null);
+    return;
+  }
+  // o cabeçalho: o programa e o `.exe` (ou o site)
+  const sessao = { id: null, nome, cwd: prog.tipo === 'site' ? TEXTOS.marcaSite : `${prog.valor}.exe`, timer_id: null };
+  let busca = '';
+  const d = abrirDialogo({
+    titulo: esc(TEXTOS.ligarProgramaA(nome)),
+    corpo: corpoLigarATimer(lerSnap(), sessao, comNovo, null, busca),
+    enviar: null,
+    aoMontar(form) {
+      ligarBusca(form, (q) => {
+        busca = q;
+        return itensDeLigarATimer(lerSnap(), sessao, comNovo, busca);
+      });
+      form.querySelector('.lista')?.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('.it');
+        if (!b || b.disabled) return;
+        if (b.dataset.novo) return novo(b.dataset.nome ?? null);
+        b.disabled = true;
+        try {
+          await ligar(Number(b.dataset.timer));
+          d.fechar();
+        } catch (e) {
+          console.error('worktimer: ligar programa', e);
+          d.mostrarErro(texto(e));
+          b.disabled = false;
+        }
+      });
+    },
+  });
+}
+
 export function editarTimer(snap, timerId) {
   const t = todosTimers(snap).find((x) => x.id === timerId);
   if (!t) return;
@@ -1215,6 +1602,7 @@ export function editarTimer(snap, timerId) {
       campoGrupo(snap, t.grupo_id, t.espaco_id ?? ESPACO_PRIMEIRO, t.grupo_arquivado ?? null) +
       campoCor(t.cor) +
       `<div class="campo pastas-timer" data-bloco="pastas-timer">${corpoPastasDoTimer([], t.id)}</div>` +
+      `<div class="campo programas-timer" data-bloco="programas-timer">${corpoProgramasDoTimer([], t.id, [], { usoMin: usoMin(snap), carregando: true })}</div>` +
       maisOpcoes(
         campoCard(t) +
           campoAtividadePadrao(t) +
@@ -1229,6 +1617,7 @@ export function editarTimer(snap, timerId) {
       ligarNovoGrupo(form);
       ligarDescartar(form, snap, t, () => editarTimer(snap, t.id));
       ligarPastasDoTimer(form, t);
+      ligarProgramasDoTimer(form, t, usoMin(snap));
       ligarAtividadesNoPainel(form);
       // spec 004: o editar fecha (sem salvar) e o arquivar ou o apagar segue; o apagar sem horas
       // não abre diálogo (revisão M2)

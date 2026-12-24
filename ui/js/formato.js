@@ -584,6 +584,23 @@ const SEGUNDA = new Proxy(
  */
 export const esperaVoce = (e) => e?.p1.k === 'esperando' || e?.p2?.k === 'esperando';
 
+/** As situações do timer que conta (ou está parado) pelo programa ou pelo site em foco (spec 016). */
+const SITUACOES_DA_JANELA = new Set(['usando', 'pausado_ate_sair', 'encerrado_hoje']);
+
+/**
+ * A parte da etiqueta de uma situação da janela (spec 016), com o nome do programa ou do site
+ * (`t.programa`): "usando Blender" nas duas formas; o ⏸ ficando nele, "pausado" na curta e "pausado
+ * até sair do Blender" na longa (e sempre na dica: a mesma pausa e o mesmo tom do pausado); o ■,
+ * "encerrado hoje".
+ */
+function parteDaJanela(t, k, forma) {
+  const nome = t.programa ?? '';
+  if (k === 'usando') return { k, texto: TEXTOS.usandoPrograma(nome) };
+  if (k === 'encerrado_hoje') return { k, texto: TEXTOS.encerradoHoje };
+  const longa = TEXTOS.pausadoAteSair(nome);
+  return { k: 'pausado', texto: forma === 'longa' ? longa : TEXTOS.pausado, dica: longa };
+}
+
 /**
  * A etiqueta do timer (rodada 14). Com o ▶ manual (ou a reunião manual) rodando, as duas partes:
  * o manual e o que o Claude faz no timer ("manual + Claude", "manual + esperando você", "reunião +
@@ -604,6 +621,16 @@ export function etiquetaComposta(t, agora, limiteMin, forma = 'curta') {
     claude = s === 'reuniao_claude' ? 'trabalhando' : s in SEGUNDA ? s : null;
   }
   if (ehLembrete(claude) && !lembreteVisivel(t, agora, limiteMin)) claude = null;
+  // spec 016: a janela em foco (o núcleo põe o Claude trabalhando e a leitura na frente dela; o
+  // lembrete do Claude vem junto, na segunda parte)
+  const janela = SITUACOES_DA_JANELA.has(t?.situacao) && (!claude || ehLembrete(claude)) ? t.situacao : null;
+  if (janela && !manual) {
+    const p1 = parteDaJanela(t, janela, forma);
+    const p2 = ehLembrete(claude) ? { k: claude, texto: SEGUNDA[claude] } : null;
+    const juntar = (a) => (p2 ? `${a} · ${p2.texto}` : a);
+    const e = { p1: { k: p1.k, texto: p1.texto }, p2, texto: juntar(p1.texto) };
+    return p1.dica ? { ...e, dica: juntar(p1.dica) } : e;
+  }
   if (pausado) {
     // pausado, só o lembrete do Claude entra na segunda parte
     const p2 = ehLembrete(claude) ? { k: claude, texto: SEGUNDA[claude] } : null;
@@ -614,7 +641,8 @@ export function etiquetaComposta(t, agora, limiteMin, forma = 'curta') {
   const comDica = (e) => (claude === 'tarefa' ? { ...e, dica: dicaDaTarefa(t) ?? e.texto } : e);
   if (manual) {
     const p1 = t.manual_atividade_id === REUNIAO ? { k: 'reuniao', texto: TEXTOS.reuniaoMin } : { k: 'manual', texto: TEXTOS.manual };
-    const p2 = claude ? { k: claude, texto: SEGUNDA[claude] } : null;
+    // spec 016: "▶ ligado · usando Blender"
+    const p2 = claude ? { k: claude, texto: SEGUNDA[claude] } : janela === 'usando' ? parteDaJanela(t, janela, forma) : null;
     // spec 009: "▶ ligado · lendo"
     return comDica({ p1, p2, texto: p2 ? `${p1.texto} · ${p2.texto}` : p1.texto });
   }

@@ -29,6 +29,7 @@ mod claude;
 mod janela;
 mod leitura;
 mod manual;
+mod programa;
 mod tarefa;
 
 /// A origem das sessões do app do Claude (o `CLAUDE_CODE_ENTRYPOINT` dele).
@@ -42,6 +43,7 @@ pub use leitura::{
 };
 pub use janela::{AMOSTRAS_GUARDADAS_MS, LIGACAO_JANELA_MAX_MS, LIGAR_JANELA_MS};
 pub use manual::{Amostra, DesfazerEncerrar, DESFAZER_ENCERRAR_MS};
+pub use programa::{Foco, FocoVisto, Programas, TrocaJanela, SITES_RECENTES};
 pub use tarefa::{PorTarefa, TarefaQueConta};
 
 pub struct Motor {
@@ -154,6 +156,10 @@ pub struct Motor {
     /// tempo: a regra de pasta deles não vale e a sessão ligada a um deles fica sem timer. O app
     /// passa pelo `esconder` (ao abrir e a cada arquivar, desarquivar ou apagar).
     pub escondidos: BTreeSet<i64>,
+    /// A janela em foco (spec 016): as regras de programa e de site, o que conta por elas, a troca
+    /// esperando confirmação, as travas do ⏸ e do ■ e desde quando o foco está no Chronn. Só em
+    /// memória.
+    pub programas: programa::Programas,
 }
 
 impl Motor {
@@ -199,6 +205,7 @@ impl Motor {
             lida_em: BTreeMap::new(),
             play_armado: BTreeMap::new(),
             escondidos: BTreeSet::new(),
+            programas: programa::Programas::default(),
         }
     }
 
@@ -212,7 +219,9 @@ impl Motor {
     /// A leitura que ficou sem dividir numa virada do dia (troca suave) e dividida antes de fechar
     /// depois dela; e a troca esperando confirmacao se ajusta (`troca_apos_fechar`). Pause e ■ no
     /// meio de uma saida esperando confirmacao fecham a leitura no instante da saida (voce ja tinha
-    /// saido; o clique e depois).
+    /// saido; o clique e depois). O trecho da janela em foco (spec 016) segue a leitura nisso, sem o
+    /// adiamento da virada; fechado fora da troca, o que contava por ele some (`janela_fechou`), e a
+    /// leitura que fecha empurra o começo da janela que espera para abrir (`leitura_fechou`).
     pub(crate) fn fechar_se(
         &mut self,
         fim: Ms,
@@ -224,6 +233,10 @@ impl Motor {
             Some((saiu, m)) if motivo == MotivoFim::Pausa && saiu < fim => (saiu, m),
             _ => (fim, motivo),
         };
+        let (fim_janela, motivo_janela) = match self.programas.troca.as_ref().and_then(|tr| tr.saiu) {
+            Some(saiu) if motivo == MotivoFim::Pausa && saiu < fim => (saiu, MotivoFim::SaiuDaJanela),
+            _ => (fim, motivo),
+        };
         if motivo != MotivoFim::CorteDoDia
             && self.abertos.iter().any(|t| t.origem == Origem::Leitura && pred(t))
         {
@@ -231,13 +244,21 @@ impl Motor {
         }
         let (fechar, manter): (Vec<_>, Vec<_>) = std::mem::take(&mut self.abertos).into_iter().partition(|t| pred(t));
         self.abertos = manter;
-        if motivo != MotivoFim::CorteDoDia
-            && let Some(f) = fechar.iter().filter(|t| t.origem == Origem::Leitura).map(|t| fim_leitura.max(t.inicio)).max()
-        {
-            self.troca_apos_fechar(f);
+        if motivo != MotivoFim::CorteDoDia {
+            if let Some(f) = fechar.iter().filter(|t| t.origem == Origem::Leitura).map(|t| fim_leitura.max(t.inicio)).max() {
+                self.troca_apos_fechar(f);
+                self.programas.leitura_fechou(f);
+            }
+            if fechar.iter().any(|t| t.origem == Origem::Janela) {
+                self.programas.janela_fechou();
+            }
         }
         out.extend(fechar.into_iter().map(|t| {
-            let (f, m) = if t.origem == Origem::Leitura { (fim_leitura, motivo_leitura) } else { (fim, motivo) };
+            let (f, m) = match t.origem {
+                Origem::Leitura => (fim_leitura, motivo_leitura),
+                Origem::Janela => (fim_janela, motivo_janela),
+                _ => (fim, motivo),
+            };
             Mudanca::Fechou { fim: f.max(t.inicio), timer_id: t.timer_id, sessao_id: t.sessao_id, origem: t.origem, motivo: m }
         }));
         out
@@ -330,6 +351,9 @@ impl Motor {
         let visto = std::mem::replace(&mut self.relogio_visto, agora);
         let ate = agora.saturating_sub(RELOGIO_VOLTOU_MS);
         let mut out = self.trechos_do_relogio_adiantado(visto, agora);
+        // a janela em foco (spec 016): o trecho do relógio adiantado já fechou como os outros; a
+        // espera da troca e o tempo no Chronn recomeçam no relógio certo
+        self.programas.relogio_voltou();
         for s in self.sessoes.values_mut().filter(|s| s.ultimo_evento > agora) {
             s.ultimo_evento = ate;
             s.terminou_em = s.terminou_em.map(|t| t.min(ate));
@@ -420,6 +444,8 @@ impl Motor {
             //   uma tarefa segurava também (revisões I3 e M5)
             if let Some(p) = self.ultima_amostra.filter(|p| p.saturating_add(self.cfg.uso_ms) < corte) {
                 out.extend(self.leitura_acaba_no_buraco(p));
+                // a janela em foco também (spec 016)
+                out.extend(self.programa_acaba_no_buraco(p));
                 out.extend(self.fechar_por_tarefa_no_buraco(p, agora));
             }
             // - por mais que a inatividade: os manuais fecham no último uso e viram a ausência
@@ -476,6 +502,11 @@ impl Motor {
             self.desfazer.clear();
             self.pausado_desde.clear();
             if !self.encerrados.is_empty() {
+                // o ■ deixava a regra da janela do timer inerte até a virada (spec 016): a trava
+                // dele sai junto (a do ⏸ de um timer não encerrado fica: até você sair e voltar)
+                for t in &self.encerrados {
+                    self.programas.travas.remove(t);
+                }
                 self.encerrados.clear();
                 out.push(self.mudanca_encerrados());
             }
@@ -625,6 +656,11 @@ impl Motor {
                     s.ligacao = Some(Ligacao::Mao);
                     out.push(Mudanca::Sessao(s.clone()));
                 }
+            }
+            // o programa ou o site novo (spec 016): o app já gravou a regra (ou o "nunca conta")
+            Pergunta::ProgramaNovo { chave, processo, desde, .. } => {
+                out.extend(self.marcar_perguntado(processo));
+                out.extend(self.responder_programa(chave, desde, &r, agora));
             }
         }
         // a pergunta pode ter saido no caminho (ligar a sessao tira a da conversa nova)

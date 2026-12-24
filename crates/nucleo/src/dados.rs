@@ -233,6 +233,14 @@ pub fn copiar_backup(backup: &Path, destino: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A versão do esquema (`PRAGMA user_version`) do banco em `banco`, sem migrar nem mexer nele: o
+/// restaurar confere se o backup é de antes de uma versão (revisão final M3 da spec 016).
+pub fn versao_do_esquema(banco: &Path) -> Result<i64, String> {
+    let conn = Connection::open_with_flags(banco, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| crate::idioma::tfa("erro.backup_abrir", &[&e.to_string()]))?;
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(texto)
+}
+
 // ---- cópia do hook ----
 
 /// Põe em `destino` (a pasta de dados) a cópia do hook que está em `origem` (a pasta de

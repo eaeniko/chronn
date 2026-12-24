@@ -145,6 +145,18 @@ impl Motor {
         agora.is_none_or(|a| a < fim + ESPERA_RECENTE_MS).then(|| s.id.clone())
     }
 
+    /// A janela tem uma sessão ligada (spec 016): alguma sessão não parada, que pode ser lida pela
+    /// janela, ligada a ela. Mais largo que `sessao_pela_janela`: vale também com o Claude
+    /// trabalhando nela ou esperando há mais de `ESPERA_RECENTE_MS` (a pergunta do programa novo e
+    /// a linha "agora" não aparecem numa janela com uma conversa do Claude).
+    pub(crate) fn janela_ligada(&self, janela: isize) -> bool {
+        self.janelas.ligadas.iter().any(|(id, (j, _))| {
+            *j == janela
+                && self.pode_ler_pela_janela(id)
+                && self.sessoes.get(id).is_some_and(|s| s.estado != EstadoSessao::Parada)
+        })
+    }
+
     /// O `/exit` (`SessionEnd`): a sessão solta a janela (spec 002).
     pub(crate) fn soltar_janela(&mut self, sessao_id: &str) {
         self.janelas.ligadas.remove(sessao_id);

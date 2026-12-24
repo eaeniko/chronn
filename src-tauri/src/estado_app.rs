@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use chrono::{NaiveDate, NaiveDateTime};
 use nucleo::banco::Banco;
 use nucleo::config::{
-    ConfigApp, ConfigMotor, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
+    ConfigApp, ConfigMotor, Ignorado, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
     INATIVIDADE_MAX_S, TEMPO_MAX_S, TEMPO_MIN_S,
 };
 use nucleo::claude_registros::LeitorDoNome;
@@ -17,7 +17,7 @@ use nucleo::dados;
 use nucleo::fim_do_transcript::{LeitorDoTranscript, TAREFA_MAX_MS};
 use nucleo::modelo::{
     Atividade, Espaco, EstadoSessao, Grupo, Ligacao, MotivoFim, Mudanca, Origem, ParAberto, Pergunta, Resposta, Timer,
-    TrechoAberto,
+    TipoJanela, TrechoAberto,
 };
 use nucleo::motor::{chave_de_pasta, raiz_do_projeto, sugestao_de_pasta, Motor};
 use nucleo::snapshot::{self, SessaoDto, Snapshot};
@@ -47,6 +47,10 @@ pub const ATIVIDADE_NOME_MAX: usize = 40;
 /// Nome de um grupo (revisão da rodada 24): até isto de letras, o mesmo limite do Renomear, do
 /// "Novo grupo" e do "Editar grupo" (`GRUPO_NOME_MAX` no `editar.js`).
 pub const GRUPO_NOME_MAX: usize = 60;
+/// O esquema da 0.7.0 (spec 016), em que entraram as regras de programa e de site, o "Nunca
+/// contar" e o tempo da pergunta do programa novo: o restaurar de um backup de antes mantém os de
+/// agora (revisão final M3).
+const ESQUEMA_DOS_PROGRAMAS: i64 = 13;
 
 /// Tamanho e data de modificação do transcript: se não mudaram, o título também não.
 type Assinatura = (u64, Option<std::time::SystemTime>);
@@ -388,6 +392,21 @@ pub struct RegraDto {
     pub arquivado: bool,
 }
 
+/// Regra de programa ou de site como a tela mostra (spec 016): `valor` é a chave (o executável sem
+/// `.exe`, ou o domínio); `nome`, o do programa (o site não tem).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RegraJanelaDto {
+    pub id: i64,
+    pub tipo: TipoJanela,
+    pub valor: String,
+    pub nome: Option<String>,
+    pub timer_id: i64,
+    pub timer_nome: String,
+    /// O timer dela está escondido (arquivado, ou num grupo ou espaço arquivado): a regra fica,
+    /// mas não vale.
+    pub arquivado: bool,
+}
+
 /// A trava nunca dá pânico: se outra thread caiu segurando-a, segue com o estado como está.
 pub fn trava(e: &Estado) -> MutexGuard<'_, Nucleo> {
     e.lock().unwrap_or_else(|p| p.into_inner())
@@ -419,7 +438,8 @@ pub fn eventos_aceitos(evs: Vec<fila::EventoHook>, agora: Ms) -> Vec<fila::Event
     aceitos
 }
 
-/// A resposta de uma pergunta: "contar", "retomar", "pausado", "nao", "certo", "ligar:<timer>"
+/// A resposta de uma pergunta: "contar", "retomar", "pausado", "nao", "certo", "agora_nao",
+/// "nao_contar" (as duas da pergunta do programa novo, spec 016), "ligar:<timer>"
 /// (só esta sessão), "ligar:<timer>:regra" (a regra na pasta da sessão) ou, desde a rodada 27,
 /// "ligar:<timer>:pasta:<caminho>" (a regra numa das pastas da sessão: `pasta_pedida`).
 fn resposta_de(valor: &str) -> Result<Resposta, String> {
@@ -429,6 +449,9 @@ fn resposta_de(valor: &str) -> Result<Resposta, String> {
         "pausado" => Ok(Resposta::DeixarPausado),
         "nao" => Ok(Resposta::NaoContar),
         "certo" => Ok(Resposta::Certo),
+        // a pergunta do programa novo (spec 016); o "Escolher o timer…" responde "ligar:<timer>"
+        "agora_nao" => Ok(Resposta::AgoraNao),
+        "nao_contar" => Ok(Resposta::NaoContar),
         _ => {
             let desconhecida = || format!("resposta desconhecida: {valor}");
             let resto = valor.strip_prefix("ligar:").ok_or_else(desconhecida)?;
@@ -442,6 +465,19 @@ fn resposta_de(valor: &str) -> Result<Resposta, String> {
             };
             Ok(Resposta::LigarA { timer_id: id.parse().map_err(texto)?, criar_regra })
         }
+    }
+}
+
+/// A chave de uma regra de janela ou do "Nunca contar" (spec 016): o executável sem `.exe`
+/// (`chave_de_programa`) ou o domínio (`dominio_de`). O que não serve é recusado com o erro na
+/// língua da pessoa (sem repetir o que veio: pode ser um endereço inteiro).
+fn chave_de_janela(tipo: &str, valor: &str) -> Result<(TipoJanela, String), String> {
+    match TipoJanela::de_str(tipo) {
+        Some(TipoJanela::Programa) => {
+            Ok((TipoJanela::Programa, nucleo::sites::chave_de_programa(valor).ok_or(ta("erro.programa_invalido"))?))
+        }
+        Some(TipoJanela::Site) => Ok((TipoJanela::Site, nucleo::sites::dominio_de(valor).ok_or(ta("erro.site_invalido"))?)),
+        None => Err(format!("tipo de regra desconhecido: {tipo}")),
     }
 }
 
@@ -482,6 +518,7 @@ impl Nucleo {
         nucleo::idioma::usar(nucleo::idioma::da_escolha(&cfg.idioma));
         let mut motor = Motor::novo(ConfigMotor::de(&cfg, fuso_min), agora);
         motor.regras_pasta = banco.regras_pasta().map_err(texto)?;
+        motor.definir_regras_janela(banco.regras_janela().map_err(texto)?);
         motor.atividades_padrao = banco.atividades_padrao().map_err(texto)?;
         // o encerrar (■) de hoje continua valendo depois de reabrir; o de outro dia, não
         if let Some((dia, timers)) = banco.encerrados().map_err(texto)? {
@@ -706,6 +743,8 @@ impl Nucleo {
             }
         };
         let preparar = || -> Result<(), String> {
+            // a versão do backup, lida antes de abrir (o `Banco::abrir` migra)
+            let versao = dados::versao_do_esquema(&novo)?;
             let b = Banco::abrir(&novo).map_err(texto)?;
             b.gravar_valor("fila_offset", &self.fila_offset.to_string()).map_err(texto)?;
             let mut cfg = b.config_app().map_err(texto)?;
@@ -720,6 +759,15 @@ impl Nucleo {
             cfg.contagem_versao = atual.contagem_versao;
             cfg.contar_copia = atual.contar_copia;
             cfg.atualizar_auto = atual.atualizar_auto;
+            // o backup de antes da 0.7.0 não tem o "Nunca contar" nem o tempo da pergunta do
+            // programa novo (spec 016): ficam os de agora, senão o restaurar os apagaria (revisão
+            // final M3). Num backup da 0.7.0 em diante, vêm dele, como o resto
+            if versao < ESQUEMA_DOS_PROGRAMAS {
+                cfg.programas_ignorados = atual.programas_ignorados;
+                cfg.programas_perguntados = atual.programas_perguntados;
+                cfg.sites_ignorados = atual.sites_ignorados;
+                cfg.perguntar_programa_s = atual.perguntar_programa_s;
+            }
             b.salvar_config_app(&cfg).map_err(texto)
         };
         if let Err(e) = preparar() {
@@ -1609,6 +1657,93 @@ impl Nucleo {
         Ok(())
     }
 
+    /// Regras de programa e de site com o nome do timer (spec 016), por `id`.
+    pub fn regras_janela(&self) -> Result<Vec<RegraJanelaDto>, String> {
+        Ok(self
+            .banco
+            .regras_janela_com_timer()
+            .map_err(texto)?
+            .into_iter()
+            .map(|(r, timer_nome)| RegraJanelaDto {
+                id: r.id,
+                arquivado: self.motor.escondido(Some(r.timer_id)),
+                tipo: r.tipo,
+                valor: r.valor,
+                nome: r.nome,
+                timer_id: r.timer_id,
+                timer_nome,
+            })
+            .collect())
+    }
+
+    /// Grava a regra de programa ou de site no timer (spec 016: o "+ Programa aberto…" e o "+ Site…"
+    /// do timer), com a chave normalizada (`chave_de_janela`); recusa a que não serve e o timer que
+    /// não existe. `nome`: o do programa (o site não tem). A mesma chave de outro timer passa para
+    /// este. A chave sai do "Nunca contar", se estava lá: ligar é o contrário de nunca contar.
+    pub fn salvar_regra_janela(&mut self, tipo: &str, valor: &str, nome: Option<&str>, timer_id: i64) -> Result<(), String> {
+        self.checar_banco()?;
+        let (tipo, valor) = chave_de_janela(tipo, valor)?;
+        self.checar_timer(timer_id)?;
+        let nome = nome.map(str::trim).filter(|n| !n.is_empty() && tipo == TipoJanela::Programa);
+        self.gravar_regra_janela(tipo, &valor, nome, timer_id)
+    }
+
+    /// A regra no banco e no motor, e a chave fora do "Nunca contar" (a chave e o timer já
+    /// conferidos).
+    fn gravar_regra_janela(&mut self, tipo: TipoJanela, valor: &str, nome: Option<&str>, timer_id: i64) -> Result<(), String> {
+        self.banco.criar_regra_janela(tipo, valor, nome, timer_id).map_err(texto)?;
+        self.mudar_nunca_contar(tipo, valor, None)?;
+        self.motor.definir_regras_janela(self.banco.regras_janela().map_err(texto)?);
+        Ok(())
+    }
+
+    /// Tira a regra de programa ou de site do banco e do motor (spec 016): o programa ou o site
+    /// volta a perguntar.
+    pub fn remover_regra_janela(&mut self, id: i64) -> Result<(), String> {
+        self.checar_banco()?;
+        if !self.banco.remover_regra_janela(id).map_err(texto)? {
+            return Err(ta("erro.regra_nao_encontrada").into());
+        }
+        self.motor.definir_regras_janela(self.banco.regras_janela().map_err(texto)?);
+        Ok(())
+    }
+
+    /// "Nunca contar" (spec 016): põe a chave normalizada na lista (`nunca`) ou a tira dela, grava
+    /// e refaz a config do motor. `nome`: o que a lista mostra (sem ele, o nome do `.exe` ou o
+    /// domínio). A regra da chave, se houver, fica (a lista vale antes dela).
+    pub fn nunca_contar(&mut self, tipo: &str, valor: &str, nome: Option<&str>, nunca: bool) -> Result<(), String> {
+        self.checar_banco()?;
+        let (tipo, valor) = chave_de_janela(tipo, valor)?;
+        let nome = nunca.then(|| match nome.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => n.to_string(),
+            None if tipo == TipoJanela::Programa => crate::programas::nome_do_exe(&valor),
+            None => valor.clone(),
+        });
+        self.mudar_nunca_contar(tipo, &valor, nome)
+    }
+
+    /// Põe a chave no "Nunca contar" com o `nome` (a que já está fica onde está, com o nome novo) ou,
+    /// sem nome, a tira. Grava e refaz a config do motor só se a lista mudou.
+    fn mudar_nunca_contar(&mut self, tipo: TipoJanela, valor: &str, nome: Option<String>) -> Result<(), String> {
+        let mut cfg = self.banco.config_app().map_err(texto)?;
+        let lista = match tipo {
+            TipoJanela::Programa => &mut cfg.programas_ignorados,
+            TipoJanela::Site => &mut cfg.sites_ignorados,
+        };
+        let antes = lista.clone();
+        match (nome, lista.iter_mut().find(|i| i.valor == valor)) {
+            (Some(nome), Some(i)) => i.nome = nome,
+            (Some(nome), None) => lista.push(Ignorado { valor: valor.to_string(), nome }),
+            (None, _) => lista.retain(|i| i.valor != valor),
+        }
+        if *lista == antes {
+            return Ok(());
+        }
+        self.banco.salvar_config_app(&cfg).map_err(texto)?;
+        self.motor.cfg = ConfigMotor::de(&cfg, self.fuso_min);
+        Ok(())
+    }
+
     /// O "Ligar" de sempre (o "desde o início" leva todos os dias), nos testes.
     #[cfg(test)]
     pub fn ligar_sessao(
@@ -1771,7 +1906,8 @@ impl Nucleo {
         Ok(ConferenciaRegra { conferencia: c, outro_timer_nome })
     }
 
-    /// `valor`: "contar" | "retomar" | "pausado" | "nao" | "certo" | "ligar:{id}" | "ligar:{id}:regra".
+    /// `valor`: "contar" | "retomar" | "pausado" | "nao" | "certo" | "agora_nao" | "nao_contar" |
+    /// "ligar:{id}" | "ligar:{id}:regra" | "ligar:{id}:pasta:{caminho}".
     pub fn responder(&mut self, pergunta_id: u64, valor: &str, agora: Ms) -> Result<Vec<Mudanca>, String> {
         // "De qual espaço é esta conta?" (rodada 28): a pergunta é do banco, não do motor
         if let Some(resto) = valor.strip_prefix("conta:") {
@@ -1780,6 +1916,26 @@ impl Nucleo {
         }
         let r = resposta_de(valor)?;
         let pergunta = self.motor.perguntas.iter().find(|(id, _)| *id == pergunta_id).map(|(_, p)| p.clone());
+        // o "Não contar" e o "Agora não" de uma pergunta que já saiu (resolvida sozinha, respondida
+        // na outra janela) não gravam nada: é um erro, e a tela não mostra a faixa de que deu certo
+        // (spec 016, revisão final M1)
+        if pergunta.is_none() && matches!(valor, "nao_contar" | "agora_nao") {
+            return Err(ta("erro.pergunta_saiu").into());
+        }
+        // o programa ou o site novo (spec 016): a regra (com o nome da pergunta) ou o "Nunca contar"
+        // entram antes da resposta ir ao motor, na mesma trava (nenhuma amostra no meio): o
+        // "Escolher o timer…" conta desde o início do uso com a regra já valendo
+        if let Some(Pergunta::ProgramaNovo { chave, nome, .. }) = &pergunta {
+            match r {
+                Resposta::LigarA { timer_id, .. } if pasta_pedida(valor).is_none() => {
+                    self.checar_timer(timer_id)?;
+                    let nome = (chave.tipo == TipoJanela::Programa).then_some(nome.as_str());
+                    self.gravar_regra_janela(chave.tipo, &chave.valor, nome, timer_id)?;
+                }
+                Resposta::NaoContar => self.mudar_nunca_contar(chave.tipo, &chave.valor, Some(nome.clone()))?,
+                _ => {}
+            }
+        }
         let mut regra = None;
         if let Resposta::LigarA { timer_id, criar_regra } = r {
             self.checar_timer(timer_id)?;
@@ -1919,6 +2075,12 @@ impl Nucleo {
             hooks_religados_onde: atual.hooks_religados_onde.clone(),
             // a aba do dock é só dele (spec 038): só o comando `dock_aba` muda
             dock_aba: atual.dock_aba,
+            // o "Nunca contar" (spec 016): só o comando `nunca_contar`, a pergunta do programa novo e
+            // as regras de programa e de site mudam (o tempo da pergunta vem da página)
+            programas_ignorados: atual.programas_ignorados.clone(),
+            // só a resposta à pergunta do programa novo muda isto
+            programas_perguntados: atual.programas_perguntados.clone(),
+            sites_ignorados: atual.sites_ignorados.clone(),
             ..cfg.clone()
         }
         .normalizada();
@@ -2287,6 +2449,207 @@ pub(crate) mod testes {
         assert!(resposta_de("ligar:4:pasta:  ").is_err());
         assert!(resposta_de("ligar:4:outra").is_err());
         assert!(resposta_de("ligar:x:pasta:D:\\a").is_err());
+        // a pergunta do programa novo (spec 016)
+        assert_eq!(resposta_de("agora_nao"), Ok(Resposta::AgoraNao));
+        assert_eq!(resposta_de("nao_contar"), Ok(Resposta::NaoContar));
+    }
+
+    // ---- as regras de programa e de site e o "Nunca contar" (spec 016) ----
+
+    /// O erro é o texto da `chave` (num dos dois idiomas: outro teste pode ter trocado o de agora).
+    fn erro_e(r: Result<(), String>, chave: &str) {
+        use nucleo::idioma::{t, Idioma};
+        let e = r.expect_err(chave);
+        assert!(e == t(Idioma::Pt, chave) || e == t(Idioma::En, chave), "{chave}: {e}");
+    }
+
+    /// O programa `processo` em foco (a janela 7), com o nome amigável.
+    fn no_programa(t: Ms, processo: &str, nome: &str) -> nucleo::motor::Amostra {
+        nucleo::motor::Amostra {
+            t,
+            ocioso_ms: 1_000,
+            processo: Some(processo.into()),
+            em_foco: true,
+            janela: Some(7),
+            foco: Some(nucleo::motor::Foco { processo: processo.into(), nome: nome.into(), janela: 7, ..Default::default() }),
+            ..Default::default()
+        }
+    }
+
+    /// O `blender` em foco das 9:00 até a pergunta do programa novo (o padrão: 60 s de uso
+    /// seguido); devolve o id dela.
+    fn ate_a_pergunta(n: &mut Nucleo) -> u64 {
+        let mut t = h(9, 0);
+        while t <= h(9, 1) + 5_000 {
+            let mud = n.motor.amostra(&no_programa(t, "blender", "Blender"));
+            n.aplicar(&mud).unwrap();
+            t += 5_000;
+        }
+        let (id, p) = n.motor.perguntas.iter().find(|(_, p)| matches!(p, Pergunta::ProgramaNovo { .. })).expect("a pergunta").clone();
+        assert!(matches!(p, Pergunta::ProgramaNovo { ref nome, desde, .. } if nome == "Blender" && desde == h(9, 0)), "{p:?}");
+        id
+    }
+
+    #[test]
+    fn salvar_regra_janela_normaliza_e_recusa() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        n.salvar_regra_janela("programa", r"C:\Programas\Blender\Blender.EXE", Some(" Blender "), t).unwrap();
+        // o site não tem nome: o que vier fica de fora
+        n.salvar_regra_janela("site", "https://www.YouTube.com/watch?v=x", Some("YouTube"), t).unwrap();
+        let v = n.regras_janela().unwrap();
+        let dto = |i: usize, tipo, valor: &str, nome: Option<&str>| RegraJanelaDto {
+            id: v[i].id,
+            tipo,
+            valor: valor.into(),
+            nome: nome.map(str::to_string),
+            timer_id: t,
+            timer_nome: "Trabalho".into(),
+            arquivado: false,
+        };
+        assert_eq!(v, vec![dto(0, TipoJanela::Programa, "blender", Some("Blender")), dto(1, TipoJanela::Site, "youtube.com", None)]);
+        let no_motor: Vec<(&str, i64)> = n.motor.programas.regras.iter().map(|r| (r.valor.as_str(), r.timer_id)).collect();
+        assert_eq!(no_motor, [("blender", t), ("youtube.com", t)], "o motor acompanha");
+        // o que não serve é recusado, e nada muda
+        erro_e(n.salvar_regra_janela("site", "buscar algo", None, t), "erro.site_invalido");
+        erro_e(n.salvar_regra_janela("site", "", None, t), "erro.site_invalido");
+        erro_e(n.salvar_regra_janela("programa", "  ", None, t), "erro.programa_invalido");
+        erro_e(n.salvar_regra_janela("programa", r"C:\Programas\", None, t), "erro.programa_invalido");
+        erro_e(n.salvar_regra_janela("site", "exemplo.com", None, 999), "erro.timer_nao_encontrado");
+        assert!(n.salvar_regra_janela("pasta", "exemplo.com", None, t).is_err());
+        assert_eq!(n.regras_janela().unwrap().len(), 2);
+        // a mesma chave noutro timer passa para ele (uma regra só por chave)
+        let p = n.banco.criar_timer(None, "Pessoal", "#0a0").unwrap();
+        n.salvar_regra_janela("site", "youtube.com", None, p).unwrap();
+        let v = n.regras_janela().unwrap();
+        assert_eq!(v.iter().map(|r| (r.valor.as_str(), r.timer_nome.as_str())).collect::<Vec<_>>(), [("blender", "Trabalho"), ("youtube.com", "Pessoal")]);
+        assert_eq!(n.motor.programas.regras[1].timer_id, p);
+    }
+
+    #[test]
+    fn remover_regra_janela_refaz_o_motor() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        n.salvar_regra_janela("programa", "krita", Some("Krita"), t).unwrap();
+        let id = n.regras_janela().unwrap()[0].id;
+        n.remover_regra_janela(id).unwrap();
+        assert!(n.regras_janela().unwrap().is_empty());
+        assert!(n.motor.programas.regras.is_empty());
+        erro_e(n.remover_regra_janela(id), "erro.regra_nao_encontrada");
+    }
+
+    #[test]
+    fn nunca_contar_poe_e_tira_da_lista() {
+        let mut n = nucleo(h(9, 0));
+        n.nunca_contar("programa", r"C:\Programas\Krita\Krita.exe", Some("Krita"), true).unwrap();
+        // sem nome: o do .exe, ou o domínio
+        n.nunca_contar("programa", "explorer", None, true).unwrap();
+        n.nunca_contar("site", "https://www.youtube.com/x", Some(" "), true).unwrap();
+        // de novo: não repete
+        n.nunca_contar("programa", "krita", Some("Krita"), true).unwrap();
+        let c = n.banco.config_app().unwrap();
+        let ig = |valor: &str, nome: &str| Ignorado { valor: valor.into(), nome: nome.into() };
+        assert_eq!(c.programas_ignorados, vec![ig("krita", "Krita"), ig("explorer", "Explorer")]);
+        assert_eq!(c.sites_ignorados, vec![ig("youtube.com", "youtube.com")]);
+        assert_eq!((n.motor.cfg.programas_ignorados.len(), n.motor.cfg.sites_ignorados.clone()), (2, vec!["youtube.com".to_string()]));
+        n.nunca_contar("site", "youtube.com", None, false).unwrap();
+        n.nunca_contar("programa", "C:\\x\\EXPLORER.EXE", None, false).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.programas_ignorados, c.sites_ignorados), (vec![ig("krita", "Krita")], vec![]));
+        assert_eq!(n.motor.cfg.programas_ignorados, ["krita"]);
+        assert!(n.motor.cfg.sites_ignorados.is_empty());
+        erro_e(n.nunca_contar("site", "buscar algo", None, true), "erro.site_invalido");
+        erro_e(n.nunca_contar("programa", "", None, true), "erro.programa_invalido");
+    }
+
+    #[test]
+    fn ligar_tira_do_nunca_contar() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        n.nunca_contar("programa", "krita", Some("Krita"), true).unwrap();
+        n.nunca_contar("site", "youtube.com", None, true).unwrap();
+        n.salvar_regra_janela("programa", "Krita.exe", Some("Krita"), t).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert!(c.programas_ignorados.is_empty(), "ligar é o contrário de nunca contar");
+        assert_eq!(c.sites_ignorados.len(), 1, "o outro fica");
+        assert!(n.motor.cfg.programas_ignorados.is_empty());
+        assert_eq!(n.motor.cfg.sites_ignorados, ["youtube.com"]);
+    }
+
+    #[test]
+    fn salvar_config_mantem_o_nunca_contar() {
+        let d = tempfile::tempdir().unwrap();
+        let mut n = nucleo(h(9, 0));
+        n.nunca_contar("programa", "krita", Some("Krita"), true).unwrap();
+        // a config da página veio de antes (sem a lista): a lista fica; o tempo da pergunta vem dela
+        let cfg = ConfigApp { perguntar_programa_s: 120, ..ConfigApp::default() };
+        n.salvar_config(&cfg, &d.path().join("hook.json"), h(9, 0)).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.programas_ignorados.len(), c.perguntar_programa_s), (1, 120));
+        assert_eq!((n.motor.cfg.programas_ignorados.len(), n.motor.cfg.perguntar_programa_ms), (1, 120_000));
+    }
+
+    #[test]
+    fn responder_ligar_grava_a_regra_e_conta_desde_o_uso() {
+        let mut n = nucleo(h(9, 0));
+        let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        let id = ate_a_pergunta(&mut n);
+        n.responder(id, &format!("ligar:{t}"), h(9, 1) + 6_000).unwrap();
+        // a regra gravada com o nome da pergunta, no banco e no motor
+        let v = n.regras_janela().unwrap();
+        assert_eq!(v.iter().map(|r| (r.tipo, r.valor.as_str(), r.nome.as_deref(), r.timer_id)).collect::<Vec<_>>(), [(TipoJanela::Programa, "blender", Some("Blender"), t)]);
+        assert_eq!(n.motor.programas.regras.len(), 1);
+        // a regra já valia na resposta: o trecho abre desde o início do uso
+        let abertos = n.banco.abertos().unwrap();
+        assert_eq!(abertos.iter().map(|a| (a.timer_id, a.inicio)).collect::<Vec<_>>(), [(Some(t), h(9, 0))]);
+        assert!(n.motor.perguntas.is_empty());
+        // o timer que não existe: nada gravado
+        let mut n = nucleo(h(9, 0));
+        let id = ate_a_pergunta(&mut n);
+        erro_e(n.responder(id, "ligar:999", h(9, 2)).map(|_| ()), "erro.timer_nao_encontrado");
+        assert!(n.regras_janela().unwrap().is_empty());
+    }
+
+    #[test]
+    fn responder_nao_contar_poe_na_lista() {
+        let mut n = nucleo(h(9, 0));
+        let id = ate_a_pergunta(&mut n);
+        n.responder(id, "nao_contar", h(9, 2)).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!(c.programas_ignorados, vec![Ignorado { valor: "blender".into(), nome: "Blender".into() }]);
+        assert_eq!(n.motor.cfg.programas_ignorados, ["blender"]);
+        assert!(n.motor.perguntas.is_empty());
+        assert!(n.regras_janela().unwrap().is_empty());
+        // o "Agora não" só grava que o blender já perguntou, e a config da página (de antes) não o tira
+        let mut n = nucleo(h(9, 0));
+        let id = ate_a_pergunta(&mut n);
+        n.responder(id, "agora_nao", h(9, 2)).unwrap();
+        assert!(n.motor.perguntas.is_empty());
+        let d = tempfile::tempdir().unwrap();
+        n.salvar_config(&ConfigApp::default(), &d.path().join("hook.json"), h(9, 3)).unwrap();
+        assert_eq!(n.banco.config_app().unwrap().programas_perguntados, ["blender"]);
+        assert_eq!(n.motor.cfg.programas_perguntados, ["blender"]);
+        assert!(n.banco.config_app().unwrap().programas_ignorados.is_empty());
+        assert!(n.regras_janela().unwrap().is_empty());
+    }
+
+    /// Revisão final M1: a resposta a uma pergunta que já saiu (resolvida sozinha, respondida na
+    /// outra janela) dava `Ok` sem gravar nada, e o dock mostrava "Blender nunca conta.". O
+    /// "Não contar" e o "Agora não" sem a pergunta são um erro (a faixa não aparece; a tela mostra o
+    /// erro como nas outras respostas), e nada muda.
+    #[test]
+    fn responder_a_pergunta_que_saiu_e_erro() {
+        let mut n = nucleo(h(9, 0));
+        let id = ate_a_pergunta(&mut n);
+        n.responder(id, "agora_nao", h(9, 2)).unwrap();
+        for valor in ["nao_contar", "agora_nao"] {
+            erro_e(n.responder(id, valor, h(9, 3)).map(|_| ()), "erro.pergunta_saiu");
+            erro_e(n.responder(9_999, valor, h(9, 3)).map(|_| ()), "erro.pergunta_saiu");
+        }
+        assert!(n.banco.config_app().unwrap().programas_ignorados.is_empty(), "nada entra no \"Nunca contar\"");
+        assert!(n.motor.cfg.programas_ignorados.is_empty());
+        // as outras respostas seguem como antes (a da sessão que já saiu não é erro)
+        assert!(n.responder(9_999, "nao", h(9, 3)).is_ok());
     }
 
     #[test]
@@ -5149,6 +5512,74 @@ pub(crate) mod testes {
         assert!(!c.contar_copia, "a contagem desligada fica desligada");
         // nem religa a busca automática, que é o interruptor geral da busca e da contagem
         assert!(!c.atualizar_auto, "a busca automática desligada fica desligada");
+    }
+
+    /// Spec 016: as regras de programa e de site e o "Nunca contar" voltam com o backup, como as
+    /// outras regras e a config, e o motor fica com os do backup.
+    #[test]
+    fn restaurar_traz_as_regras_de_janela_e_o_nunca_contar() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join(".worktimer");
+        let banco = fila::caminhos::banco_em(&base);
+        let dir = base.join("backups");
+        let mut n = nucleo_em(&base, h(9, 0));
+        let t = n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        n.salvar_regra_janela("programa", "blender", Some("Blender"), t).unwrap();
+        n.nunca_contar("site", "youtube.com", None, true).unwrap();
+        let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+        // depois do backup: outra regra e outra lista
+        n.salvar_regra_janela("site", "exemplo.com", None, t).unwrap();
+        n.nunca_contar("site", "youtube.com", None, false).unwrap();
+        n.nunca_contar("programa", "krita", None, true).unwrap();
+        let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+        n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+        let no_motor: Vec<&str> = n.motor.programas.regras.iter().map(|r| r.valor.as_str()).collect();
+        assert_eq!(no_motor, ["blender"]);
+        assert_eq!((n.motor.cfg.sites_ignorados.clone(), n.motor.cfg.programas_ignorados.len()), (vec!["youtube.com".to_string()], 0));
+    }
+
+    /// Revisão final M3 (spec 016): um backup de antes da 0.7.0 (esquema 12) não tem o "Nunca
+    /// contar" nem o "Nunca perguntar": restaurado, ele apagaria os de agora. Como o "Contar esta
+    /// cópia", as duas listas e o tempo da pergunta ficam os de agora; num backup da 0.7.0 (esquema
+    /// 13), vêm do backup (`restaurar_traz_as_regras_de_janela_e_o_nunca_contar`).
+    #[test]
+    fn restaurar_um_backup_de_antes_da_0_7_mantem_o_nunca_contar() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join(".worktimer");
+        let banco = fila::caminhos::banco_em(&base);
+        let dir = base.join("backups");
+        let mut n = nucleo_em(&base, h(9, 0));
+        n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+        n.guardar_dock(|_| {}).unwrap();
+        let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+        // o backup vira um da 0.6 (esquema 12): sem a tabela das regras e sem os campos na config
+        {
+            use nucleo::rusqlite::Connection;
+            let c = Connection::open(&bk).unwrap();
+            let app: String = c.query_row("SELECT valor FROM config WHERE chave = 'app'", [], |r| r.get(0)).unwrap();
+            let mut app: serde_json::Value = serde_json::from_str(&app).unwrap();
+            for campo in ["perguntar_programa_s", "programas_ignorados", "sites_ignorados", "programas_perguntados"] {
+                assert!(app.as_object_mut().unwrap().remove(campo).is_some(), "{campo}");
+            }
+            c.execute("UPDATE config SET valor = ?1 WHERE chave = 'app'", [app.to_string()]).unwrap();
+            c.execute_batch("DROP TABLE regras_janela; PRAGMA user_version = 12;").unwrap();
+        }
+        // depois do backup: o "Nunca contar" e o "Nunca perguntar"
+        n.nunca_contar("programa", "explorer", Some("Windows Explorer"), true).unwrap();
+        n.nunca_contar("site", "youtube.com", None, true).unwrap();
+        n.guardar_dock(|c| c.perguntar_programa_s = 0).unwrap();
+        n.aplicar(&[Mudanca::ProgramaPerguntado("blender".into())]).unwrap();
+        let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+        n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!(c.programas_ignorados, vec![Ignorado { valor: "explorer".into(), nome: "Windows Explorer".into() }]);
+        assert_eq!(c.sites_ignorados.iter().map(|i| i.valor.as_str()).collect::<Vec<_>>(), ["youtube.com"]);
+        assert_eq!(c.perguntar_programa_s, 0, "o \"Nunca perguntar\" fica");
+        assert_eq!(c.programas_perguntados, ["blender"], "e quem já perguntou não pergunta de novo");
+        // e o motor também
+        assert_eq!((n.motor.cfg.programas_ignorados.clone(), n.motor.cfg.sites_ignorados.clone()), (vec!["explorer".to_string()], vec!["youtube.com".to_string()]));
+        assert_eq!(n.motor.cfg.perguntar_programa_ms, 0);
+        assert_eq!(n.banco.timers().unwrap().len(), 1, "o resto vem do backup");
     }
 
     #[test]

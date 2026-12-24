@@ -21,6 +21,7 @@ import {
   tituloDoTempo,
   htmlDaPergunta,
   perguntaGrande,
+  linhaDoAgora,
 } from './componentes.js';
 import {
   pontoDoEspaco,
@@ -67,6 +68,8 @@ export function desenhosDoDock(snap, agora) {
     abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
     // spec 038: a faixa "Recentes"
     recentesDoDock, naFaixa,
+    // spec 016: a linha "agora"
+    linhaDoAgora,
     desenhar: () => {},
   };
   // eslint-disable-next-line no-new-func

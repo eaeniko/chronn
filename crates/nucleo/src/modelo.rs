@@ -352,6 +352,56 @@ pub struct RegraPasta {
     pub timer_id: i64,
 }
 
+/// O que a regra de janela liga a um timer (spec 016): o programa (pelo executável) ou o site (pelo
+/// domínio).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TipoJanela {
+    Programa,
+    Site,
+}
+
+impl TipoJanela {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TipoJanela::Programa => "programa",
+            TipoJanela::Site => "site",
+        }
+    }
+
+    pub fn de_str(s: &str) -> Option<TipoJanela> {
+        match s {
+            "programa" => Some(TipoJanela::Programa),
+            "site" => Some(TipoJanela::Site),
+            _ => None,
+        }
+    }
+}
+
+/// A chave única de uma regra de janela (o `UNIQUE(tipo, valor)` do banco).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ChaveJanela {
+    pub tipo: TipoJanela,
+    pub valor: String,
+}
+
+/// Regra de janela (spec 016): `valor` é a chave normalizada (o executável sem `.exe`, ou o
+/// domínio); `nome` é o nome para mostrar (o do programa; o site não tem).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegraJanela {
+    pub id: i64,
+    pub tipo: TipoJanela,
+    pub valor: String,
+    pub nome: Option<String>,
+    pub timer_id: i64,
+}
+
+impl RegraJanela {
+    pub fn chave(&self) -> ChaveJanela {
+        ChaveJanela { tipo: self.tipo, valor: self.valor.clone() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrechoAberto {
     pub timer_id: Option<i64>,
@@ -392,6 +442,12 @@ pub enum Pergunta {
     /// reabre nela); timer fora do mapa usa a padrão dele.
     VoltaInatividade { timer_ids: Vec<i64>, de: Ms, ate: Ms, #[serde(default)] atividades: BTreeMap<i64, i64> },
     AppFechado { timer_ids: Vec<i64>, de: Ms, ate: Ms, #[serde(default)] atividades: BTreeMap<i64, i64> },
+    /// Um programa ou site sem regra em uso seguido por `perguntar_programa_ms` (spec 016): "Em
+    /// qual timer contar?". `nome`: o amigável do programa, ou o domínio no site; `navegador`: o
+    /// nome amigável do navegador, só no site; `desde`: o início do uso seguido (o "Escolher o
+    /// timer…" conta desde ele, se o uso segue o mesmo); `processo`: o executável em foco (no site,
+    /// o do navegador), que não pergunta de novo.
+    ProgramaNovo { chave: ChaveJanela, nome: String, navegador: Option<String>, processo: String, desde: Ms },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -406,6 +462,8 @@ pub enum Resposta {
     LigarA { timer_id: i64, criar_regra: bool },
     /// "Certo" da conversa nova: fica no timer da regra.
     Certo,
+    /// "Agora não" do programa novo (spec 016): só volta a perguntar por ele no dia seguinte.
+    AgoraNao,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -425,6 +483,9 @@ pub enum Mudanca {
     Sessao(Sessao),
     Pergunta(u64, Pergunta),
     PerguntaResolvida(u64),
+    /// O programa já teve a pergunta dele ("Em qual timer contar?", spec 016): vai para a config
+    /// (`ConfigApp::programas_perguntados`) e não pergunta de novo.
+    ProgramaPerguntado(String),
     /// Os timers encerrados (■) no dia de trabalho `dia` (AAAA-MM-DD), o conjunto inteiro: o banco
     /// grava para valer depois de reabrir o app no mesmo dia.
     Encerrados { dia: String, timers: Vec<i64> },

@@ -31,6 +31,11 @@ Claude app).
 - Chat conversations in the Claude app count too, once linked to a timer: Chronn sees the open
   conversation (reading and writing) and when Claude is answering. It keeps only the
   conversation's code, never its title or messages.
+- Programs and sites count too, once linked to a timer: it runs while that program or site has the
+  focus and you are using the computer. For now, Chronn reads the site only in Microsoft Edge;
+  any other browser counts as a whole, like any program. Edge's InPrivate windows never count.
+  Chronn keeps only the program or the site you choose and the names of the programs it already
+  asked about, never the page title or address.
 - Claude Code in the terminal counts too: Windows Terminal, VS Code and WSL. For WSL, link each
   distro under Settings ("Claude Code in WSL"): a small Linux hook writes the events inside the
   distro and Chronn reads them from Windows, so it works with interop turned off. Chronn never

@@ -76,9 +76,11 @@ pub fn nome_confere(digitado: &str, nome: &str) -> bool {
 
 impl Nucleo {
     /// Passa ao motor os escondidos de agora (spec 004): o que roda num deles fecha e as sessões
-    /// ligadas a eles ficam sem timer. Também relê as regras e as atividades padrão.
+    /// ligadas a eles ficam sem timer. Também relê as regras (as de pasta e, spec 016, as de
+    /// programa e de site) e as atividades padrão.
     pub fn reesconder(&mut self, agora: Ms) -> Result<Vec<Mudanca>, String> {
         self.motor.regras_pasta = self.banco.regras_pasta().map_err(texto)?;
+        self.motor.definir_regras_janela(self.banco.regras_janela().map_err(texto)?);
         self.motor.atividades_padrao = self.banco.atividades_padrao().map_err(texto)?;
         let escondidos = self.banco.timers_escondidos().map_err(texto)?;
         Ok(self.motor.esconder(escondidos, agora))
@@ -466,6 +468,26 @@ mod testes {
         assert_eq!(n.motor.sessoes["s2"].timer_id, Some(outro));
         // o destino não pode ser o próprio nem um escondido
         assert!(n.arquivar_timer(outro, Some(sprint), h(9, 30)).is_err());
+    }
+
+    /// Spec 016: as regras de programa e de site vão junto para o destino (o banco já movia), e o
+    /// motor passa a contar por elas no destino; no "Não contar mais" e no apagar, saem do motor.
+    #[test]
+    fn arquivar_movendo_refaz_as_regras_do_motor() {
+        let mut n = nucleo(h(8, 0));
+        let sprint = n.banco.criar_timer(None, "Sprint 12", "#fff").unwrap();
+        let outro = n.banco.criar_timer(None, "Sprint 13", "#fff").unwrap();
+        n.salvar_regra_janela("programa", "blender", Some("Blender"), sprint).unwrap();
+        n.salvar_regra_janela("site", "exemplo.com", None, sprint).unwrap();
+        let mud = n.arquivar_timer(sprint, Some(outro), h(9, 0)).unwrap();
+        n.aplicar(&mud).unwrap();
+        let no_motor: Vec<(&str, i64)> = n.motor.programas.regras.iter().map(|r| (r.valor.as_str(), r.timer_id)).collect();
+        assert_eq!(no_motor, [("blender", outro), ("exemplo.com", outro)]);
+        // o destino arquivado sem contar mais: as regras saem do banco e do motor
+        let mud = n.arquivar_timer(outro, None, h(9, 10)).unwrap();
+        n.aplicar(&mud).unwrap();
+        assert!(n.regras_janela().unwrap().is_empty());
+        assert!(n.motor.programas.regras.is_empty());
     }
 
     /// "Não contar mais": a regra sai, a conversa fica sem timer e pergunta; nada vai ao arquivado.

@@ -24,6 +24,9 @@ import {
   htmlDoMenuZerar,
   esc,
   painelSemSelecao,
+  programaDoBotao,
+  linhaDoAgora,
+  naoContarDaPergunta,
 } from './componentes.js';
 import { ligarRenomear, depoisDoClique } from './renomear.js';
 import { arquivarTimer, arquivarGrupo, apagarTimer, apagarGrupo, usarAbrirArquivados, usarEsquecerGrupo } from './arquivados.js';
@@ -85,6 +88,7 @@ import {
   ligarAoExistente,
   TEXTO_PEDIDO_DESCARTADO,
   GRUPO_NOME_MAX,
+  ligarProgramaATimer,
 } from './editar.js';
 import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro, irParaSecao } from './ajustes.js';
 import { inicioSemTimers, semTimers, primeiroUso } from './primeiro-uso.js';
@@ -419,9 +423,28 @@ function desenharPerguntas() {
   el.hidden = !p && !el.classList.contains('saindo');
 }
 
+/**
+ * O "agora" do dock também na janela principal (spec 016, 24/12): o programa ou o site em foco que
+ * não conta, no vão da linha 1 do topo, em todas as telas menos os Ajustes (pelo CSS). Com esta
+ * janela em foco, é a última de fora (o motor decide). O "Ligar" abre a lista aqui mesmo.
+ */
+function desenharAgora() {
+  const el = $('#agora');
+  if (!el) return;
+  const html = linhaDoAgora(snap.foco_agora);
+  if (el.dataset.html === html) return;
+  const tinhaFoco = el.contains(document.activeElement);
+  el.dataset.html = html;
+  el.innerHTML = html;
+  el.hidden = !html;
+  // o foco que estava no "Ligar" não cai no body
+  if (tinhaFoco) (el.querySelector('button') ?? $('#bt-telas'))?.focus({ preventScroll: true });
+}
+
 function desenhar() {
   if (!snap || !visao) return;
   desenharPerguntas();
+  desenharAgora();
   if (visao === 'ajustes') {
     $('#data').textContent = dataDoDia(snap.dia);
     // o topo dos Ajustes vale para a aba lembrada (revisão da rodada 20)
@@ -774,6 +797,18 @@ async function aoClicar(ev) {
       await ligarATimer(lerSnap, alvo.dataset.sessao, (sessaoId, nome) => agir('pedir_novo_timer', { sessao_id: sessaoId, nome, ...sempre }), {}, sempre);
       break;
     }
+    // spec 016: a pergunta do programa ou do site novo (na faixa daqui): a lista de timers e o
+    // "Novo timer" abrem aqui mesmo, e a faixa do "Não contar" também
+    case 'ligar-programa':
+    case 'novo-timer-programa':
+      await ligarProgramaATimer(lerSnap, programaDoBotao(alvo.dataset), {
+        perguntaId: alvo.dataset.pergunta ? Number(alvo.dataset.pergunta) : null,
+        abrirNovo: alvo.dataset.acao === 'novo-timer-programa',
+      });
+      break;
+    case 'nao-contar':
+      await naoContarDaPergunta(alvo.dataset, agir, faixa);
+      break;
     case 'novo-timer': {
       // o "+ Novo timer…" de uma pergunta de sessão nova: o pedido volta a esta janela (`novo-timer`)
       if (alvo.dataset.sessao !== undefined) {
@@ -1428,6 +1463,10 @@ async function verNovoTimer() {
 const fimDoDialogoDoDock = () =>
   chamar('dialogo_do_dock_fechou').catch((e) => console.error('worktimer: dialogo_do_dock_fechou', e));
 
+/** A faixa com o "Desfazer" (`[comando, argumentos]`, que o dock chama) mostrada pelo dock (spec 016). */
+const faixaNoDock = (texto, desfazer) =>
+  window.__TAURI__.event.emitTo('dock', 'faixa-de-regra', { texto, desfazer }).catch((e) => console.error('worktimer: faixa-de-regra', e));
+
 /** O "Ligar a um timer" pedido pelo dock ("Escolher timer…", "Outro timer…", "Trocar"). */
 async function verLigarSessao() {
   await inicioBuscou;
@@ -1438,6 +1477,16 @@ async function verLigarSessao() {
     console.error('worktimer: ligar_sessao_pedido', e);
   }
   if (!p) return;
+  // spec 016: o "Ligar" da linha "agora" e a pergunta do programa novo, no dock. A faixa de quando a
+  // regra é criada sai no dock: esta janela volta a se esconder (ou a fechar) assim que o diálogo sai
+  if (p.programa) {
+    const opcoes = { perguntaId: p.pergunta_id ?? null, comNovo: p.com_novo, abrirNovo: Boolean(p.abrir_novo), aoLigar: faixaNoDock };
+    quandoLivre(async () => {
+      await ligarProgramaATimer(lerSnap, p.programa, opcoes);
+      quandoSemDialogo(fimDoDialogoDoDock);
+    });
+    return;
+  }
   const reserva = sessaoDeReserva(p.sessao_id, { nome: p.nome, cwd: p.cwd, timer_id: p.timer_id });
   // o "Sempre que for na pasta" da pergunta do dock (rodada 27) vai junto, também ao "+ Novo timer…"
   const sempre = { sempre: p.sempre ?? null, pasta: p.pasta ?? null };

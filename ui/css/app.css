@@ -43,6 +43,23 @@ svg { display: block; fill: currentColor; }
    real numa linha embaixo) */
 .top-l1 { display: flex; align-items: center; padding: var(--e-2) 0 .4375rem; }
 .top-l1 > * { flex-shrink: 0; }
+/* spec 016 (24/12): o "agora: youtube.com · não conta" com o "Ligar", como no dock, no vão entre os
+   botões e o total. Sem lugar, o nome corta com reticências; o total nunca encolhe */
+.top-l1 > .l1-agora { flex: 0 1 auto; min-width: 0; margin: 0 var(--e-4); }
+.l1-agora[hidden], .top.nos-ajustes .l1-agora { display: none; }
+.l1-agora .dx-agora {
+  display: flex; align-items: center; gap: var(--e-2); min-width: 0; padding: 2px 2px 2px .625rem;
+  border-radius: var(--r-md); background: var(--pn2); font-size: var(--f-12); color: var(--tx2);
+}
+.l1-agora .dx-agora > .ico { width: var(--ic-14); height: var(--ic-14); color: var(--tx3); }
+.l1-agora .dx-agora-t { display: flex; gap: .3em; min-width: 0; white-space: nowrap; }
+.l1-agora .dx-agora-t > span { flex-shrink: 0; }
+.l1-agora .dx-agora b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx); font-weight: 600; }
+.l1-agora .dx-agora-bt {
+  flex-shrink: 0; min-height: 1.75rem; margin-left: var(--e-1); padding: 0 var(--e-3); border: 0; border-radius: var(--r-sm);
+  background: var(--btn); color: var(--tx); font: inherit; font-weight: 600; cursor: pointer;
+}
+.l1-agora .dx-agora-bt:hover { background: var(--btn-h); }
 .top-l2 {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--e-1) var(--e-3); padding: var(--e-1) 0;
   border-top: 1px solid var(--ln);
@@ -786,6 +803,7 @@ body:has(> .dlg-fundo) :is(.kl.on .pt, .kc.on, .fi.run i, .kc.on .h i, .fm .why 
 .ksit.esperando { --s: var(--sinal); font-weight: 600; }
 .ksit.segundo_plano { --s: var(--tx3); font-style: italic; }
 .ksit.pausado { --s: var(--tx3); }
+.ksit.encerrado_hoje { --s: var(--tx3); }
 /* nos Cartões, a etiqueta vem antes do destino: o fundo dela já separa os dois */
 .kc .ds .ksit { margin-right: var(--e-1); }
 /* o motivo embaixo do relógio (painel do timer e Foco) também é a etiqueta de estado; parado, o
@@ -890,10 +908,14 @@ body:has(> .dlg-fundo) .lat.on .pt { box-shadow: none; }
    estado ficava só na cor), com a etiqueta inteira na dica. Spec 017: neutras, e só o "esperando
    você" no coral */
 .s-manual, .s-trabalhando, .s-tarefa, .s-lendo, .s-escrevendo { color: var(--tx2); }
+/* spec 016: "usando Blender", neutro como os do Claude */
+.s-usando { color: var(--tx2); }
 .s-reuniao { color: var(--tx2); font-weight: 600; }
 .s-esperando { color: var(--sinal); font-weight: 600; }
 .s-segundo_plano { color: var(--tx3); font-style: italic; }
 .s-pausado { color: var(--tx3); }
+/* spec 016: o ■ no programa em foco, "encerrado hoje", apagado como o pausado */
+.s-encerrado_hoje { color: var(--tx3); }
 .mais { color: var(--mu); font-weight: 400; font-style: normal; }
 /* o " · " entre as partes, dentro do fundo tingido da etiqueta (ali o --mu não passa) */
 :is(.ksit, .why) .mais { color: var(--tx3); }

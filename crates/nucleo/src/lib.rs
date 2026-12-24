@@ -49,6 +49,7 @@ pub mod religar;
 pub mod motor;
 pub mod relatorio;
 pub mod sessoes_do_app;
+pub mod sites;
 pub mod snapshot;
 pub mod tempo;
 pub mod wsl;

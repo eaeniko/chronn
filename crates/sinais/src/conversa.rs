@@ -415,6 +415,139 @@ pub fn conversa_na_subida(acima: &[Acima]) -> Option<Pagina<'_>> {
     conversa_acima(acima).filter(|p| !p.titulo.is_empty())
 }
 
+/// Spec 016: a classe do `Edit` da barra de endereço nos navegadores Chromium (Edge, Chrome, Brave,
+/// Vivaldi, Opera).
+pub const CLASSE_DA_BARRA: &str = "OmniboxViewViews";
+/// Spec 016: o `AutomationId` do `Edit` da barra de endereço no Firefox.
+pub const ID_DA_BARRA: &str = "urlbar-input";
+
+/// Spec 016: numa janela de navegador sem barra de endereço (o app instalado, as DevTools soltas, as
+/// janelinhas), a busca inteira só roda de novo depois disto (sem achar, ela percorre a árvore
+/// inteira, a página também).
+pub const BUSCAR_A_BARRA_DE_NOVO: Duration = Duration::from_secs(60);
+/// As primeiras buscas sem achar numa janela não esperam nada (24/12): uma busca que falha na hora
+/// ruim (a janela nascendo, o navegador ocupado) deixava o site desconhecido por 1 minuto.
+pub const BUSCAS_SEGUIDAS: u32 = 3;
+/// Quantas janelas sem barra ficam lembradas (só o HWND e a hora; a mais antiga sai).
+pub const MAX_SEM_BARRA: usize = 16;
+
+/// As janelas em que a barra de endereço não foi achada, com a hora da última busca e quantas já
+/// falharam (spec 016): depois de `BUSCAS_SEGUIDAS`, a próxima busca nelas espera `prazo`. Só o HWND,
+/// a hora e a conta, até `teto` janelas.
+#[derive(Debug)]
+pub struct SemBarra {
+    janelas: Vec<(isize, Instant, u32)>,
+    prazo: Duration,
+    teto: usize,
+}
+
+impl SemBarra {
+    pub fn novo(prazo: Duration, teto: usize) -> SemBarra {
+        SemBarra { janelas: vec![], prazo, teto }
+    }
+
+    /// Pode procurar a barra na janela agora: ela não está lembrada, falhou poucas vezes, ou o prazo
+    /// passou.
+    pub fn pode_buscar(&self, hwnd: isize, agora: Instant) -> bool {
+        self.janelas
+            .iter()
+            .find(|(h, ..)| *h == hwnd)
+            .is_none_or(|(_, quando, vezes)| *vezes < BUSCAS_SEGUIDAS || agora.saturating_duration_since(*quando) >= self.prazo)
+    }
+
+    /// A busca na janela não achou a barra: ela fica lembrada (no teto, a mais antiga sai).
+    pub fn marcar(&mut self, hwnd: isize, agora: Instant) {
+        let vezes = self.janelas.iter().find(|(h, ..)| *h == hwnd).map_or(0, |(_, _, v)| *v);
+        self.achou(hwnd);
+        if self.janelas.len() >= self.teto {
+            self.janelas.remove(0);
+        }
+        self.janelas.push((hwnd, agora, vezes.saturating_add(1)));
+    }
+
+    /// A barra da janela foi achada: ela sai da lista.
+    pub fn achou(&mut self, hwnd: isize) {
+        self.janelas.retain(|(h, ..)| *h != hwnd);
+    }
+}
+
+/// A leitura da barra de endereço de uma janela de navegador (spec 016). Dentro da thread do leitor,
+/// o `Valor` é o endereço; o que sai dela (`da_barra_com`) é só o domínio.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Barra {
+    /// O valor da barra, lido sem o foco do teclado nela (`None`: vazio, ou a página não é um
+    /// site, como a nova guia ou `edge://`).
+    Valor(Option<String>),
+    /// A barra tem o foco do teclado (a pessoa digitando): nada foi lido.
+    ComFoco,
+    /// A janela não tem barra de endereço (o app instalado do navegador, as DevTools soltas).
+    SemBarra,
+}
+
+/// O valor da barra de endereço que pode sair da leitura (spec 016). Com o foco do teclado na
+/// barra (a pessoa digitando), nada: o que ela digita nunca é lido. A leitura só pede o valor sem o
+/// foco do teclado, e ele ainda passa por aqui.
+pub fn valor_da_barra(tem_foco_do_teclado: bool, valor: Option<String>) -> Barra {
+    if tem_foco_do_teclado {
+        return Barra::ComFoco;
+    }
+    Barra::Valor(valor)
+}
+
+/// O site da janela `hwnd` (spec 016, revisão final M2), pela leitura da barra (`lida`; `None`: a
+/// consulta passou do prazo ou falhou) e pelo último domínio lido (`ultimo`: a janela e o domínio,
+/// só em memória). Com a barra com o foco do teclado (a pessoa digitando um endereço) ou sem
+/// resposta, o último domínio lido na mesma janela: digitar por mais de uma amostra não manda o
+/// tempo do site para o navegador. O valor com o foco nunca é lido: só se repete o de antes. Outra
+/// janela não herda; a janela sem barra fica sem site.
+pub fn site_da_barra(lida: Option<Barra>, hwnd: isize, ultimo: &mut Option<(isize, Option<String>)>) -> Option<String> {
+    match lida {
+        Some(Barra::Valor(d)) => {
+            *ultimo = Some((hwnd, d.clone()));
+            d
+        }
+        Some(Barra::SemBarra) => {
+            if ultimo.as_ref().is_some_and(|(h, _)| *h == hwnd) {
+                *ultimo = None;
+            }
+            None
+        }
+        Some(Barra::ComFoco) | None => ultimo.as_ref().filter(|(h, _)| *h == hwnd).and_then(|(_, d)| d.clone()),
+    }
+}
+
+/// O que o laço lembra da barra de endereço entre as amostras (spec 016), só em memória. A janela em
+/// foco escreve aqui; as de fora, olhadas com o Chronn em foco para a linha "agora", só consultam: o
+/// que se lê nelas nunca vira o site do foco, que conta tempo e faz a pergunta.
+#[derive(Debug, Default)]
+pub struct MemoriaDaBarra {
+    /// O último domínio lido na janela em foco.
+    ultimo: Option<(isize, Option<String>)>,
+    /// A janela em que a pessoa estava digitando na barra, com o título da hora.
+    digitando: Option<(isize, String)>,
+}
+
+impl MemoriaDaBarra {
+    /// O site da janela em foco (`site_da_barra`).
+    pub fn em_foco(&mut self, j: &JanelaInfo, lida: Option<Barra>) -> Option<String> {
+        match lida {
+            Some(Barra::ComFoco) => self.digitando = Some((j.hwnd, j.titulo.clone())),
+            Some(_) if self.digitando.as_ref().is_some_and(|(h, _)| *h == j.hwnd) => self.digitando = None,
+            _ => {}
+        }
+        site_da_barra(lida, j.hwnd, &mut self.ultimo)
+    }
+
+    /// O site de uma janela de fora. Se a pessoa digitava na barra dela e o título não mudou (nenhuma
+    /// página nova abriu), o texto pode ser o digitado e largado: a barra não é lida, e vale o
+    /// último domínio lido com a janela em foco.
+    pub fn de_fora(&self, j: &JanelaInfo, ler: impl FnOnce() -> Option<Barra>) -> Option<String> {
+        let digitando = self.digitando.as_ref().is_some_and(|(h, t)| *h == j.hwnd && *t == j.titulo);
+        let lida = if digitando { Some(Barra::ComFoco) } else { ler() };
+        site_da_barra(lida, j.hwnd, &mut self.ultimo.clone())
+    }
+}
+
 /// Por onde a consulta acha a conversa aberta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caminho {
@@ -683,6 +816,46 @@ impl LeitorConversa<SinaisChat> {
     }
 }
 
+impl LeitorConversa<Barra> {
+    /// O leitor da barra de endereço (spec 016) com a leitura do endereço de fora (os testes):
+    /// `fabrica` roda na thread do leitor e devolve a função que lê a barra da janela (`None`: a
+    /// consulta falhou). O `para_dominio` (o `nucleo::sites::dominio_de`) roda lá também: do
+    /// `Barra::Valor`, só o domínio sai da thread, e o endereço inteiro não fica guardado (nem na
+    /// última resposta do leitor). Troca o cliente a cada 30 min (de higiene), como o do Chat.
+    pub fn da_barra_com<F, C>(fabrica: F, para_dominio: fn(&str) -> Option<String>) -> LeitorConversa<Barra>
+    where
+        F: Fn() -> C + Send + Sync + 'static,
+        C: FnMut(isize) -> Option<Barra>,
+    {
+        let mut l = LeitorConversa::com(move || {
+            let mut ler = fabrica();
+            move |hwnd: isize, _: bool| {
+                ler(hwnd).map(|b| match b {
+                    Barra::Valor(endereco) => Barra::Valor(endereco.as_deref().and_then(para_dominio)),
+                    outra => outra,
+                })
+            }
+        });
+        l.refazer_a_cada = Some(REFAZER_A_CADA);
+        l
+    }
+}
+
+#[cfg(windows)]
+impl LeitorConversa<Barra> {
+    /// O leitor da barra de endereço do navegador em foco (spec 016), com a UI Automation numa
+    /// thread própria (o mesmo teto da conversa): do valor, devolve só o domínio (`para_dominio`).
+    pub fn da_barra(para_dominio: fn(&str) -> Option<String>) -> LeitorConversa<Barra> {
+        LeitorConversa::da_barra_com(
+            || {
+                let mut uia = crate::uia::Uia::novo();
+                move |hwnd: isize| uia.as_mut().map(|u| u.endereco(hwnd))
+            },
+            para_dominio,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -785,6 +958,143 @@ mod tests {
         assert!(e_app_do_claude(&j("claude", "Chrome_WidgetWin_1")));
         assert!(!e_app_do_claude(&j("claude", "ConsoleWindowClass")));
         assert!(!e_app_do_claude(&j("code", "Chrome_WidgetWin_1")));
+    }
+
+    #[test]
+    fn sem_barra_espera_o_prazo_e_tem_teto() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        // as primeiras buscas que falham não esperam (24/12); a partir daí, o prazo
+        let falhar = |sb: &mut SemBarra, h: isize, t: Instant| (0..BUSCAS_SEGUIDAS).for_each(|_| sb.marcar(h, t));
+        let mut sb = SemBarra::novo(Duration::from_secs(60), 2);
+        assert!(sb.pode_buscar(1, s(0)), "nunca procurada");
+        for _ in 1..BUSCAS_SEGUIDAS {
+            sb.marcar(1, s(0));
+            assert!(sb.pode_buscar(1, s(0)), "uma falha só não cega a janela");
+        }
+        sb.marcar(1, s(0));
+        assert!(!sb.pode_buscar(1, s(5)), "a próxima amostra não procura de novo");
+        assert!(!sb.pode_buscar(1, s(59)));
+        assert!(sb.pode_buscar(2, s(5)), "outra janela procura");
+        assert!(sb.pode_buscar(1, s(60)), "o prazo passou");
+        // falhou de novo depois do prazo: espera outra vez, sem as buscas seguidas
+        sb.marcar(1, s(61));
+        assert!(!sb.pode_buscar(1, s(100)));
+        // o teto: a terceira janela tira a mais antiga
+        falhar(&mut sb, 2, s(62));
+        falhar(&mut sb, 3, s(63));
+        assert!(sb.pode_buscar(1, s(64)), "a mais antiga saiu");
+        assert!(!sb.pode_buscar(2, s(64)) && !sb.pode_buscar(3, s(64)));
+        // a mesma janela marcada de novo não ocupa dois lugares
+        let mut sb = SemBarra::novo(Duration::from_secs(60), 2);
+        falhar(&mut sb, 1, s(0));
+        sb.marcar(1, s(1));
+        falhar(&mut sb, 2, s(2));
+        assert!(!sb.pode_buscar(1, s(3)) && !sb.pode_buscar(2, s(3)));
+        // achada, ela sai da lista
+        sb.achou(1);
+        assert!(sb.pode_buscar(1, s(3)));
+    }
+
+    #[test]
+    fn valor_da_barra_com_foco_do_teclado_e_nada() {
+        // spec 016: a pessoa digitando na barra: o texto dela nunca sai da leitura
+        assert_eq!(valor_da_barra(true, Some("exemplo.com".into())), Barra::ComFoco);
+        assert_eq!(valor_da_barra(false, Some("exemplo.com".into())), Barra::Valor(Some("exemplo.com".into())));
+        assert_eq!(valor_da_barra(false, None), Barra::Valor(None));
+        assert_eq!(valor_da_barra(true, None), Barra::ComFoco);
+    }
+
+    #[test]
+    fn leitor_da_barra_so_devolve_o_dominio() {
+        // o `para_dominio` roda na thread do leitor: o endereço inteiro não sai dela
+        let ler_endereco = || {
+            |hwnd: isize| match hwnd {
+                1 => Some(Barra::Valor(Some("https://www.exemplo.com/caminho?q=segredo".to_string()))),
+                2 => Some(Barra::Valor(Some("buscar algo".to_string()))),
+                3 => Some(Barra::SemBarra),
+                4 => Some(Barra::ComFoco),
+                _ => None,
+            }
+        };
+        let mut l = LeitorConversa::da_barra_com(ler_endereco, dominio_de_teste);
+        assert_eq!(l.ler(1, true, Duration::from_secs(5)), Some(Barra::Valor(Some("exemplo.com".into()))));
+        assert_eq!(l.ler(2, true, Duration::from_secs(5)), Some(Barra::Valor(None)), "o que não é endereço não vira domínio");
+        assert_eq!(l.ler(3, true, Duration::from_secs(5)), Some(Barra::SemBarra), "sem barra");
+        assert_eq!(l.ler(4, true, Duration::from_secs(5)), Some(Barra::ComFoco), "a barra com o foco do teclado");
+        assert_eq!(l.ler(5, true, Duration::from_secs(5)), None, "a consulta que falhou");
+        assert_eq!(l.refazer_a_cada, Some(REFAZER_A_CADA), "o cliente novo de higiene, como o do Chat");
+    }
+
+    /// Revisão final M2 (spec 016): com a barra com o foco do teclado (a pessoa digitando um
+    /// endereço) ou a consulta sem resposta no prazo, o site da janela segue o último domínio lido
+    /// nela (o valor com o foco nunca é lido: só se repete o de antes, já em memória). Outra janela
+    /// não herda; a janela sem barra fica sem site.
+    /// Revisão de 24/12: a barra lida fora do foco nunca vira o site do foco, e o texto que a pessoa
+    /// estava digitando ao clicar no dock não é lido.
+    #[test]
+    fn a_barra_de_fora_nao_vira_o_site_do_foco() {
+        let janela = |hwnd: isize, titulo: &str| JanelaInfo {
+            processo: "msedge".into(),
+            titulo: titulo.into(),
+            classe: "Chrome_WidgetWin_1".into(),
+            pid: 1,
+            hwnd,
+            em_foco: true,
+        };
+        let valor = |d: &str| Some(Barra::Valor(Some(d.to_string())));
+        let nao_ler = || -> Option<Barra> { panic!("leu a barra com a pessoa digitando") };
+        let mut m = MemoriaDaBarra::default();
+        let a = janela(1, "Página A");
+        assert_eq!(m.em_foco(&a, valor("exemplo.com")).as_deref(), Some("exemplo.com"));
+        // lida de fora: vale para a linha, e o foco segue com o dele
+        assert_eq!(m.de_fora(&a, || valor("node.js")).as_deref(), Some("node.js"));
+        assert_eq!(m.de_fora(&janela(2, "Outra"), || valor("outro.com")).as_deref(), Some("outro.com"));
+        assert_eq!(m.em_foco(&a, Some(Barra::ComFoco)).as_deref(), Some("exemplo.com"));
+        // digitando ao clicar no dock: não lê, também depois de passar por outra janela e com atraso
+        assert_eq!(m.de_fora(&a, nao_ler).as_deref(), Some("exemplo.com"));
+        m.em_foco(&janela(2, "Outra"), valor("outro.com"));
+        m.em_foco(&a, None);
+        assert_eq!(m.de_fora(&a, nao_ler), None, "o último domínio já é de outra janela");
+        // o Enter abriu outra página (o título mudou), ou a barra foi lida sem o cursor: lê
+        assert_eq!(m.de_fora(&janela(1, "Página B"), || valor("depois.com")).as_deref(), Some("depois.com"));
+        m.em_foco(&a, valor("exemplo.com"));
+        assert_eq!(m.de_fora(&a, || valor("exemplo.com")).as_deref(), Some("exemplo.com"));
+    }
+
+    #[test]
+    fn site_da_barra_repete_o_ultimo_dominio_da_mesma_janela() {
+        let mut ultimo = None;
+        let valor = |d: &str| Some(Barra::Valor(Some(d.to_string())));
+        assert_eq!(site_da_barra(Some(Barra::ComFoco), 1, &mut ultimo), None, "nada lido antes");
+        assert_eq!(site_da_barra(valor("youtube.com"), 1, &mut ultimo).as_deref(), Some("youtube.com"));
+        // digitando na barra: o domínio de antes, quantas amostras forem
+        for _ in 0..3 {
+            assert_eq!(site_da_barra(Some(Barra::ComFoco), 1, &mut ultimo).as_deref(), Some("youtube.com"));
+        }
+        // a consulta passou do prazo (ou falhou): o de antes também
+        assert_eq!(site_da_barra(None, 1, &mut ultimo).as_deref(), Some("youtube.com"));
+        // outra janela do navegador não herda o domínio
+        assert_eq!(site_da_barra(Some(Barra::ComFoco), 2, &mut ultimo), None);
+        assert_eq!(site_da_barra(None, 2, &mut ultimo), None);
+        // o endereço digitado entrou: o domínio novo
+        assert_eq!(site_da_barra(valor("exemplo.com"), 1, &mut ultimo).as_deref(), Some("exemplo.com"));
+        // a página que não é site (a nova guia, `edge://`): sem site, e a barra com o foco segue sem
+        assert_eq!(site_da_barra(Some(Barra::Valor(None)), 1, &mut ultimo), None);
+        assert_eq!(site_da_barra(Some(Barra::ComFoco), 1, &mut ultimo), None);
+        // a janela sem barra: sem site, e o que foi lido nela antes não volta
+        assert_eq!(site_da_barra(valor("youtube.com"), 3, &mut ultimo).as_deref(), Some("youtube.com"));
+        assert_eq!(site_da_barra(Some(Barra::SemBarra), 3, &mut ultimo), None);
+        assert_eq!(site_da_barra(None, 3, &mut ultimo), None);
+    }
+
+    /// Um `dominio_de` simples para o teste (o de verdade é o `nucleo::sites::dominio_de`, que o
+    /// app passa ao leitor).
+    fn dominio_de_teste(t: &str) -> Option<String> {
+        let sem_esquema = t.split_once("://").map_or(t, |(_, r)| r);
+        let host = sem_esquema.split(['/', '?', '#']).next()?;
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        (host.contains('.') && !host.contains(' ')).then(|| host.to_string())
     }
 
     #[test]

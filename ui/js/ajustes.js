@@ -5,7 +5,19 @@
 // Também mora aqui o "Conectar o Claude Code" (prévia exata → Conectar), usado no primeiro uso.
 import { chamar, iniciarComWindows } from './api.js';
 import { esc, cor, comSaibaMais, ocupar } from './componentes.js';
-import { abrirDialogo, faixa, textoDoErro, PALETA, novoEspaco, corDoSeletor } from './editar.js';
+import {
+  abrirDialogo,
+  faixa,
+  textoDoErro,
+  PALETA,
+  novoEspaco,
+  corDoSeletor,
+  iconeDoPrograma,
+  nomeComChave,
+  escolhedorDePrograma,
+  ligarEscolhedor,
+  itensDeProgramasAbertos,
+} from './editar.js';
 import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks, maxDoDock, tamanhoDoDock } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
@@ -59,7 +71,8 @@ function textosDoModulo() {
   // a frase do cartão do Claude Code (rodada 18)
   FRASE_CLAUDE = TEXTOS.fraseClaude;
   DICA_PASTAS = TEXTOS.dicaPastas;
-  SECOES = ['idioma', 'aparencia', 'painel', 'dock', 'espera', 'sistema', 'claude', 'pastas', 'dia', 'play', 'tempos', 'arredondamento', 'atividades', 'grupos', 'arquivados', 'backups', 'ajuda', 'sobre'].map(
+  // spec 016: "Programas e sites" logo depois das Conexões (o Claude Code)
+  SECOES = ['idioma', 'aparencia', 'painel', 'dock', 'espera', 'sistema', 'claude', 'programas', 'pastas', 'dia', 'play', 'tempos', 'arredondamento', 'atividades', 'grupos', 'arquivados', 'backups', 'ajuda', 'sobre'].map(
     (id) => [id, TEXTOS.secoes[id]],
   );
 }
@@ -879,6 +892,7 @@ ${htmlReligar(c, snap.dia_inicio)}
 <div data-bloco="contas">${htmlContas(snap.contas, snap.espacos)}</div>
 <label class="campo"><span>${TEXTOS.programasClaude}</span><textarea name="programas_claude" rows="4" spellcheck="false">${esc(c.programas_claude.join('\n'))}</textarea><small>${TEXTOS.programasClaudeDica}</small></label>`,
   )}
+  ${secao('programas', TEXTOS.secoes.programas, htmlProgramasESites(c, dados.regrasJanela ?? [], snap, pg, programasAbertos))}
   ${secao('pastas', TEXTOS.secoes.pastas, campoPastas(c.pastas_ignoradas, ''), TEXTOS.pastasSecaoDica)}
   ${secao(
     'dia',
@@ -925,6 +939,172 @@ ${campoModoDev(c.modo_dev)}</div>`,
 </div>`;
 }
 
+// ---- programas e sites (spec 016) ----
+
+/** "Perguntar uma vez por programa novo, depois de": 30 s, 1 min (o padrão), 2 min ou nunca (0). */
+export const campoPerguntarPrograma = (atual) => `<div class="campo"><span id="aj-perguntar-programa">${TEXTOS.perguntarProgramaRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-perguntar-programa">${[
+  [30, '30 s'],
+  [60, `1 ${TEXTOS.min}`],
+  [120, `2 ${TEXTOS.min}`],
+  [0, TEXTOS.nuncaPerguntar],
+]
+  .map(([v, r]) => radio('perguntar_programa_s', v, r, atual ?? 60))
+  .join('')}</div></div>`;
+
+/** O que a lista dos programas abertos diz no "Nunca contar": o que já está nele, desabilitado. */
+const marcaDoNuncaContar = (c) => (p) =>
+  (c?.programas_ignorados ?? []).some((i) => i.valor === p.processo) ? { desabilitado: true, marca: TEXTOS.jaNuncaConta } : { desabilitado: false, marca: '' };
+
+/**
+ * As duas listas da seção "Programas e sites": "Ligados a timers" (`regras`, do `regras_janela`),
+ * cada uma "Blender → Trabalho" com o ponto do timer (o arquivado, com "(arquivado)") e "Tirar"; e
+ * "Nunca contar" (os programas e os sites da config), com "Tirar", "+ Programa aberto…" e "+ Site…"
+ * (`estado`: o painel aberto; `programas`: os abertos, para os ícones e a lista).
+ */
+export function htmlListasDeProgramas(c, regras, snap, estado = {}, programas = []) {
+  const timers = (snap?.grupos ?? []).flatMap((g) => g.timers);
+  const linha = (tipo, valor, nome, meio, tirar) =>
+    `<li>${iconeDoPrograma(tipo, valor, programas)}<span class="pg-n">${nomeComChave(tipo, valor, nome)}</span>${meio}<button type="button" class="bt mini" ${tirar} aria-label="${esc(`${TEXTOS.tirar} ${nome || valor}`)}">${TEXTOS.tirar}</button></li>`;
+  const ligados = (regras ?? []).map((r) => {
+    const t = timers.find((x) => x.id === r.timer_id);
+    const ponto = t ? `<i style="--c:${cor(t.cor)}"></i>` : '<i></i>';
+    const arq = r.arquivado ? `<small class="pg-arq">(${TEXTOS.arquivado})</small>` : '';
+    // o nome do timer corta com reticências; o "(arquivado)" fica sempre
+    return linha(r.tipo, r.valor, r.nome, `<span class="pg-para"><span aria-hidden="true">→</span>${ponto}<span class="pg-tn">${esc(r.timer_nome)}</span>${arq}</span>`, `data-aj="pg-tirar-regra" data-id="${r.id}"`);
+  });
+  const nunca = [...(c?.programas_ignorados ?? []).map((i) => ['programa', i]), ...(c?.sites_ignorados ?? []).map((i) => ['site', i])].map(([tipo, i]) =>
+    linha(tipo, i.valor, i.nome, '', `data-aj="pg-tirar-nunca" data-tipo="${tipo}" data-valor="${esc(i.valor)}" data-nome="${esc(i.nome)}"`),
+  );
+  const lista = (v) => (v.length ? `<ul class="pt-lista pg-lista">${v.join('')}</ul>` : `<p class="pt-vazio">${TEXTOS.nenhumPrograma}</p>`);
+  return `<div class="campo"><span>${TEXTOS.ligadosATimers}</span>${lista(ligados)}</div>
+<div class="campo"><span>${TEXTOS.nuncaContar}</span>${lista(nunca)}${escolhedorDePrograma((n) => `data-aj="pg-nunca-${n}"`, estado, programas, marcaDoNuncaContar(c), TEXTOS.naoContarBt)}</div>`;
+}
+
+/**
+ * A seção "Programas e sites" (spec 016): o tempo da pergunta, as duas listas e a frase fixa (onde o
+ * site é lido, as janelas InPrivate e o que o app guarda; revisão final I2).
+ */
+export const htmlProgramasESites = (c, regras, snap, estado = {}, programas = []) => `${campoPerguntarPrograma(c?.perguntar_programa_s)}
+<div class="pg-bloco" data-bloco="programas">${htmlListasDeProgramas(c, regras, snap, estado, programas)}</div>
+<p class="aj-dica pg-anonimas">${TEXTOS.fraseDosSites(NOME_APP)}</p>`;
+
+/** O painel aberto do "Nunca contar" e os programas abertos (os ícones das listas). */
+const pg = { aberto: null, busca: '', site: '', sites: [], erro: '' };
+let programasAbertos = [];
+
+/**
+ * Redesenha as listas da seção (com o campo do painel em uso, espera: a pessoa está digitando; com
+ * `forcar`, redesenha mesmo assim). Com `focar` (o painel aberto agora, ou o erro do site), o foco
+ * vai ao campo do painel; um "Tirar" ou um "Desfazer" não o puxa para lá.
+ */
+function desenharProgramas(forcar = false, focar = false) {
+  const b = raiz?.querySelector('[data-bloco="programas"]');
+  const snap = lerSnap();
+  if (!b || !snap || !dados) return;
+  if (!forcar && b.querySelector('.pg-painel')?.contains(document.activeElement)) return;
+  const novo = htmlListasDeProgramas(snap.config, dados.regrasJanela ?? [], snap, pg, programasAbertos);
+  if (forcar) {
+    b.innerHTML = novo;
+    desenhados.set(b, novo);
+  } else if (!redesenharBloco(b, novo)) return;
+  const itens = (q) => itensDeProgramasAbertos(programasAbertos, marcaDoNuncaContar(lerSnap()?.config), q);
+  ligarEscolhedor(b, pg, { itens, aoSite: (v) => naoContar({ tipo: 'site', valor: v, nome: null }), aoFechar: () => fecharEFocar(), focar });
+}
+
+/** Fecha o painel do "Nunca contar". */
+const fecharPainel = () => Object.assign(pg, { aberto: null, busca: '', site: '', erro: '' });
+
+/** Fecha o painel (o Esc, o "Cancelar") e devolve o foco ao botão que o abriu. */
+function fecharEFocar() {
+  const qual = pg.aberto;
+  fecharPainel();
+  desenharProgramas(true);
+  raiz?.querySelector(`[data-aj="${qual === 'site' ? 'pg-nunca-site' : 'pg-nunca-programas'}"]`)?.focus();
+}
+
+/** Põe no "Nunca contar" (o site digitado vazio ou inválido: o erro junto do campo). */
+async function naoContar(prog) {
+  if (!prog.valor.trim()) {
+    pg.erro = TEXTOS.digaOSite;
+    return desenharProgramas(true, true);
+  }
+  try {
+    await chamar('nunca_contar', { tipo: prog.tipo, valor: prog.valor.trim(), nome: prog.nome, nunca: true });
+  } catch (e) {
+    console.error('worktimer: nunca_contar', e);
+    if (prog.tipo !== 'site') return faixa(textoDoErro(e));
+    pg.site = prog.valor;
+    pg.erro = textoDoErro(e);
+    return desenharProgramas(true, true);
+  }
+  fecharEFocar();
+}
+
+/** Lê as regras de programa e site de novo e redesenha. */
+async function recarregarRegrasJanela() {
+  try {
+    dados.regrasJanela = await chamar('regras_janela');
+  } catch (e) {
+    console.error('worktimer: regras_janela', e);
+  }
+  desenharProgramas();
+}
+
+/** Os cliques da seção "Programas e sites" (tudo grava na hora). */
+async function aoClicarEmProgramas(ev) {
+  const b = ev.target.closest('[data-aj^="pg-"], .it');
+  if (!b || b.disabled) return;
+  const d = b.dataset;
+  try {
+    if (d.i !== undefined) {
+      const p = programasAbertos[Number(d.i)];
+      if (p) await naoContar({ tipo: 'programa', valor: p.processo, nome: p.nome });
+      return;
+    }
+    if (d.site !== undefined) return await naoContar({ tipo: 'site', valor: d.site, nome: null });
+    switch (d.aj) {
+      case 'pg-tirar-regra': {
+        const r = (dados.regrasJanela ?? []).find((x) => x.id === Number(d.id));
+        if (!r) return;
+        dados.regrasJanela = await chamar('remover_regra_janela', { id: r.id });
+        desenharProgramas(true);
+        faixa(TEXTOS.saiuDoTimer(r.nome || r.valor, r.timer_nome), TEXTOS.desfazer, async () => {
+          dados.regrasJanela = await chamar('salvar_regra_janela', { tipo: r.tipo, valor: r.valor, nome: r.nome ?? null, timer_id: r.timer_id });
+          desenharProgramas(true);
+        }, 10_000);
+        return;
+      }
+      case 'pg-tirar-nunca': {
+        const prog = { tipo: d.tipo, valor: d.valor, nome: d.nome };
+        await chamar('nunca_contar', { ...prog, nunca: false });
+        faixa(TEXTOS.saiuDoNuncaContar(prog.nome || prog.valor), TEXTOS.desfazer, () => chamar('nunca_contar', { ...prog, nunca: true }), 10_000);
+        return;
+      }
+      case 'pg-nunca-programas':
+      case 'pg-nunca-site': {
+        const qual = d.aj === 'pg-nunca-site' ? 'site' : 'programa';
+        if (pg.aberto === qual) {
+          fecharPainel();
+          return desenharProgramas(true);
+        }
+        fecharPainel();
+        if (qual === 'programa') programasAbertos = await chamar('programas_abertos');
+        else pg.sites = await chamar('sites_recentes');
+        pg.aberto = qual;
+        return desenharProgramas(true, true);
+      }
+      case 'pg-nunca-site-ok':
+        return await naoContar({ tipo: 'site', valor: raiz.querySelector('[data-bloco="programas"] [name="pg-site"]')?.value ?? '', nome: null });
+      case 'pg-nunca-fechar':
+        return fecharEFocar();
+    }
+  } catch (e) {
+    console.error('worktimer: programas e sites', e);
+    faixa(textoDoErro(e));
+  }
+}
+
 // ---- carregar e redesenhar partes ----
 
 /** O "Verificar atualizações" (rodada 25): o estado da linha e a versão achada. */
@@ -952,7 +1132,7 @@ async function verificarAtualizacoes() {
 }
 
 async function carregar() {
-  const [info, conexao, regras, autostart, backups, arquivados] = await Promise.allSettled([
+  const [info, conexao, regras, autostart, backups, arquivados, regrasJanela] = await Promise.allSettled([
     chamar('ajustes_info'),
     chamar('conexao_claude'),
     chamar('regras_pasta'),
@@ -960,6 +1140,8 @@ async function carregar() {
     chamar('backups_listar'),
     // spec 004: os timers e grupos arquivados, com o tempo guardado
     chamar('arquivados'),
+    // spec 016: as regras de programa e site (os ícones delas chegam depois, no `montarAjustes`)
+    chamar('regras_janela'),
   ]);
   const val = (r, padrao) => {
     if (r.status === 'fulfilled') return r.value;
@@ -974,9 +1156,11 @@ async function carregar() {
     autostart: val(autostart, null),
     backups: val(backups, []),
     arquivados: val(arquivados, { erro: true }),
+    regrasJanela: val(regrasJanela, []),
     // o WSL chega depois (`atualizarWsl`), sem prender os Ajustes (revisão I2)
     wsl: undefined,
   };
+  fecharPainel();
 }
 
 /** Lê e redesenha a seção "Claude Code no WSL" (rodada 28), só se mudou. */
@@ -1350,9 +1534,9 @@ async function aoMudar(ev) {
     const v = Number(el.value);
     return salvar((c) => (c[nome] = v));
   }
-  if (nome === 'arredondamento_min') {
+  if (nome === 'arredondamento_min' || nome === 'perguntar_programa_s') {
     const v = Number(el.value);
-    return salvar((c) => (c.arredondamento_min = v));
+    return salvar((c) => (c[nome] = v));
   }
   // as dicas têm o comando delas (o "Salvar" da config não muda as dicas; rodada 16)
   if (nome === 'dicas_ligadas') {
@@ -1648,6 +1832,17 @@ export async function montarAjustes(el, opcoes) {
   el.innerHTML = htmlDosAjustes(snap);
   atualizarWsl();
   vigiarWsl(el);
+  desenharProgramas(true);
+  el.querySelector('[data-bloco="programas"]')?.addEventListener('click', aoClicarEmProgramas);
+  // spec 016: os ícones dos programas chegam depois (o `programas_abertos` lê cada janela aberta): as
+  // listas já estão à vista, com o genérico; sem eles, fica o genérico
+  chamar('programas_abertos').then(
+    (p) => {
+      programasAbertos = p ?? [];
+      if (raiz === el) desenharProgramas();
+    },
+    (e) => console.error('worktimer: programas_abertos', e),
+  );
   gruposDesenhados = htmlGrupos(snap);
   atividadesDesenhadas = htmlAtividades(snap);
   mostrarTempos(Boolean(snap.config.modo_dev));
@@ -1666,6 +1861,13 @@ export async function montarAjustes(el, opcoes) {
       if (raiz !== el || !dados) return;
       dados.regras = ev.detail ?? dados.regras;
       desenharGrupos();
+    });
+    // spec 016: as regras de programa e site mudaram no editar do timer
+    document.addEventListener('regras-janela-mudaram', (ev) => {
+      if (raiz !== el || !dados) return;
+      if (!ev.detail) return recarregarRegrasJanela();
+      dados.regrasJanela = ev.detail;
+      desenharProgramas();
     });
   }
 }
@@ -1686,6 +1888,7 @@ export function atualizarAjustes(snap) {
   desenharContas();
   desenharLeituraApp();
   desenharReligados(snap);
+  desenharProgramas();
   if (pendentes > 0) return;
   const c = snap.config;
   for (const [nome, valor] of [
@@ -1704,6 +1907,7 @@ export function atualizarAjustes(snap) {
     ['espera_app_min', c.espera_app_min ?? 0],
     ['pausado_dock_min', c.pausado_dock_min ?? 10],
     ['arredondamento_min', c.arredondamento_min],
+    ['perguntar_programa_s', c.perguntar_programa_s ?? 60],
   ]) {
     const r = raiz.querySelector(`input[name="${nome}"][value="${valor}"]`);
     if (r && !r.checked) r.checked = true;
