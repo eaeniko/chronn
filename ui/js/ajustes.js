@@ -18,7 +18,7 @@ import {
   ligarEscolhedor,
   itensDeProgramasAbertos,
 } from './editar.js';
-import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks, maxDoDock, tamanhoDoDock } from './formato.js';
+import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks, maxDoDock, tamanhoDoDock, formaDoDock, mostraDoDock } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
 import { podeApagarEspaco, textoAoApagar } from './espacos.js';
@@ -412,6 +412,19 @@ ${comSaibaMais(`<small>${TEXTOS.dockEspacoDica}</small>`, TEXTOS.dockEspacoDicaM
 export const campoDockModo = (atual) => `<div class="campo"><span id="aj-dock-modo">${TEXTOS.dockModoRotulo}</span>
 <div class="seg" role="radiogroup" aria-labelledby="aj-dock-modo">${DOCK_MODO.map(([v, r]) => radio('dock_modo', v, r, atual ?? 'sempre')).join('')}</div>
 ${comSaibaMais(`<small>${TEXTOS.dockModoDica}</small>`, TEXTOS.dockModoDicaMais, 'dock_modo')}</div>`;
+
+/** "Forma do dock recolhido" (`dock_forma`, spec 039): em linha (a de sempre) ou em coluna. */
+export const campoDockForma = (atual) => `<div class="campo"><span id="aj-dock-forma">${TEXTOS.dockFormaRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-dock-forma">${TEXTOS.dockFormaOps.map(([v, r]) => radio('dock_forma', v, r, formaDoDock({ config: { dock_forma: atual } }))).join('')}</div>
+<small>${TEXTOS.dockFormaDica}</small></div>`;
+
+/**
+ * "O que o dock recolhido mostra" (`dock_mostra`, spec 039): tudo, as siglas ou só o total. A ajuda em
+ * duas linhas, uma por opção (nenhuma ajuda à vista passa de umas 120 letras: a D26 da spec 025).
+ */
+export const campoDockMostra = (atual) => `<div class="campo"><span id="aj-dock-mostra">${TEXTOS.dockMostraRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-dock-mostra">${TEXTOS.dockMostraOps.map(([v, r]) => radio('dock_mostra', v, r, mostraDoDock({ config: { dock_mostra: atual } }))).join('')}</div>
+<small>${TEXTOS.dockMostraDica}</small><small>${TEXTOS.dockMostraDicaTotal}</small></div>`;
 
 /**
  * "Tamanho do dock" (`dock_tamanho`, spec 030): Normal (o de hoje), Grande (112,5%) e Maior (125%).
@@ -861,6 +874,8 @@ export function htmlDosAjustes(snap) {
     'dock',
     TEXTOS.secoes.dock,
     `${campoDockModo(c.dock_modo)}
+${campoDockForma(c.dock_forma)}
+${campoDockMostra(c.dock_mostra)}
 ${campoDockTamanho(c.dock_tamanho)}
 ${campoDockMax(c.dock_max)}
 ${campoDockBotoes(c.dock_botoes)}
@@ -1521,7 +1536,7 @@ async function aoMudar(ev) {
     return salvarAtividade(a, nome === 'at_nome' ? { nome: v } : { cor: v });
   }
   // os valores são lidos agora, não quando a gravação sair da fila
-  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'dock_tamanho' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo') {
+  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'dock_tamanho' || nome === 'dock_forma' || nome === 'dock_mostra' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo') {
     const v = el.value;
     return salvar((c) => (c[nome] = v));
   }
@@ -1896,6 +1911,8 @@ export function atualizarAjustes(snap) {
     ['tema', c.tema],
     ['dock_botoes', c.dock_botoes],
     ['dock_espaco', c.dock_espaco ?? 'timer'],
+    ['dock_forma', formaDoDock(snap)],
+    ['dock_mostra', mostraDoDock(snap)],
     ['dock_tamanho', tamanhoDoDock(snap)],
     ['dock_max', maxDoDock(snap)],
     ['ao_fechar', c.ao_fechar],

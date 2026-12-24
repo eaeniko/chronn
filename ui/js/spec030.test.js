@@ -312,6 +312,8 @@ test('spec 030: Ajustes → Dock, nesta ordem, com os três campos novos', () =>
   const h = secaoDock();
   const ordem = [
     'Quando o dock aparece',
+    'Forma do dock recolhido',
+    'O que o dock recolhido mostra',
     'Tamanho do dock',
     'Timers no dock recolhido',
     'Botões do dock recolhido',
@@ -367,7 +369,7 @@ test('spec 030: "Tamanho do dock" e "Timers no dock recolhido", no padrão dos c
 
 test('spec 030: os campos novos gravam como os vizinhos e acompanham o snapshot novo com os Ajustes abertos', () => {
   const a = fonte('ajustes.js');
-  assert.match(a, /\$\{campoDockModo\(c\.dock_modo\)\}\n\$\{campoDockTamanho\(c\.dock_tamanho\)\}\n\$\{campoDockMax\(c\.dock_max\)\}\n\$\{campoDockBotoes\(c\.dock_botoes\)\}\n/);
+  assert.match(a, /\$\{campoDockModo\(c\.dock_modo\)\}\n\$\{campoDockForma\(c\.dock_forma\)\}\n\$\{campoDockMostra\(c\.dock_mostra\)\}\n\$\{campoDockTamanho\(c\.dock_tamanho\)\}\n\$\{campoDockMax\(c\.dock_max\)\}\n\$\{campoDockBotoes\(c\.dock_botoes\)\}\n/);
   // o tamanho como o dock_espaco (o texto), o número como os espera_* e a caixa como o dock_situacao
   assert.match(a, /nome === 'dock_espaco' \|\| nome === 'dock_tamanho' \|\|/);
   assert.match(a, /if \(nome === 'espera_dock_min' \|\| nome === 'espera_app_min' \|\| nome === 'pausado_dock_min' \|\| nome === 'dock_max'\) \{\n    const v = Number\(el\.value\);/);

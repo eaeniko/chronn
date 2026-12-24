@@ -21,10 +21,14 @@
 // Spec 030: o tamanho do dock (Normal, Grande, Maior) é o `data-tamanho` do <html>; como tudo é
 // rem, o dock inteiro cresce. O recolhido mostra até `maxDoDock` timers (de 1 a 6), e o "+N" conta
 // todo timer que ficou de fora.
+// Spec 039: o recolhido em linha (a pílula de sempre) ou em coluna (`dock_forma`): a barra (o "hoje"
+// e os botões) na borda mais perto do monitor, e um timer por linha saindo dela, com o que ele está
+// fazendo escrito. E o que ele mostra (`dock_mostra`): tudo, a sigla no lugar do nome, ou só o total,
+// com um sinal do que roda e do que espera você (igual nas duas formas).
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
-import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks, avisoDaContagem, tamanhoDoDock } from './formato.js';
+import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks, avisoDaContagem, tamanhoDoDock, formaDoDock, mostraDoDock, siglasDoDock, sinalDoDock } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -98,6 +102,8 @@ let redimensionando = false;
  * rodam vêm primeiro) e põe o ▶ de outro timer sob o mouse.
  */
 let travaAte = 0;
+/** O timer do último clique numa linha da coluna (spec 039), para o segundo clique de um duplo. */
+let timerDoClique = null;
 const TRAVA_MS = 400;
 
 const todosTimers = () => (snap ? snap.grupos.flatMap((g) => g.timers) : []);
@@ -162,16 +168,27 @@ function estadoDoSelo(t, sit) {
 }
 
 /**
+ * A situação escrita na linha da coluna (spec 039): a etiqueta curta do timer, como a da linha do
+ * expandido (com mais de 20 letras, a segunda parte vira o ícone dela), com a etiqueta inteira na
+ * dica. Só para os olhos: o leitor de tela já a ouve no selo.
+ */
+function situacaoDaColuna(t, sit) {
+  const e = sit ? t.etiqueta : null;
+  return e ? `<span class="sit ${e.p1.k}" title="${esc(e.dica ?? porExtenso(e))}" aria-hidden="true">${htmlEtiqueta(e, 20)}</span>` : '';
+}
+
+/**
  * Nome do timer no recolhido (o D2 da spec 018): uma linha só, com o nome (reticências a partir de
  * 9rem). O estado fica no selo, antes do nome; o único escrito é o "esperando você" (o texto curto
  * de sempre), ao lado do nome, no coral; o leitor de tela já ouve a etiqueta inteira no selo, e o
  * texto fica só para os olhos (sem repetir). No modo "Espaço em texto" (rodada 24), uma linha pequena
- * em cima, só com o nome do espaço.
+ * em cima, só com o nome do espaço. Na coluna (spec 039), depois do nome vem a situação, seja qual for.
  */
-function nomeRecolhido(t, sit, esp = { modo: 'timer', espaco: null }) {
+function nomeRecolhido(t, sit, esp = { modo: 'timer', espaco: null }, coluna = false) {
   const nome = `<span class="nm" title="${esc(t.nome)}">${esc(t.nome)}</span>`;
   const espaco = espacoEmTexto(esp);
   const linha = espaco ? `<span class="tx"><small class="sit" title="${esc(esp.espaco.nome)}">${espaco}</small>${nome}</span>` : nome;
+  if (coluna) return linha + situacaoDaColuna(t, sit);
   const vez = sit && esperaVoce(t.etiqueta) ? `<small class="sit esperando" aria-hidden="true">${esc(TEXTOS.situacao.esperando.curta)}</small>` : '';
   return linha + vez;
 }
@@ -186,40 +203,72 @@ function corDaReuniao() {
  * Um timer no recolhido. O lembrete "esperando você" (timer parado) tem o ▶ e o ■ lado a lado: o
  * ▶ é o play de sempre (você vai trabalhar nele agora, um play manual) e o ■ tira o lembrete do
  * dock. A dica diz onde responder. Sem o ■ no dock (spec 030), o lembrete fica só com o ▶ (e a
- * dica não fala do ■) e sai sozinho no tempo dos "Lembretes no dock".
+ * dica não fala do ■) e sai sozinho no tempo dos "Lembretes no dock". `coluna`: a linha da coluna
+ * (spec 039), com a situação escrita. `sigla` (spec 039, "Siglas"): no lugar do nome e da situação,
+ * que vão para a dica, com o espaço do timer; o leitor de tela ouve tudo no selo (ou no ponto).
  */
-function timerRecolhido(t, sit) {
+function timerRecolhido(t, sit, coluna = false, sigla = null) {
   // o rodando tem o ⏸; o pausado (rodada 14), o ▶ para retomar
   const fim = t.rodando || t.pausado || !podeEncerrar(t) || !comEncerrar()
     ? botaoPlay(t, 'p')
     : `<span class="bts">${botaoPlay(t, 'p')}${botaoEncerrar(t, 'p')}</span>`;
-  const dica = t.rodando ? '' : ` title="${esc(dicaDoLembrete(t, comEncerrar()))}"`;
+  const lembrete = t.rodando ? '' : dicaDoLembrete(t, comEncerrar());
   // com 2 ou mais espaços, o espaço do timer como os Ajustes pedem (rodada 24): um selo (ou ponto) só
   const esp = espacoNoRecolhido(snap, snap.grupos.flatMap((g) => g.timers).find((x) => x.id === t.id) ?? t);
-  return `<div class="dk${t.rodando ? '' : ' parado'}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"${dica}>${pontoRecolhido(t, esp, estadoDoSelo(t, sit))}${nomeRecolhido(t, sit, esp)}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${relogioDoRecolhido(t.ms)}</span>${fim}</div>`;
+  const estado = estadoDoSelo(t, sit);
+  const rotulo = sigla === null ? null : [esp.espaco ? TEXTOS.dicaPontoEspaco(t.nome, esp.espaco.nome) : t.nome, estado?.dica].filter(Boolean).join('\n');
+  // no "Siglas", o vão da linha também diz de quem ela é; no lembrete, o que fazer (que já traz o nome)
+  const dica = lembrete || rotulo;
+  const quem = sigla === null
+    ? `${pontoRecolhido(t, esp, estado)}${nomeRecolhido(t, sit, esp, coluna)}`
+    : `${pontoRecolhido(t, esp, estado, { dica: rotulo, vez: esperaVoce(t.etiqueta) })}<span class="sg" title="${esc(rotulo)}" aria-hidden="true">${esc(sigla)}</span>`;
+  return `<div class="dk${t.rodando ? '' : ' parado'}" style="${varsDaCor('--c', t.cor)}${corDaReuniao()}"${dica ? ` title="${esc(dica)}"` : ''}>${quem}<span class="t mono" data-hm="${t.id}"${t.desde ? ` title="${esc(t.desde)}"` : ''}>${relogioDoRecolhido(t.ms)}</span>${fim}</div>`;
+}
+
+/**
+ * O sinal do "Só o total" (spec 039): um ponto na cor de cada timer que roda (até 3, depois "+N") e o
+ * sino coral com quantos esperam você. Não é botão (o ⤢ abre o expandido): a dica diz quais são.
+ */
+function sinalRecolhido(agora) {
+  const s = sinalDoDock(snap, comSituacao(), agora);
+  if (!s) return '';
+  const pontos = s.cores.map((c) => `<i style="${varsDaCor('--c', c)}"></i>`).join('');
+  const mais = s.mais ? `<span>+${s.mais}</span>` : '';
+  const vez = s.esperando ? `<span class="vez">${icone('sino')}${s.esperando}</span>` : '';
+  return `<div class="dsinal" role="img" title="${esc(s.dica)}" aria-label="${esc(s.leitor)}">${pontos}${mais}${vez}</div>`;
 }
 
 function recolhido(agora) {
   const sit = comSituacao();
-  const fora = textoDosDeFora(snap, sit, agora);
+  // spec 039: o que o recolhido mostra e a forma dele (o "Só o total" é igual nas duas)
+  const mostra = mostraDoDock(snap);
+  const soTotal = mostra === 'so_total';
+  const coluna = !soTotal && formaDoDock(snap) === 'coluna';
+  const lista = soTotal ? [] : timersParaDock(snap, agora, sit);
+  const siglas = mostra === 'siglas' ? siglasDoDock(lista) : null;
+  const fora = soTotal ? null : textoDosDeFora(snap, sit, agora);
   // o "+N" (spec 030): cada parte num <span>, e a parte "esperando" (a sua vez) no coral
   const partes = fora?.partes.map((p) => `<span${p.vez ? ' class="vez"' : ''}>${esc(p.texto)}</span>`).join(' · ');
   const timers =
-    timersParaDock(snap, agora, sit)
-      .map((t) => timerRecolhido(t, sit))
-      .join('') +
+    lista.map((t) => timerRecolhido(t, sit, coluna, siglas ? siglas.get(t.id) : null)).join('') +
     (fora ? `<span class="dmais" title="${esc(fora.dica)}">${partes}</span>` : '');
   const dois = snap.config.dock_botoes === 'dois'
     ? `<button class="dbt" data-acao="abrir" title="${TEXTOS.abrirOApp}" aria-label="${TEXTOS.abrirOApp}">${icone('abrir')}</button>`
     : '';
   const p = snap.perguntas[0];
   // a pergunta de sessão nova tem o cartão mais largo (rodada 27, opção A: 25rem, 400 px)
-  const ask = p ? `<div class="ask${perguntaGrande(p) ? ' sn' : ''}">${htmlDaPergunta(p)}</div>` : '';
+  const ask = p ? `<div class="ask${perguntaGrande(p) ? ' sn' : ''}" data-pergunta="${p.id}">${htmlDaPergunta(p)}</div>` : '';
   // o "hoje" é o da aba do dock (spec 038), com o quadradinho do espaço numa aba de espaço; os
   // timers seguem os de todos os espaços
   const tot = totalDoDock(snap, agora);
   const total = `<div class="dtot" title="${esc(tot.dica)}">${quadradinhoDaAba(snap, abaDoDock(snap))}${TEXTOS.hojeMin} <b class="mono" data-total-dia>${tot.texto}</b></div>`;
-  return `<div class="pilula">${marcaDeTeste()}${timers}${total}<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${icone('expandir')}</button>${dois}</div>${ask}${avisoDeLigacao('dav')}`;
+  const botoes = `<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${icone('expandir')}</button>${dois}`;
+  // a coluna (spec 039), na ordem da importância: a barra, os timers e o "+N". Perto da borda de baixo,
+  // o CSS a mostra de baixo para cima. Sem timer à vista, só a barra
+  const pilula = coluna
+    ? `<div class="pilula coluna${siglas ? ' siglas' : ''}${lista.length ? '' : ' vazia'}"><div class="dbar">${marcaDeTeste()}${total}${botoes}</div>${timers}</div>`
+    : `<div class="pilula">${marcaDeTeste()}${soTotal ? sinalRecolhido(agora) : ''}${timers}${total}${botoes}</div>`;
+  return `${pilula}${ask}${avisoDeLigacao('dav')}`;
 }
 
 /** Os avisos de ligada sozinha que ainda valem (o núcleo diz até quando). */
@@ -334,9 +383,11 @@ ${asks ? `<div class="dx-asks" data-tauri-drag-region="false">${asks}</div>` : '
 const redesenho = criarRedesenho({
   raiz,
   montar: desenhoAtual,
-  rolavel: '.dx-lista',
+  // a lista do expandido, ou a pergunta do recolhido quando ela rola (spec 039)
+  rolavel: '.dx-lista, .rec > .ask',
   // os números do relógio, que o desenho igual não traz, e o aviso que vence
   depois: () => {
+    marcarRolagem();
     andar();
     vencerAvisos();
   },
@@ -607,7 +658,17 @@ function andar() {
 // em que o dock está). No expandido o tamanho é o do usuário.
 let medidaEnviada = '';
 let medirId = null;
+/** A pergunta do recolhido que rola (spec 039) não arrasta a janela: a barra de rolagem é dela. */
+function marcarRolagem() {
+  const ask = raiz.querySelector('.rec > .ask');
+  if (!ask) return;
+  if (ask.scrollHeight > ask.clientHeight + 1) ask.setAttribute('data-tauri-drag-region', 'false');
+  else ask.removeAttribute('data-tauri-drag-region');
+}
 function medir() {
+  // spec 039: o recolhido não passa da altura útil do monitor dele (numa tela pequena, a pergunta rola)
+  document.documentElement.style.setProperty('--tela-h', `${window.screen.availHeight}px`);
+  marcarRolagem();
   clearTimeout(medirId);
   medirId = setTimeout(async () => {
     if (expandido !== false) return;
@@ -632,6 +693,8 @@ function guardar() {
       const w = janela();
       const [p, s] = await Promise.all([w.outerPosition(), w.outerSize()]);
       aplicarLado(await chamar('dock_guardar', { x: p.x, y: p.y, larg: s.width, alt: s.height }));
+      // o monitor de agora pode ter outra altura (spec 039)
+      medir();
     } catch (e) {
       console.error('worktimer: dock_guardar falhou', e);
     }
@@ -679,6 +742,11 @@ async function aoClicar(ev) {
   if (ev.target.closest('.dlg-fundo, .faixa')) return;
   const alvo = ev.target.closest('[data-acao]');
   if (!alvo || !snap || Date.now() < travaAte) return;
+  // spec 039: na coluna, os botões ficam um embaixo do outro. O segundo clique de um duplo, com as
+  // linhas já noutra ordem, não vale no timer que veio parar sob o mouse
+  const naColuna = ev.target.closest('.coluna .dk') ? alvo.dataset.timer : null;
+  if (naColuna !== null && ev.detail > 1 && naColuna !== timerDoClique) return;
+  timerDoClique = naColuna;
   const d = alvo.dataset;
   // spec 038: um botão da faixa "Recentes" (o ▶, o ⏸, o 👥) liga ou para o timer, e a faixa se
   // reordena sob o mouse; como no ■, o 2º clique de um duplo clique cairia noutro timer

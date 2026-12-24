@@ -2,10 +2,10 @@
 // Apoio dos testes do dock (sem testes aqui dentro: o `npm test` roda só os *.test.js). O dock.js
 // usa o `window.__TAURI__` e não importa no Node: o recolhido e o expandido saem da fonte dele,
 // montados com as dependências de verdade (os imports do dock.js), num instante dado. Usado pelos
-// testes das specs 008, 030 e 038.
+// testes das specs 008, 030, 038 e 039.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, esperaVoce, dicaDoLembrete, etiquetaComposta, REUNIAO } from './formato.js';
+import { relogioDoRecolhido, relogio, timersParaDock, textoDosDeFora, esperaVoce, dicaDoLembrete, etiquetaComposta, REUNIAO, formaDoDock, mostraDoDock, siglasDoDock, sinalDoDock } from './formato.js';
 import {
   esc,
   varsDaCor,
@@ -70,6 +70,8 @@ export function desenhosDoDock(snap, agora) {
     recentesDoDock, naFaixa,
     // spec 016: a linha "agora"
     linhaDoAgora,
+    // spec 039: a forma do recolhido e o que ele mostra
+    formaDoDock, mostraDoDock, siglasDoDock, sinalDoDock,
     desenhar: () => {},
   };
   // eslint-disable-next-line no-new-func

@@ -37,9 +37,13 @@ svg { display: block; fill: currentColor; }
 @keyframes dock-in { from { opacity: 0 } }
 
 /* ---- recolhido ---- */
-.rec { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--e-1); }
+.rec { display: inline-flex; flex-direction: column; align-items: flex-start; gap: var(--e-1); max-height: var(--tela-h, none); }
 html[data-lado-x="dir"] .rec { align-items: flex-end; }
 html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
+/* spec 039: a coluna com muitos timers e uma pergunta grande pode passar da altura de uma tela pequena
+   (`--tela-h`, a altura útil do monitor, vem do dock.js): os timers ficam inteiros, e a pergunta rola */
+.rec > * { flex-shrink: 0; }
+.rec > .ask { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 
 /* a borda do que flutua sobre as outras janelas (a pílula, a pergunta, o aviso e o expandido): no
    claro, um tom mais escura que a do resto (spec 017, US 017.5), sem sombra para fora da janela */
@@ -110,12 +114,54 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dbt { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--tx2); background: var(--btn); font-size: var(--f-14); flex-shrink: 0; }
 .dbt:hover { background: var(--btn-h); color: var(--tx); }
 
+/* spec 039: o recolhido em coluna. A barra (o "hoje" e os botões) e um timer por linha, com a largura
+   fixa: a do expandido quando abre (22.5rem), ou a do "Siglas" (12.5rem). A ordem do HTML é a da
+   importância; na metade de baixo do monitor, o espelho: a barra na borda, o primeiro timer logo acima
+   e o "+N" no alto. Sem timer à vista, só a barra, na largura dela */
+.pilula.coluna { flex-direction: column; align-items: stretch; gap: var(--e-1); width: 22.5rem; }
+.pilula.coluna.siglas { width: 12.5rem; }
+.pilula.coluna.vazia { width: auto; }
+html[data-lado-y="baixo"] .pilula.coluna { flex-direction: column-reverse; }
+.dbar { display: flex; align-items: center; gap: var(--e-dock); min-height: 2.25rem; padding: 0 var(--e-1); }
+.dbar .dtot { margin-right: auto; }
+.coluna .dk .nm { max-width: none; }
+.coluna .dk > .nm, .coluna .dk .tx { flex: 1 1 0; min-width: 5rem; }
+/* a situação corta com reticências antes de empurrar o tempo e os botões; a dica traz a etiqueta inteira */
+.coluna .dk > .sit { flex: 0 1 auto; min-width: 0; max-width: 8.5rem; }
+.coluna .dk > .sit:not(.esperando) { color: var(--tx2); }
+/* o "esperando você" nunca corta: com 10 h ou mais no tempo, quem cede é o nome */
+.coluna .dk > .sit.esperando { flex-shrink: 0; }
+.coluna .dk:has(> .sit.esperando) > .nm, .coluna .dk:has(> .sit.esperando) .tx { min-width: 3.5rem; }
+.coluna .dk .bts, .coluna .dk .p, .coluna .dk .t { flex-shrink: 0; }
+.coluna .dmais { padding: 2px var(--e-2); white-space: normal; }
+.coluna .dmais span { white-space: nowrap; }
+
+/* spec 039: "Siglas", a sigla depois do selo no lugar do nome; o "esperando você" vira o aro coral */
+.dk .sg { min-width: 0; overflow: hidden; font-size: var(--f-12); font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
+.dk i.selo.vez { box-shadow: 0 0 0 .1875rem var(--sinal); }
+.dk.parado i.selo.vez { color: var(--sinal); box-shadow: inset 0 0 0 .125rem var(--sinal); }
+/* na largura do "Siglas", a barra guarda lugar para um total comprido, o quadradinho da aba e os dois botões */
+.siglas .dbar { gap: var(--e-1); }
+.siglas .dbar .dtot { padding: 0; }
+.siglas .dk { gap: var(--e-dock); }
+.siglas .dk .sg { min-width: 1.5rem; }
+.siglas .dk .t { margin-right: auto; }
+
+/* spec 039: o sinal do "Só o total": um ponto na cor de cada timer que roda e o sino com quantos esperam você */
+.dsinal { display: flex; align-items: center; gap: var(--e-2); min-height: 2.25rem; padding: 0 var(--e-2); border-radius: var(--r-md); background: var(--pn); font-size: var(--f-12); color: var(--tx2); }
+.dsinal i { width: .5rem; height: .5rem; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 .1875rem color-mix(in srgb, var(--c) 30%, transparent); flex-shrink: 0; }
+.dsinal .vez { display: inline-flex; align-items: center; gap: 3px; color: var(--sinal); font-weight: 600; }
+.dsinal .vez .ico { width: var(--ic-14); height: var(--ic-14); }
+
 /* pergunta rápida (embaixo da pílula). A largura é fixa e só existe enquanto há pergunta: o dock
    recolhido alarga para ela e volta depois (a janela acompanha o conteúdo). */
 .ask {
   width: 20rem; padding: var(--e-3); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--bd-dock);
   font-size: var(--f-14); color: var(--tx2); overflow-wrap: anywhere;
 }
+/* spec 039: na coluna, a pergunta curta e o aviso tomam a largura dela (no "Siglas" ela não encolhe) */
+.coluna:not(.siglas, .vazia) ~ .ask:not(.sn) { width: 22.5rem; }
+.coluna:not(.siglas, .vazia) ~ .dav { max-width: 22.5rem; }
 .ask b { color: var(--tx); font-weight: 600; }
 .ask small { color: var(--mu); }
 /* a pasta numa linha dela: corta com reticências; o caminho inteiro fica na dica */
@@ -176,10 +222,23 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
 .dx-ask.sn { padding: var(--e-2) var(--e-3); }
 .dx-ask .sn-titulo { font-size: var(--f-14); }
 .dx-ask .sn-info, .dx-ask .sn-pi { background: var(--bg); }
+.dx-ask .sn-info { margin-top: var(--e-1); padding: var(--e-1) var(--e-2); gap: 2px; }
+.dx-ask .sn-sempre { margin-top: var(--e-1); }
 .dx-ask .sn-l { grid-template-columns: 3.5rem minmax(0, 1fr); }
 .dx-ask .sn-l dd { font-size: var(--f-12); }
 .dx-ask .sn-o { margin-top: var(--e-2); }
-.dx-ask .o button.sn-principal { padding: var(--e-1) var(--e-2); }
+.dx-ask .o button.sn-principal { flex-direction: row; justify-content: center; align-items: baseline; gap: var(--e-dock); padding: var(--e-1) var(--e-2); }
+.dx-ask .sn-principal small { flex-shrink: 0; white-space: nowrap; }
+/* com a caixa marcada, o "esta e as próximas sessões na pasta" é comprido: volta às duas linhas, com o nome inteiro */
+.dx-ask .sn-sempre:has(> .sn-caixa input:checked) ~ .sn-o button.sn-principal { flex-direction: column; align-items: center; gap: 0; }
+/* spec 039 (US 039.6): para o cartão caber inteiro no expandido, a ajuda do "Sempre que for na pasta"
+   só aparece com a caixa marcada (desmarcada, ela fica na dica da caixa), o botão principal tem uma
+   linha, o título fica ao lado do nome da pergunta, e o "Não contar" divide a linha do botão de antes */
+.dx-ask .sn-sempre:has(> .sn-caixa input:not(:checked)) .sn-ajuda { display: none; }
+.dx-ask .sn-sobre, .dx-ask .sn-titulo { display: inline; }
+.dx-ask .sn-sobre::after { content: " "; }
+.dx-ask .sn-nome { -webkit-line-clamp: 1; }
+.dx-ask .sn-o > .largo:not(.sn-principal):has(+ .sn-nao), .dx-ask .sn-o > .largo:not(.sn-principal) + .sn-nao { grid-column: auto; }
 .dx-ask .o button.sn-nao { padding: var(--e-1) var(--e-2); }
 
 /* "Ligada a Flow pela pasta · Trocar": uma linha discreta por ~15 s, embaixo da pílula */
@@ -229,8 +288,10 @@ html[data-lado-y="baixo"] .rec { flex-direction: column-reverse; }
    barra fina vem do tema.css) */
 .dx-lista { flex: 1 1 0; min-height: min(11rem, 55%); overflow-y: auto; margin: 0 calc(-1 * var(--e-1)); padding: 0 var(--e-1); }
 /* spec 016: com a pergunta grande (a do programa novo, a da sessão nova), ela fica inteira à vista no
-   expandido de 450 px, com o "Não contar" embaixo; quem rola é a lista, que segura umas duas linhas */
-.dx-asks:has(.dx-ask.sn) + .dx-lista { min-height: min(4.5rem, 25%); }
+   expandido de 450 px, com o "Não contar" embaixo; quem rola é a lista. O mínimo dela é uma linha e
+   meia (com a caixa "Sempre que for na pasta" marcada, o cartão cresce e rola também); com a caixa
+   desmarcada sobram de 80 px (com as abas) a 116 px */
+.dx-asks:has(.dx-ask.sn) + .dx-lista { min-height: min(3.5rem, 25%); }
 /* spec 038: o painel da aba vazia entra no Tab; o anel de foco dos botões, por dentro (a lista rola) */
 .dx-lista:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; border-radius: var(--r-md); }
 /* spec 038 (US 038.3, a R1): a faixa "Recentes" no topo da lista, separada dos grupos por uma linha fina */

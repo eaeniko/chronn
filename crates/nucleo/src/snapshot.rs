@@ -172,6 +172,8 @@ pub struct TimerDto {
     pub cor: String,
     pub link_card: Option<String>,
     pub link_card_nome: Option<String>,
+    /// A sigla escrita pela pessoa (spec 039); nula: a tela usa as iniciais do nome.
+    pub sigla: Option<String>,
     pub ordem: i64,
     /// A atividade do Claude trabalhando, da leitura e do ▶ manual deste timer.
     pub atividade_padrao_id: i64,
@@ -1028,6 +1030,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
             cor: t.cor.clone(),
             link_card: t.link_card.clone(),
             link_card_nome: t.link_card_nome.clone(),
+            sigla: t.sigla.clone(),
             ordem: t.ordem,
             atividade_padrao_id: t.atividade_padrao_id,
             manual_atividade_id,
@@ -1802,6 +1805,7 @@ mod testes {
         b.editar_grupo(&gr).unwrap();
         let mut tm = b.timers().unwrap()[0].clone();
         tm.link_card_nome = Some("Card do painel".into());
+        tm.sigla = Some("PN".into());
         b.editar_timer(&tm).unwrap();
         let s = montar(&b, &motor(h(12, 0)), h(12, 0)).unwrap();
         let painel = &s.grupos[0].timers[0];
@@ -1811,6 +1815,7 @@ mod testes {
             [(15 * MIN, Some("reunião sem timer")), (-5 * MIN, None)]
         );
         assert_eq!(painel.link_card_nome.as_deref(), Some("Card do painel"));
+        assert_eq!(painel.sigla.as_deref(), Some("PN"), "a sigla vai para a tela (spec 039)");
         assert_eq!(s.grupos[0].card_padrao_nome.as_deref(), Some("INV - Inovação"));
         let o = s.grupos[0].timers.iter().find(|x| x.id == outro).unwrap();
         assert_eq!((o.ajuste_ms, o.ajustes.len()), (0, 0));

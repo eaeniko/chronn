@@ -539,7 +539,7 @@ test('spec 016: ligar o programa a um timer responde a pergunta de pé; resolvid
 
 test('spec 016: a pergunta grande no dock expandido fica inteira à vista; quem rola é a lista', () => {
   // com a pergunta grande (a do programa, a da sessão), a lista segura menos linhas
-  assert.match(regraCss('dock.css', '.dx-asks:has(.dx-ask.sn) + .dx-lista'), /min-height: min\(4\.5rem, 25%\);/);
+  assert.match(regraCss('dock.css', '.dx-asks:has(.dx-ask.sn) + .dx-lista'), /min-height: min\(3\.5rem, 25%\);/);
   assert.match(regraCss('dock.css', '.dx-lista'), /min-height: min\(11rem, 55%\);/);
 });
 

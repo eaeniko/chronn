@@ -78,7 +78,17 @@ const COLUNAS_V5: [(&str, &str); 3] =
 pub const CHAVE_ENCERRADOS: &str = "encerrados";
 
 /// Versão do esquema que este código conhece.
-pub const VERSAO_ESQUEMA: i64 = 13;
+pub const VERSAO_ESQUEMA: i64 = 14;
+
+/// A versão 14 (spec 039, US 039.5): `timers.sigla`, a sigla escrita pela pessoa para o dock
+/// recolhido com "Siglas". Nula em todos os timers de antes (ficam com as iniciais do nome). Rodar de
+/// novo não muda nada; um app da versão 13 abre o banco (a coluna fica de fora do que ele grava).
+fn migrar_v14(conn: &Connection) -> Result<()> {
+    if !tem_coluna(conn, "timers", "sigla")? {
+        conn.execute_batch("ALTER TABLE timers ADD COLUMN sigla TEXT;")?;
+    }
+    conn.execute_batch("PRAGMA user_version = 14;")
+}
 
 /// A versão 13 (spec 016): `regras_janela`, a regra que liga um programa (pelo executável) ou um
 /// site (pelo domínio) a um timer. Rodar de novo não muda nada; um app da versão 12 abre o banco (a
@@ -369,6 +379,7 @@ impl Banco {
             migrar_v11(&tx)?;
             migrar_v12(&tx)?;
             migrar_v13(&tx)?;
+            migrar_v14(&tx)?;
             tx.commit()?;
         }
         marcar_application_id(&conn)?;
@@ -675,6 +686,12 @@ impl Banco {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Guarda a sigla escrita do timer (spec 039); nula: as iniciais do nome.
+    pub fn guardar_sigla(&self, id: i64, sigla: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE timers SET sigla = ?2 WHERE id = ?1", params![id, sigla])?;
+        Ok(())
+    }
+
     /// O instante do último "Zerar" de cada timer (os arquivados também).
     pub fn zerados(&self) -> Result<BTreeMap<i64, Ms>> {
         let mut st = self.conn.prepare("SELECT id, zerado_em FROM timers")?;
@@ -879,10 +896,10 @@ impl Banco {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "UPDATE timers SET grupo_id=?1, nome=?2, cor=?3, link_card=?4, ordem=?5, arquivado=?6, link_card_nome=?7,
-             atividade_padrao_id=?8, espaco_id=?9 WHERE id=?10",
+             atividade_padrao_id=?8, espaco_id=?9, sigla=?10 WHERE id=?11",
             params![
                 t.grupo_id, t.nome, t.cor, t.link_card, t.ordem, t.arquivado, t.link_card_nome, t.atividade_padrao_id,
-                t.espaco_id, t.id
+                t.espaco_id, t.sigla, t.id
             ],
         )?;
         tx.execute("DELETE FROM timer_atividades_ocultas WHERE timer_id = ?1", params![t.id])?;
@@ -898,10 +915,10 @@ impl Banco {
     pub fn editar_timer(&self, t: &Timer) -> Result<()> {
         self.conn.execute(
             "UPDATE timers SET grupo_id=?1, nome=?2, cor=?3, link_card=?4, ordem=?5, arquivado=?6, link_card_nome=?7,
-             atividade_padrao_id=?8, espaco_id=?9 WHERE id=?10",
+             atividade_padrao_id=?8, espaco_id=?9, sigla=?10 WHERE id=?11",
             params![
                 t.grupo_id, t.nome, t.cor, t.link_card, t.ordem, t.arquivado, t.link_card_nome, t.atividade_padrao_id,
-                t.espaco_id, t.id
+                t.espaco_id, t.sigla, t.id
             ],
         )?;
         Ok(())
@@ -915,7 +932,7 @@ impl Banco {
     /// Os timers, com `arquivados` também os arquivados (spec 004), por `ordem`, `id`.
     pub fn timers_com(&self, arquivados: bool) -> Result<Vec<Timer>> {
         let mut st = self.conn.prepare(
-            "SELECT id, grupo_id, nome, cor, link_card, ordem, arquivado, link_card_nome, atividade_padrao_id, espaco_id
+            "SELECT id, grupo_id, nome, cor, link_card, ordem, arquivado, link_card_nome, atividade_padrao_id, espaco_id, sigla
              FROM timers WHERE arquivado=0 OR ?1 ORDER BY ordem, id",
         )?;
         let v = st.query_map(params![arquivados], |r| {
@@ -930,6 +947,7 @@ impl Banco {
                 link_card_nome: r.get(7)?,
                 atividade_padrao_id: r.get(8)?,
                 espaco_id: r.get(9)?,
+                sigla: r.get(10)?,
             })
         })?;
         v.collect()
@@ -1808,7 +1826,7 @@ mod testes {
         let r1 = b.criar_regra_pasta("G:\\Projeto A", t).unwrap();
         b.criar_regra_pasta("D:\\Velho", t2).unwrap();
         // timer arquivado continua com nome na lista
-        b.editar_timer(&Timer { id: t2, grupo_id: None, nome: "Velho".into(), cor: "#222".into(), link_card: None, ordem: 0, arquivado: true, link_card_nome: None, atividade_padrao_id: 1, espaco_id: 1 }).unwrap();
+        b.editar_timer(&Timer { id: t2, grupo_id: None, nome: "Velho".into(), cor: "#222".into(), link_card: None, ordem: 0, arquivado: true, link_card_nome: None, atividade_padrao_id: 1, espaco_id: 1, sigla: None }).unwrap();
         let v = b.regras_pasta_com_timer().unwrap();
         assert_eq!(v.len(), 2);
         assert_eq!((v[0].0.pasta.as_str(), v[0].1.as_str()), ("G:\\Projeto A", "Projeto A"));
@@ -3055,6 +3073,57 @@ mod testes {
         assert_eq!(b.encerrados().unwrap(), None);
     }
 
+    // ---- spec 039: a sigla do timer (esquema v14) ----
+
+    #[test]
+    fn migra_v13_para_v14_com_a_sigla_nula_nos_timers_de_antes() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("w.db");
+        let antes = {
+            // um banco da versão 13, sem a coluna, com timers (um deles arquivado)
+            let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+            let g = b.criar_grupo("Projeto A", "#111").unwrap();
+            b.criar_timer(Some(g), "Site novo", "#111").unwrap();
+            let velho = b.criar_timer(None, "Velho", "#222").unwrap();
+            let mut t = b.timers().unwrap().into_iter().find(|t| t.id == velho).unwrap();
+            t.arquivado = true;
+            b.editar_timer(&t).unwrap();
+            let antes = b.timers_com(true).unwrap();
+            b.conn.execute_batch("ALTER TABLE timers DROP COLUMN sigla; PRAGMA user_version = 13;").unwrap();
+            assert!(!tem_coluna(&b.conn, "timers", "sigla").unwrap());
+            antes
+        };
+        for _ in 0..2 {
+            // a 2ª abertura não muda nada
+            let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+            let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!((v, VERSAO_ESQUEMA), (14, 14));
+            let depois = b.timers_com(true).unwrap();
+            assert_eq!(depois, antes, "nenhum timer muda");
+            assert!(depois.iter().all(|t| t.sigla.is_none()), "todos com a sigla sozinha");
+        }
+    }
+
+    #[test]
+    fn a_sigla_vai_e_volta_e_fica_no_timer_dela() {
+        let b = Banco::abrir_memoria().unwrap();
+        let a = b.criar_timer(None, "Site novo", "#111").unwrap();
+        let outro = b.criar_timer(None, "Curso", "#222").unwrap();
+        let sigla = |id: i64| b.timers().unwrap().into_iter().find(|t| t.id == id).unwrap().sigla;
+        assert_eq!(sigla(a), None);
+        b.guardar_sigla(a, Some("👩🏽‍💻")).unwrap();
+        assert_eq!(sigla(a).as_deref(), Some("👩🏽‍💻"));
+        assert_eq!(sigla(outro), None);
+        // o editar grava a do timer, com e sem as atividades ocultas; nula, volta às iniciais
+        let mut t = b.timers().unwrap().into_iter().find(|t| t.id == a).unwrap();
+        t.sigla = Some("LOJ".into());
+        b.editar_timer(&t).unwrap();
+        assert_eq!(sigla(a).as_deref(), Some("LOJ"));
+        t.sigla = None;
+        b.editar_timer_com_ocultas(&t, &[2]).unwrap();
+        assert_eq!(sigla(a), None);
+    }
+
     // ---- spec 016: as regras de janela (esquema v13) ----
 
     fn tem_tabela_regras_janela(b: &Banco) -> bool {
@@ -3073,8 +3142,7 @@ mod testes {
         }
         let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
         let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 13);
-        assert_eq!(VERSAO_ESQUEMA, 13);
+        assert_eq!(v, VERSAO_ESQUEMA);
         assert!(tem_tabela_regras_janela(&b));
         assert!(b.regras_janela().unwrap().is_empty());
         assert_eq!(b.regras_pasta().unwrap().len(), 1, "o que já havia fica");

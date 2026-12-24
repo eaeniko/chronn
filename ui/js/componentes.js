@@ -797,7 +797,8 @@ const marcasDaPasta = (x) =>
 export function perguntaSessaoNova(p) {
   const { sempre, pasta } = escolhaDaPergunta(p);
   const pastas = p.pastas ?? [];
-  const nome = p.sessao_nome ? esc(p.sessao_nome) : `<i>${esc(TEXTOS.semNomeAinda)}</i>`;
+  // o nome que o dock expandido corta (uma linha, spec 039) fica inteiro na dica
+  const nome = p.sessao_nome ? `<span title="${esc(p.sessao_nome)}">${esc(p.sessao_nome)}</span>` : `<i>${esc(TEXTOS.semNomeAinda)}</i>`;
   const origem = TEXTOS.origemDaSessao(p.origem);
   const linhas = [
     `<div class="sn-l"><dt>${esc(TEXTOS.rotuloSessao)}</dt><dd class="sn-nome">${nome}</dd></div>`,
@@ -843,7 +844,7 @@ export function perguntaSessaoNova(p) {
   const aviso = varios ? TEXTOS.avisoVariosProjetos : deCima ? TEXTOS.ajudaPastaDeCima : '';
   const sempreNaPasta = pastas.length
     ? `<div class="sn-sempre" data-tauri-drag-region="false">
-<label class="sn-caixa"><input type="checkbox" data-pg-sempre data-pergunta="${p.id}" data-pasta="${esc(pasta.pasta)}"${sempre ? ' checked' : ''}><span>${esc(TEXTOS.sempreQueForNaPasta)}</span></label>${lista}
+<label class="sn-caixa" title="${esc(TEXTOS.ajudaSempreNaPasta)}"><input type="checkbox" data-pg-sempre data-pergunta="${p.id}" data-pasta="${esc(pasta.pasta)}"${sempre ? ' checked' : ''}><span>${esc(TEXTOS.sempreQueForNaPasta)}</span></label>${lista}
 <small class="sn-ajuda">${esc(TEXTOS.ajudaSempreNaPasta)}${aviso ? ` <b>${esc(aviso)}</b>` : ''}</small></div>`
     : // a pasta do usuário (ou o home de uma distro) não vira regra: o dock diz como separar
       p.pasta_larga

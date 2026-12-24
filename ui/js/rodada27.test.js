@@ -78,7 +78,7 @@ test('a pergunta de sessão nova: em cima o "Sessão nova do Claude", a pergunta
   esquecerEscolhas([]);
   const h = perguntaSessaoNova(pergunta());
   assert.match(h, /^<div class="sn-sobre">Sessão nova do Claude<\/div><div class="sn-titulo">Em qual timer contar\?<\/div>/);
-  assert.match(h, /<dt>Sessão<\/dt><dd class="sn-nome">Plano do app &lt;novo&gt;<\/dd>/);
+  assert.match(h, /<dt>Sessão<\/dt><dd class="sn-nome"><span title="Plano do app &lt;novo&gt;">Plano do app &lt;novo&gt;<\/span><\/dd>/);
   assert.match(h, /<dt>Aberta em<\/dt><dd>app do Claude<\/dd>/);
   assert.match(h, /<dt>Pasta<\/dt><dd class="sn-pasta mono" title="D:\/Projetos\/cliente\/app">cliente\/app<\/dd>/);
   // o principal: "Contar em X" e, menor, "só esta sessão"; responde só esta sessão
@@ -208,7 +208,7 @@ test('o dock: o cartão de 400 px só para a sessão nova, a mesma estrutura no 
   assert.match(css, /\.ask \{\n  width: 20rem;/, 'as outras perguntas seguem com 320 px');
   const dock = fonte('./dock.js');
   // rodada 28: o cartão grande também na pergunta da conta nova (`perguntaGrande`)
-  assert.match(dock, /<div class="ask\$\{perguntaGrande\(p\) \? ' sn' : ''\}">\$\{htmlDaPergunta\(p\)\}<\/div>/);
+  assert.match(dock, /<div class="ask\$\{perguntaGrande\(p\) \? ' sn' : ''\}" data-pergunta="\$\{p\.id\}">\$\{htmlDaPergunta\(p\)\}<\/div>/);
   assert.match(dock, /<div class="dx-ask\$\{perguntaGrande\(p\) \? ' sn' : ''\}">\$\{htmlDaPergunta\(p\)\}\$\{mais\}<\/div>/);
   assert.match(dock, /document\.addEventListener\('change', \(ev\) => \{\n  if \(!mudarEscolha\(ev\.target\)\) return;/);
   // as chaves novas existem nos dois idiomas

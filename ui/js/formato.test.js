@@ -71,7 +71,7 @@ test('timersParaDock ordena por início e limita a 4', () => {
   };
   const r = timersParaDock(snap);
   assert.deepEqual(r.map((x) => x.id), [5, 3, 1, 4]);
-  assert.deepEqual(r[0], { id: 5, nome: 'T5', cor: '#000005', ms: 3*H, desde: '', rodando: true, situacao: null, pausado: false, etiqueta: null });
+  assert.deepEqual(r[0], { id: 5, nome: 'T5', sigla: null, cor: '#000005', ms: 3*H, desde: '', rodando: true, situacao: null, pausado: false, etiqueta: null });
   assert.equal(r[1].ms, 3*H, 'soma o trecho fechado e o aberto');
   assert.equal(timersParaDock(snap, 13*H)[2].ms, 2*H, 'agora opcional');
   assert.deepEqual(timersParaDock({ agora: 0, grupos: [] }), []);

@@ -121,6 +121,13 @@ pub struct ConfigApp {
     /// "Mostrar o ■ (encerrar) no dock" (spec 030): ligado por padrão, também na config de antes.
     /// Desligado, o ■ sai das linhas do expandido e do lembrete do recolhido.
     pub dock_encerrar: bool,
+    /// A forma do dock recolhido (Ajustes → Dock, spec 039): `"linha"` (o padrão, também na config de
+    /// antes: a pílula) ou `"coluna"` (um timer por linha, com o que cada um está fazendo escrito).
+    pub dock_forma: String,
+    /// O que o dock recolhido mostra (spec 039, US 039.5): `"tudo"` (o padrão, também na config de
+    /// antes), `"siglas"` (o selo, a sigla, o tempo e o botão de cada timer) ou `"so_total"` (o "hoje"
+    /// e um sinal do que roda).
+    pub dock_mostra: String,
     /// "Procurar atualizações automaticamente" (Ajustes → Sobre, rodada 25): ligada por padrão,
     /// também para a config de antes. Uma vez por dia, ao abrir o app
     /// (`atualizacao::busca_automatica_devida`).
@@ -244,6 +251,8 @@ impl Default for ConfigApp {
             dock_tamanho: DOCK_TAMANHO_NORMAL.into(),
             dock_max: DOCK_MAX_PADRAO,
             dock_encerrar: true,
+            dock_forma: DOCK_FORMA_LINHA.into(),
+            dock_mostra: DOCK_MOSTRA_TUDO.into(),
             atualizar_auto: true,
             atualizacao_ultima: None,
             contar_copia: true,
@@ -309,6 +318,15 @@ pub const DOCK_ESPACO_COR: &str = "cor";
 pub const DOCK_TAMANHO_NORMAL: &str = "normal";
 pub const DOCK_TAMANHO_GRANDE: &str = "grande";
 pub const DOCK_TAMANHO_MAIOR: &str = "maior";
+
+/// Valores de `dock_forma` (spec 039).
+pub const DOCK_FORMA_LINHA: &str = "linha";
+pub const DOCK_FORMA_COLUNA: &str = "coluna";
+
+/// Valores de `dock_mostra` (spec 039).
+pub const DOCK_MOSTRA_TUDO: &str = "tudo";
+pub const DOCK_MOSTRA_SIGLAS: &str = "siglas";
+pub const DOCK_MOSTRA_SO_TOTAL: &str = "so_total";
 
 /// Quanto o dock cresce em cada tamanho (spec 030, a opção T1): o Normal é o de hoje, o Grande
 /// 112,5% e o Maior 125%. Um nome desconhecido vale o Normal.
@@ -418,6 +436,13 @@ impl ConfigApp {
         }
         if !DOCK_MAX_OPCOES.contains(&c.dock_max) {
             c.dock_max = DOCK_MAX_PADRAO;
+        }
+        // a forma e o que o recolhido mostra desconhecidos (config estragada): os de hoje (spec 039)
+        if ![DOCK_FORMA_LINHA, DOCK_FORMA_COLUNA].contains(&c.dock_forma.as_str()) {
+            c.dock_forma = DOCK_FORMA_LINHA.into();
+        }
+        if ![DOCK_MOSTRA_TUDO, DOCK_MOSTRA_SIGLAS, DOCK_MOSTRA_SO_TOTAL].contains(&c.dock_mostra.as_str()) {
+            c.dock_mostra = DOCK_MOSTRA_TUDO.into();
         }
         // o tempo da pergunta de programa fora da lista (config estragada): 60 s (spec 016)
         if !PERGUNTAR_PROGRAMA_OPCOES.contains(&c.perguntar_programa_s) {
@@ -593,6 +618,30 @@ mod testes {
         assert_eq!(ConfigApp::de_json(r#"{"dock_max": 7}"#).unwrap().dock_max, 4);
         assert_eq!(ConfigApp::de_json(r#"{"dock_tamanho": "Grande"}"#).unwrap().dock_tamanho, "normal", "só o nome exato");
         assert_eq!(ConfigApp::de_json(r#"{"dock_tamanho": "maior", "dock_max": 1}"#).unwrap().dock_tamanho, "maior");
+    }
+
+    /// Spec 039 (US 039.1 e 039.5): a forma do recolhido e o que ele mostra. A config de antes (sem os
+    /// campos) abre igual a hoje: em linha e com tudo; um valor desconhecido também.
+    #[test]
+    fn a_forma_e_o_que_o_dock_mostra_comecam_como_hoje() {
+        let d = ConfigApp::default();
+        assert_eq!((d.dock_forma.as_str(), d.dock_mostra.as_str()), (DOCK_FORMA_LINHA, DOCK_MOSTRA_TUDO));
+        let velha = r#"{"tema": "claro", "dock_tamanho": "maior", "dock_max": 6, "modo_dev": false}"#;
+        let c = ConfigApp::de_json(velha).unwrap();
+        assert_eq!((c.dock_forma.as_str(), c.dock_mostra.as_str()), ("linha", "tudo"));
+        assert_eq!((c.tema.as_str(), c.dock_tamanho.as_str(), c.dock_max), ("claro", "maior", 6));
+        // as escolhas vão e voltam no JSON, em todas as combinações
+        for forma in [DOCK_FORMA_LINHA, DOCK_FORMA_COLUNA] {
+            for mostra in [DOCK_MOSTRA_TUDO, DOCK_MOSTRA_SIGLAS, DOCK_MOSTRA_SO_TOTAL] {
+                let c2 = ConfigApp { dock_forma: forma.into(), dock_mostra: mostra.into(), ..c.clone() };
+                assert_eq!(ConfigApp::de_json(&serde_json::to_string(&c2).unwrap()).unwrap(), c2);
+            }
+        }
+        // estragada: cada campo volta ao de hoje, sem mexer no outro
+        let c = ConfigApp::de_json(r#"{"dock_forma": "Coluna", "dock_mostra": "siglas"}"#).unwrap();
+        assert_eq!((c.dock_forma.as_str(), c.dock_mostra.as_str()), ("linha", "siglas"), "só o nome exato");
+        let c = ConfigApp::de_json(r#"{"dock_forma": "coluna", "dock_mostra": "so total"}"#).unwrap();
+        assert_eq!((c.dock_forma.as_str(), c.dock_mostra.as_str()), ("coluna", "tudo"));
     }
 
     #[test]

@@ -242,9 +242,9 @@ test('D25: "Botões do dock recolhido" à vista acima do controle, ligado ao gru
   assert.match(h, /<input type="radio" name="dock_botoes" value="dois" checked><span>Dois botões<\/span>/);
   em('en', () => assert.match(campoDockBotoes('um'), /<span id="aj-dock-botoes">Collapsed dock buttons<\/span>/));
   // a seção Dock usa o campo (nenhum grupo dock_botoes só com aria-label); o tamanho e os timers
-  // no recolhido (spec 030) entram entre o modo e os botões
+  // no recolhido (spec 030), e antes deles a forma e o que ele mostra (spec 039), entram entre o modo e os botões
   const aj = fonte('ajustes.js');
-  assert.match(aj, /\$\{campoDockModo\(c\.dock_modo\)\}\n\$\{campoDockTamanho\(c\.dock_tamanho\)\}\n\$\{campoDockMax\(c\.dock_max\)\}\n\$\{campoDockBotoes\(c\.dock_botoes\)\}\n/);
+  assert.match(aj, /\$\{campoDockModo\(c\.dock_modo\)\}\n\$\{campoDockForma\(c\.dock_forma\)\}\n\$\{campoDockMostra\(c\.dock_mostra\)\}\n\$\{campoDockTamanho\(c\.dock_tamanho\)\}\n\$\{campoDockMax\(c\.dock_max\)\}\n\$\{campoDockBotoes\(c\.dock_botoes\)\}\n/);
   assert.doesNotMatch(aj, /TEXTOS\.botoesDock\b/);
 });
 

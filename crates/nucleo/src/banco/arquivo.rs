@@ -418,6 +418,7 @@ mod testes {
         b.criar_ajuste(a, 1, "2026-11-20", 60_000, Some("x"), h(11, 0)).unwrap();
         b.criar_regra_pasta("D:\\proj", a).unwrap();
         b.guardar_atividades_ocultas(a, &[2]).unwrap();
+        b.guardar_sigla(a, Some("⭐")).unwrap();
         let s = sessao("s1", a);
         b.salvar_sessao(&s).unwrap();
         let antes = b.tempo_guardado(h(23, 0), 0, F).unwrap();
@@ -433,6 +434,8 @@ mod testes {
         assert_eq!(b.tempo_guardado(h(23, 0), 0, F).unwrap(), antes);
         assert_eq!(b.regras_pasta().unwrap()[0].timer_id, a);
         assert_eq!(b.atividades_ocultas().unwrap()[&a], vec![2]);
+        let sigla = b.timers().unwrap().into_iter().find(|t| t.id == a).unwrap().sigla;
+        assert_eq!(sigla.as_deref(), Some("⭐"), "a sigla volta com o timer (spec 039)");
         assert_eq!(b.sessoes_dos_timers(&[a]).unwrap(), vec![("s1".into(), a, Some("regra".into()))]);
         // tabela fora da lista: recusa
         let ruim = Apagado { linhas: vec![Linhas { tabela: "config".into(), colunas: vec!["chave".into()], valores: vec![] }], ..Default::default() };

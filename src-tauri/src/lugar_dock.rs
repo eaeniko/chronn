@@ -60,7 +60,11 @@ pub fn lado(r: Ret, area: Ret) -> Lado {
 /// Nova posição ao trocar o tamanho para `w`×`h`: segura a borda do lado em que a janela está
 /// (direita e/ou de baixo) e não deixa sair da área.
 pub fn ancorar(r: Ret, w: i32, h: i32, area: Ret) -> (i32, i32) {
-    let l = lado(r, area);
+    segurar(r, lado(r, area), w, h, area)
+}
+
+/// O `ancorar` com o lado dado: segura a borda `l` de `r`.
+fn segurar(r: Ret, l: Lado, w: i32, h: i32, area: Ret) -> (i32, i32) {
     let x = if l.direita { r.x + r.w - w } else { r.x };
     let y = if l.embaixo { r.y + r.h - h } else { r.y };
     dentro(x, y, w, h, area)
@@ -125,12 +129,41 @@ pub fn minimizada(r: Ret) -> bool {
     r.x <= MINIMIZADA || r.y <= MINIMIZADA
 }
 
-/// O dock troca de tamanho para `w`×`h`: segura a borda do lado dele e fica dentro da **tela
-/// inteira** do monitor dele (pode ficar em cima da barra). Sem monitor nenhum, ou minimizado, não
-/// se move.
-pub fn redimensionado(r: Ret, w: i32, h: i32, ms: &[Monitor]) -> Ret {
+/// A escolha (o retângulo que a pessoa deixou arrastando) e o monitor dela, se ela existe e está no
+/// monitor em que o dock `r` está agora (spec 039).
+fn escolha_no_monitor_do_dock(r: Ret, escolha: Option<Ret>, ms: &[Monitor]) -> Option<(Ret, &Monitor)> {
+    let e = escolha?;
+    let m = monitor_visivel(e, ms)?;
+    (monitor_de(r, ms)?.tela == m.tela).then_some((e, m))
+}
+
+/// O lado do dock (spec 039, US 039.4): o da escolha, quando ela está no monitor do dock; sem
+/// escolha, ou com o dock noutro monitor, o do centro de agora. Assim o lado não troca quando o dock
+/// perto do meio da tela cresce ou encolhe, nem ao trocar a forma do recolhido.
+///
+/// Longe da escolha (o Windows o pôs noutro canto do mesmo monitor e o freio o deixou lá: os dois
+/// retângulos nem se encostam), vale também o centro de agora: com o lado dela, a coluna no alto da
+/// tela cresceria para fora, e o dock andaria (revisão, M3).
+pub fn lado_pela_escolha(r: Ret, escolha: Option<Ret>, ms: &[Monitor]) -> Lado {
+    match escolha_no_monitor_do_dock(r, escolha, ms) {
+        Some((e, m)) if area(intersecao(r, e)) > 0 => lado(e, m.tela),
+        _ => lado_no_monitor(r, ms),
+    }
+}
+
+/// O dock troca de tamanho para `w`×`h`: segura a borda do lado dele (`lado_pela_escolha`) e fica
+/// dentro da **tela inteira** do monitor dele (pode ficar em cima da barra). Sem monitor nenhum, ou
+/// minimizado, não se move.
+///
+/// Com o dock no lugar da escolha, a conta sai dela, e não do retângulo de agora: o que a borda da
+/// tela empurrou ao crescer volta ao encolher (spec 039, US 039.4). Fora dela (o Windows o moveu e o
+/// freio o deixou lá), segura a borda de onde ele está.
+pub fn redimensionado(r: Ret, w: i32, h: i32, escolha: Option<Ret>, ms: &[Monitor]) -> Ret {
     let (x, y) = match monitor_de(r, ms) {
-        Some(m) if !minimizada(r) => ancorar(r, w, h, m.tela),
+        Some(m) if !minimizada(r) => match escolha_no_monitor_do_dock(r, escolha, ms) {
+            Some((e, _)) if r == e || ancorar(e, r.w, r.h, m.tela) == (r.x, r.y) => ancorar(e, w, h, m.tela),
+            _ => segurar(r, lado_pela_escolha(r, escolha, ms), w, h, m.tela),
+        },
         _ => (r.x, r.y),
     };
     Ret { x, y, w, h }
@@ -475,12 +508,12 @@ mod testes {
         let r = Ret { x: 3000, y: 1034, w: 300, h: 46 };
         assert_eq!(monitor_de(r, &dois()).map(|m| m.tela), Some(m2().tela));
         // a pergunta chega (400×330): o cartão cresce para cima a partir da pílula, no M2
-        let novo = redimensionado(r, 400, 330, &dois());
+        let novo = redimensionado(r, 400, 330, None, &dois());
         assert_eq!(novo, Ret { x: 2900, y: 750, w: 400, h: 330 });
         // respondida, a pílula volta exatamente para cima da barra
-        assert_eq!(redimensionado(novo, 300, 46, &dois()), r);
+        assert_eq!(redimensionado(novo, 300, 46, None, &dois()), r);
         // um ▶ (uma linha a mais) e o total crescendo: fica em cima da barra
-        assert_eq!(redimensionado(r, 320, 70, &dois()), Ret { x: 2980, y: 1010, w: 320, h: 70 });
+        assert_eq!(redimensionado(r, 320, 70, None, &dois()), Ret { x: 2980, y: 1010, w: 320, h: 70 });
         assert!(na_faixa_da_barra(r, &dois()));
     }
 
@@ -488,12 +521,12 @@ mod testes {
     fn dock_com_uma_faixa_na_area_util_nao_sobe() {
         // A02: 10 px na área útil, o resto em cima da barra
         let r = Ret { x: 1500, y: 1022, w: 300, h: 46 };
-        assert_eq!(redimensionado(r, 320, 46, &dois()), Ret { x: 1480, y: 1022, w: 320, h: 46 });
+        assert_eq!(redimensionado(r, 320, 46, None, &dois()), Ret { x: 1480, y: 1022, w: 320, h: 46 });
         assert!(na_faixa_da_barra(r, &dois()));
         // longe da barra: não encosta
         assert!(!na_faixa_da_barra(Ret { x: 1500, y: 900, w: 300, h: 46 }, &dois()));
         // mas nunca passa da tela inteira
-        assert_eq!(redimensionado(Ret { x: 1500, y: 1040, w: 300, h: 40 }, 300, 60, &dois()).y, 1020);
+        assert_eq!(redimensionado(Ret { x: 1500, y: 1040, w: 300, h: 40 }, 300, 60, None, &dois()).y, 1020);
     }
 
     #[test]
@@ -503,7 +536,7 @@ mod testes {
         let r = Ret { x: -500, y: 500, w: 300, h: 46 };
         assert_eq!(monitor_de(r, &dois()).map(|m| m.tela), Some(m1().tela));
         assert_eq!(monitor_de(r, &[]), None);
-        assert_eq!(redimensionado(r, 400, 90, &[]), Ret { x: -500, y: 500, w: 400, h: 90 });
+        assert_eq!(redimensionado(r, 400, 90, None, &[]), Ret { x: -500, y: 500, w: 400, h: 90 });
         // na divisa, o que mais contém
         assert_eq!(monitor_de(Ret { x: 1800, y: 0, w: 300, h: 46 }, &dois()).map(|m| m.tela), Some(m2().tela));
         assert_eq!(monitor_de(Ret { x: 1700, y: 0, w: 300, h: 46 }, &dois()).map(|m| m.tela), Some(m1().tela));
@@ -514,7 +547,7 @@ mod testes {
         let ms = [m1(), m2_sem_barra()];
         let r = Ret { x: 3000, y: 1034, w: 300, h: 46 };
         assert!(!na_faixa_da_barra(r, &ms), "sem barra, nada a reafirmar por causa dela");
-        assert_eq!(redimensionado(r, 400, 330, &ms), Ret { x: 2900, y: 750, w: 400, h: 330 });
+        assert_eq!(redimensionado(r, 400, 330, None, &ms), Ret { x: 2900, y: 750, w: 400, h: 330 });
         // a escala é a do monitor dele (a conversão fica na abertura, em `janelas::abertura`)
         assert_eq!(monitor_de(r, &ms).map(|m| m.escala), Some(1.25));
     }
@@ -523,7 +556,7 @@ mod testes {
     fn minimizado_so_troca_o_tamanho() {
         let r = Ret { x: -32000, y: -32000, w: 160, h: 28 };
         assert!(minimizada(r));
-        assert_eq!(redimensionado(r, 320, 70, &dois()), Ret { x: -32000, y: -32000, w: 320, h: 70 });
+        assert_eq!(redimensionado(r, 320, 70, None, &dois()), Ret { x: -32000, y: -32000, w: 320, h: 70 });
         assert_eq!(de_volta_a_tela(r, &dois()), None, "minimizado: quem cuida é a saúde do dock");
     }
 
@@ -621,6 +654,101 @@ mod testes {
         // em cima e à esquerda: o canto de cima à esquerda fica
         let e = Ret { x: 40, y: 30, w: 400, h: 330 };
         assert_eq!(posicao_inicial(Some(e), 300, 46, &dois(), 16), (40, 30));
+    }
+
+    // ---- spec 039, US 039.4: o lado pela escolha ----
+
+    /// O dock redimensionado várias vezes, com a escolha `e`: o caminho inteiro.
+    fn passos(e: Ret, tamanhos: &[(i32, i32)], ms: &[Monitor]) -> Vec<Ret> {
+        let mut r = e;
+        tamanhos.iter().map(|(w, h)| { r = redimensionado(r, *w, *h, Some(e), ms); r }).collect()
+    }
+
+    #[test]
+    fn o_lado_vem_da_escolha_no_monitor_do_dock() {
+        // a coluna deixada um pouco acima do meio (o centro em 530): cresce para baixo
+        let e = Ret { x: 40, y: 500, w: 360, h: 60 };
+        assert_eq!(lado_pela_escolha(e, Some(e), &dois()), Lado { direita: false, embaixo: false });
+        // com 4 timers, o centro de agora passa do meio (605), e o lado continua o da escolha
+        let alta = Ret { h: 210, ..e };
+        assert!(lado_no_monitor(alta, &dois()).embaixo);
+        assert!(!lado_pela_escolha(alta, Some(e), &dois()).embaixo);
+        // sem escolha: o centro de agora
+        assert!(lado_pela_escolha(alta, None, &dois()).embaixo);
+        // a escolha noutro monitor (ou num que não está): o centro de agora
+        let no_m2 = Ret { x: 3500, y: 20, w: 360, h: 60 };
+        assert!(lado_pela_escolha(alta, Some(no_m2), &dois()).embaixo);
+        assert!(lado_pela_escolha(alta, Some(no_m2), &[m1()]).embaixo);
+        // sem monitor nenhum: o padrão, sem quebrar
+        assert_eq!(lado_pela_escolha(alta, Some(e), &[]), Lado::default());
+    }
+
+    #[test]
+    fn perto_do_meio_o_dock_cresce_encolhe_e_volta_ao_mesmo_lugar() {
+        // na coluna: os timers entram e saem (a altura), acima e abaixo do meio
+        let acima = Ret { x: 40, y: 500, w: 360, h: 60 };
+        let v = passos(acima, &[(360, 210), (360, 360), (360, 100), (360, 60)], &dois());
+        assert!(v.iter().all(|r| (r.x, r.y) == (40, 500)), "a borda de cima não sai do lugar: {v:?}");
+        let abaixo = Ret { x: 40, y: 520, w: 360, h: 60 };
+        let v = passos(abaixo, &[(360, 210), (360, 360), (360, 60)], &dois());
+        assert!(v.iter().all(|r| r.y + r.h == 580), "a borda de baixo não sai do lugar: {v:?}");
+        assert_eq!(v[2], abaixo);
+        // na linha: a pílula alarga e estreita a cada timer
+        let linha = Ret { x: 700, y: 20, w: 500, h: 50 };
+        let v = passos(linha, &[(822, 50), (1100, 50), (205, 50), (500, 50)], &dois());
+        assert!(v.iter().all(|r| r.x == 700), "a borda da esquerda não sai do lugar: {v:?}");
+        // o de antes (sem a escolha) andava
+        let r = redimensionado(redimensionado(linha, 822, 50, None, &dois()), 500, 50, None, &dois());
+        assert_ne!(r, linha);
+    }
+
+    #[test]
+    fn o_que_a_borda_da_tela_empurrou_volta_ao_encolher() {
+        // acima do meio, a coluna de 6 timers no Maior com a pergunta aberta não cabe embaixo: sobe
+        // para dentro da tela e, sem a pergunta, volta ao lugar
+        let e = Ret { x: 1500, y: 480, w: 360, h: 60 };
+        let v = passos(e, &[(500, 700), (360, 60)], &dois());
+        assert_eq!(v[0], Ret { x: 1360, y: 380, w: 500, h: 700 }, "a borda direita (1860) presa, dentro da tela");
+        assert_eq!(v[1], e);
+        // na tela pequena (768 px): nunca sai dela
+        let baixa = Monitor { tela: Ret { x: 0, y: 0, w: 1366, h: 768 }, util: Ret { x: 0, y: 0, w: 1366, h: 720 }, ..m1() };
+        let e = Ret { x: 990, y: 700, w: 360, h: 60 };
+        let v = passos(e, &[(500, 740), (500, 900), (360, 60)], &[baixa]);
+        assert_eq!((v[0].x, v[0].y), (850, 20));
+        assert_eq!(v[1].y, 0, "mais alto que a tela: o topo à vista");
+        assert_eq!(v[2], e);
+    }
+
+    #[test]
+    fn trocar_a_forma_mantem_o_canto_da_escolha() {
+        // em linha, embaixo à direita, em cima da barra do 2º monitor
+        let e = Ret { x: 2900, y: 1026, w: 822, h: 50 };
+        let v = passos(e, &[(360, 210), (200, 210), (205, 50), (822, 50)], &dois());
+        assert!(v.iter().all(|r| (r.x + r.w, r.y + r.h) == (3722, 1076)), "o canto de baixo à direita: {v:?}");
+        assert_eq!(v[3], e);
+        // o expandido abre e recolhe no mesmo canto
+        let v = passos(e, &[(360, 450), (360, 210)], &dois());
+        assert_eq!((v[1].x, v[1].y), (3362, 866));
+    }
+
+    #[test]
+    fn fora_da_escolha_segura_a_borda_de_onde_o_dock_esta() {
+        // o Windows o pôs noutro canto do mesmo monitor (o freio o deixou lá): não pula para a escolha
+        // nem anda, e o lado é o de onde ele está
+        let e = Ret { x: 1500, y: 1000, w: 360, h: 60 };
+        for y in [20, 400] {
+            let r = Ret { x: 300, y, w: 360, h: 60 };
+            assert_eq!(lado_pela_escolha(r, Some(e), &dois()), Lado { direita: false, embaixo: false });
+            let cresceu = redimensionado(r, 360, 210, Some(e), &dois());
+            assert_eq!(cresceu, Ret { h: 210, ..r }, "cresce para baixo");
+            assert_eq!(redimensionado(cresceu, 360, 60, Some(e), &dois()), r, "e volta");
+        }
+        // encostando na escolha (alguns pixels fora dela), o lado é o dela
+        let perto = Ret { x: 1480, y: 980, ..e };
+        assert_eq!(redimensionado(perto, 360, 210, Some(e), &dois()), Ret { x: 1480, y: 830, w: 360, h: 210 });
+        // noutro monitor: pelo centro de agora, como antes
+        let r = Ret { x: 2000, y: 20, w: 360, h: 60 };
+        assert_eq!(redimensionado(r, 360, 210, Some(e), &dois()), Ret { x: 2000, y: 20, w: 360, h: 210 });
     }
 
     #[test]

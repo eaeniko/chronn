@@ -6,7 +6,7 @@
 // Cada função recebe o snapshot atual; erros dos comandos aparecem dentro do diálogo.
 import { chamar } from './api.js';
 import { esc, cor, ehCor, estadoDaSessao, ajusteDoTimer, atividadesAtivas, atividadePorId, comOAtual, ocupar } from './componentes.js';
-import { codigosDoLink, deltaDoAjuste, textoDoAjuste, TRABALHO, minusculas, textoHa } from './formato.js';
+import { codigosDoLink, deltaDoAjuste, textoDoAjuste, TRABALHO, minusculas, textoHa, siglaEscrita } from './formato.js';
 import { NOME_APP } from './nome.js';
 import { espacosAtivos, comAbas, gruposPorEspaco, gruposPorContexto, espacoDoContexto, espacoPreEscolhido, ESPACO_PRIMEIRO } from './espacos.js';
 import { TEXTOS, aoTrocarIdioma } from './textos.js';
@@ -687,9 +687,28 @@ export const timerParaSalvar = (t) => ({
   arquivado: Boolean(t.arquivado),
   atividade_padrao_id: t.atividade_padrao_id ?? TRABALHO,
   espaco_id: t.espaco_id ?? ESPACO_PRIMEIRO,
+  sigla: t.sigla ?? null,
 });
 
 const ler = (form, nome) => form.elements[nome]?.value ?? '';
+
+/** O campo "Sigla" (spec 039), logo depois do nome: vazio, o dock usa as iniciais do nome. */
+export const campoSigla = (atual) => campoTexto('sigla', TEXTOS.sigla, atual, TEXTOS.siglaDica);
+/** A sigla do formulário como o núcleo grava: até 3 caracteres, ou nula sem nada escrito. */
+const siglaDoForm = (form) => vazioParaNulo(siglaEscrita(ler(form, 'sigla')));
+/**
+ * O campo "Sigla" para nos 3 caracteres, como a pessoa os vê (o `maxlength` contaria um emoji como 2
+ * ou mais). Com o teclado ainda compondo o caractere (os acentos, os idiomas com IME), espera.
+ */
+function ligarSigla(form) {
+  const el = form.elements.sigla;
+  const cortar = (ev) => {
+    if (ev.isComposing || el.value.trim() === siglaEscrita(el.value)) return;
+    el.value = siglaEscrita(el.value);
+  };
+  el?.addEventListener('input', cortar);
+  el?.addEventListener('compositionend', cortar);
+}
 const marcado = (form, nome) => Boolean(form.elements[nome]?.checked);
 
 function nomeObrigatorio(form) {
@@ -934,12 +953,14 @@ export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = fal
       // com o "sempre nesta pasta" à vista)
       corpo:
         campoTexto('nome', TEXTOS.nome, pedido?.nome ?? sugerido ?? '', '', 'autofocus') +
+        campoSigla('') +
         campoGrupo(snap, grupo?.id ?? null, espacoId ?? espacoPreEscolhido(snap, null)) +
         campoCor(corInicial) +
         maisOpcoes((pedido ? camposDaSessao(pedido) : '') + campoCard({}), Boolean(pedido)),
       aoMontar(form) {
         ligarCodigos(form);
         ligarNovoGrupo(form);
+        ligarSigla(form);
       },
       async aoEnviar(form) {
         const nome = nomeObrigatorio(form);
@@ -959,7 +980,7 @@ export function novoTimer(snap, grupoId = null, pedido = null, { mesmoNome = fal
         }
         if (id === null) {
           const grupo_id = await grupoDoTimer(form, snap, feito);
-          const s = await chamar('criar_timer', { grupo_id, nome, cor: ler(form, 'cor'), espaco_id: feito.espaco ?? espacoDoForm(form, espacoId ?? espacoPreEscolhido(snap, null)) });
+          const s = await chamar('criar_timer', { grupo_id, nome, cor: ler(form, 'cor'), espaco_id: feito.espaco ?? espacoDoForm(form, espacoId ?? espacoPreEscolhido(snap, null)), sigla: siglaDoForm(form) });
           await arquivarSobra(feito, grupo_id);
           const t = todosTimers(s).find((x) => x.id === maiorId(todosTimers(s)));
           id = t?.id ?? null;
@@ -1599,6 +1620,7 @@ export function editarTimer(snap, timerId) {
     titulo: TEXTOS.tituloEditarTimer,
     corpo:
       campoTexto('nome', TEXTOS.nome, t.nome, '', 'autofocus') +
+      campoSigla(t.sigla) +
       campoGrupo(snap, t.grupo_id, t.espaco_id ?? ESPACO_PRIMEIRO, t.grupo_arquivado ?? null) +
       campoCor(t.cor) +
       `<div class="campo pastas-timer" data-bloco="pastas-timer">${corpoPastasDoTimer([], t.id)}</div>` +
@@ -1615,6 +1637,7 @@ export function editarTimer(snap, timerId) {
     aoMontar(form) {
       ligarCodigos(form);
       ligarNovoGrupo(form);
+      ligarSigla(form);
       ligarDescartar(form, snap, t, () => editarTimer(snap, t.id));
       ligarPastasDoTimer(form, t);
       ligarProgramasDoTimer(form, t, usoMin(snap));
@@ -1643,6 +1666,7 @@ export function editarTimer(snap, timerId) {
           ...t,
           grupo_id,
           nome,
+          sigla: siglaDoForm(form),
           cor: ler(form, 'cor'),
           ...cardDoTimer(form),
           arquivado: Boolean(t.arquivado),

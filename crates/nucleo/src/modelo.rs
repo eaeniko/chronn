@@ -267,6 +267,23 @@ pub struct Timer {
     /// espaço do grupo.
     #[serde(default = "espaco_primeiro")]
     pub espaco_id: i64,
+    /// A sigla escrita pela pessoa (spec 039, US 039.5), para o dock recolhido com "Siglas"; nula: as
+    /// iniciais do nome, que a tela calcula.
+    #[serde(default)]
+    pub sigla: Option<String>,
+}
+
+/// O teto da sigla guardada, em `char`. Quem conta os 3 caracteres como a pessoa os vê é a página
+/// (`Intl.Segmenter`: um emoji com cor de pele ou uma família é um só, com vários `char` dentro);
+/// aqui, só não entra um texto comprido.
+const SIGLA_MAX_CHARS: usize = 64;
+
+/// A sigla como ela vai para o banco (spec 039): sem os espaços das pontas; vazia, com quebra de
+/// linha ou comprida demais, nada (o timer fica com as iniciais do nome).
+pub fn sigla_guardada(sigla: Option<&str>) -> Option<String> {
+    let s = sigla?.trim();
+    let serve = !s.is_empty() && !s.chars().any(char::is_control) && s.chars().count() <= SIGLA_MAX_CHARS;
+    serve.then(|| s.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -497,6 +514,20 @@ pub enum Mudanca {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_sigla_guardada_sem_pontas_e_vazia_e_nada() {
+        assert_eq!(sigla_guardada(None), None);
+        assert_eq!(sigla_guardada(Some("")), None);
+        assert_eq!(sigla_guardada(Some("   ")), None, "só espaços: as iniciais do nome");
+        assert_eq!(sigla_guardada(Some("  LOJ ")).as_deref(), Some("LOJ"));
+        assert_eq!(sigla_guardada(Some("sn")).as_deref(), Some("sn"), "como foi escrita");
+        // três emojis de família (7 `char` cada um) cabem; quem conta os 3 é a página
+        let familia = "👨‍👩‍👧‍👦".repeat(3);
+        assert_eq!(sigla_guardada(Some(&familia)).as_deref(), Some(familia.as_str()));
+        assert_eq!(sigla_guardada(Some(&"x".repeat(65))), None, "um texto comprido não entra");
+        assert_eq!(sigla_guardada(Some("a\nb")), None);
+    }
 
     #[test]
     fn strings_das_enums_fazem_roundtrip() {

@@ -68,11 +68,12 @@ test('salvar grupo e timer leva os nomes dos links (sem eles, sumiriam)', () => 
   const g = grupoParaSalvar({ id: 1, nome: 'G', cor: '#111', link_projeto: 'p', card_padrao: 'c', link_projeto_nome: 'P', card_padrao_nome: 'C', ordem: 2, timers: [] });
   assert.deepEqual(g, { id: 1, nome: 'G', cor: '#111', link_projeto: 'p', card_padrao: 'c', link_projeto_nome: 'P', card_padrao_nome: 'C', ordem: 2, arquivado: false, espaco_id: 1 });
   const t = timerParaSalvar({ id: 3, grupo_id: 1, nome: 'T', cor: '#222', link_card: 'l', link_card_nome: 'L', ordem: 0, rodando: true, trechos: [] });
-  assert.deepEqual(t, { id: 3, grupo_id: 1, nome: 'T', cor: '#222', link_card: 'l', link_card_nome: 'L', ordem: 0, arquivado: false, atividade_padrao_id: 1, espaco_id: 1 });
+  assert.deepEqual(t, { id: 3, grupo_id: 1, nome: 'T', cor: '#222', link_card: 'l', link_card_nome: 'L', ordem: 0, arquivado: false, atividade_padrao_id: 1, espaco_id: 1, sigla: null });
   // rodada 20: o espaço não some ao salvar
   assert.equal(grupoParaSalvar({ id: 1, espaco_id: 2 }).espaco_id, 2);
   assert.equal(timerParaSalvar({ id: 3, espaco_id: 2 }).espaco_id, 2);
   assert.equal(timerParaSalvar({ id: 3, atividade_padrao_id: 3 }).atividade_padrao_id, 3, 'a atividade padrão não some ao salvar');
+  assert.equal(timerParaSalvar({ id: 3, sigla: 'SN' }).sigla, 'SN', 'spec 039: a sigla também não');
 });
 test('ajuste: marca no painel do timer e o "Ajustar hoje" (spec 011: nunca "à mão")', () => {
   const t = { ajuste_ms: 15 * 60e3, ajustes: [{ id: 1, delta_ms: 15 * 60e3, motivo: 'reunião <sem> timer' }] };

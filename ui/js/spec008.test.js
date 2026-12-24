@@ -428,8 +428,8 @@ test('spec 008 (US 008.4): o dock desenha pelo redesenho, e o andar cuida das di
   assert.ok(dock.includes(junto("import { criarRedesenho } from './redesenho.js';")));
   assert.ok(dock.includes(junto('function desenhar() { redesenho.pedir(); }')));
   const cria = junto(trecho('const redesenho = criarRedesenho(', 'function desenhar()'));
-  assert.ok(cria.includes(junto("rolavel: '.dx-lista',")));
-  assert.ok(cria.includes(junto('depois: () => { andar(); vencerAvisos(); },')));
+  assert.ok(cria.includes(junto("rolavel: '.dx-lista, .rec > .ask',")));
+  assert.ok(cria.includes(junto('depois: () => { marcarRolagem(); andar(); vencerAvisos(); },')));
   // ninguém mais troca o HTML do dock
   assert.equal((DOCK.match(/raiz\.innerHTML/g) ?? []).length, 0);
   // a dica da sublinha por atividade anda com os números (o desenho igual fica com a de antes)

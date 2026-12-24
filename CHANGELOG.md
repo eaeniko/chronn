@@ -3,6 +3,22 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.1] - 2026-12-24
+
+### Added
+- The collapsed dock can be a column: one timer per line, with what each one is doing written out.
+  It is in Settings → Dock, "Collapsed dock shape" (Row by default). The bar with today's total
+  stays on the edge of the screen, and the timers grow away from it.
+- A smaller dock, with "What the collapsed dock shows". Initials replaces each name with 2 or 3
+  letters. Total only leaves today's total and a sign of what is running and waiting for you.
+- Each timer can have its own initials, up to 3 letters or an emoji, when you create or edit it.
+
+### Fixed
+- The dock no longer drifts when it sits near the middle of the screen and timers come and go.
+- The "New Claude session" question fits in the expanded dock. It only scrolls when you tick the
+  option that applies to the whole folder.
+- Undoing a program or site rule on the dock updates the open Settings right away.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

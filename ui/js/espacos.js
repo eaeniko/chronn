@@ -541,18 +541,21 @@ export function espacoNoRecolhido(snap, timer) {
  * Com o `estado` (`{ icone, dica }`, o D2 da spec 018), o ponto vira o selo: o círculo maior, com
  * o ícone do estado dentro e a etiqueta inteira na dica (antes da do espaço, quando houver). No
  * modo "cor", o selo leva também o tom do ícone sobre a cor do espaço (`--c-sobre`).
+ *
+ * Com o `rotulo` (`{ dica, vez }`, spec 039, "Siglas": sem o nome na linha, o ponto ou o selo diz
+ * tudo), a dica é a dele, e o "esperando você" (`vez`) vira o aro coral do selo.
  */
-export function pontoRecolhido(timer, { modo, espaco }, estado = null) {
+export function pontoRecolhido(timer, { modo, espaco }, estado = null, rotulo = null) {
   const comEspaco = Boolean(espaco) && modo !== 'texto';
   if (!estado) {
-    if (!comEspaco) return '<i></i>';
-    const dica = esc(TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome));
+    if (!comEspaco && !rotulo) return '<i></i>';
+    const dica = esc(rotulo?.dica ?? TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome));
     const estilo = modo === 'cor' ? ` style="--c:${cor(espaco.cor)}"` : '';
     return `<i${estilo} role="img" title="${dica}" aria-label="${dica}"></i>`;
   }
-  const dica = esc([estado.dica, comEspaco ? TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome) : ''].filter(Boolean).join('\n'));
+  const dica = esc(rotulo?.dica ?? [estado.dica, comEspaco ? TEXTOS.dicaPontoEspaco(timer.nome, espaco.nome) : ''].filter(Boolean).join('\n'));
   const estilo = comEspaco && modo === 'cor' ? ` style="${varsDaCor('--c', espaco.cor)}"` : '';
-  return `<i class="selo"${estilo} role="img" title="${dica}" aria-label="${dica}">${icone(estado.icone)}</i>`;
+  return `<i class="selo${rotulo?.vez ? ' vez' : ''}"${estilo} role="img" title="${dica}" aria-label="${dica}">${icone(estado.icone)}</i>`;
 }
 
 /**

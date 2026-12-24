@@ -69,7 +69,8 @@ test('rodada 24: o dock recolhido usa um ponto só, e a linha do "Espaço em tex
   const rec = d.slice(d.indexOf('function timerRecolhido'), d.indexOf('function recolhido('));
   assert.match(rec, /const esp = espacoNoRecolhido\(snap, /);
   // spec 018 (D2): o ponto é o selo do estado, e continua um só
-  assert.match(rec, />\$\{pontoRecolhido\(t, esp, estadoDoSelo\(t, sit\)\)\}\$\{nomeRecolhido\(t, sit, esp\)\}/);
+  assert.match(rec, /const estado = estadoDoSelo\(t, sit\);/);
+  assert.match(rec, /`\$\{pontoRecolhido\(t, esp, estado\)\}\$\{nomeRecolhido\(t, sit, esp, coluna\)\}`/);
   assert.doesNotMatch(rec, /<i><\/i>|pontoDoEspaco/, 'sem o segundo ponto');
   // B: só "Pessoal" (spec 018: o estado foi para o selo), numa linha só com as reticências
   const nome = d.slice(d.indexOf('function nomeRecolhido'), d.indexOf('function corDaReuniao'));

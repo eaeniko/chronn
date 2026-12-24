@@ -28,6 +28,9 @@ pub const EVENTO_ABRIR_AJUSTES: &str = "abrir-ajustes";
 pub const EVENTO_NOVO_TIMER: &str = "novo-timer";
 /// Evento para a janela principal: o dock pediu o "Ligar a um timer" de uma sessão (rodada 16).
 pub const EVENTO_LIGAR_SESSAO: &str = "ligar-sessao";
+/// As regras de programa e site mudaram, com a lista nova: a janela principal avisa os Ajustes
+/// abertos, também quando a mudança veio do "Desfazer" do dock (spec 039, US 039.6).
+pub const EVENTO_REGRAS_JANELA: &str = "regras-janela-mudaram";
 /// Quanto o X espera a página responder antes de fechar sozinho.
 pub const ESPERA_DA_PAGINA: Duration = Duration::from_secs(2);
 
@@ -912,9 +915,12 @@ pub fn dock_mouse(app: &AppHandle, dentro: bool) {
     aplicar_dock(app);
 }
 
-/// Lado da tela em que o dock está agora (no monitor dele, pela tela inteira).
-pub fn lado_do_dock(app: &AppHandle) -> Lado {
-    dock(app).and_then(|d| ret_de(&d)).map(|r| lugar::lado_no_monitor(r, &monitores(app))).unwrap_or_default()
+/// Lado da tela em que o dock está (no monitor dele, pela tela inteira): o do lugar escolhido, se
+/// ele está neste monitor; senão, o do centro de agora (spec 039, US 039.4).
+pub fn lado_do_dock(app: &AppHandle, cfg: &ConfigApp) -> Lado {
+    let Some(r) = dock(app).and_then(|d| ret_de(&d)) else { return Lado::default() };
+    let ms = monitores(app);
+    lugar::lado_pela_escolha(r, escolha_do_dock(cfg, &ms), &ms)
 }
 
 /// O tamanho do expandido (físico) na escala dada: o salvo em pixels lógicos (spec 005); o de
@@ -1026,20 +1032,22 @@ fn pedir_medida(app: &AppHandle) {
     let _ = app.emit_to(DOCK, EVENTO_DOCK_MEDIR, ());
 }
 
-/// Troca o tamanho do dock segurando a borda do lado em que ele está, dentro da tela inteira do
-/// monitor dele (pode ficar em cima da barra; sem monitor, não se move). Devolve o lado.
-fn redimensionar(app: &AppHandle, d: &WebviewWindow, w: i32, h: i32) -> Lado {
+/// Troca o tamanho do dock segurando a borda do lado dele (o do lugar escolhido, spec 039), dentro
+/// da tela inteira do monitor dele (pode ficar em cima da barra; sem monitor, não se move). Devolve o
+/// lado.
+fn redimensionar(app: &AppHandle, d: &WebviewWindow, cfg: &ConfigApp, w: i32, h: i32) -> Lado {
     let Some(r) = ret_de(d) else { return Lado::default() };
     // minimizado: o conteúdo chega quando ele voltar (revisão, M8)
     if lugar::minimizada(r) {
         return Lado::default();
     }
     let ms = monitores(app);
-    let novo = lugar::redimensionado(r, w, h, &ms);
+    let escolha = escolha_do_dock(cfg, &ms);
+    let novo = lugar::redimensionado(r, w, h, escolha, &ms);
     if novo != r {
         por_dock(d, novo, true, None);
     }
-    lugar::lado_no_monitor(novo, &ms)
+    lugar::lado_pela_escolha(novo, escolha, &ms)
 }
 
 /// O expandido redimensiona, com o mínimo do tamanho do dock (spec 030); o recolhido, não.
@@ -1056,6 +1064,14 @@ fn ajustar_limites(d: &WebviewWindow, cfg: &ConfigApp) {
 /// A escolha guardada na config (o retângulo inteiro; numa config de antes, o canto com `inicial`).
 fn escolha_da_config(cfg: &ConfigApp, inicial: (i32, i32)) -> Option<Ret> {
     lugar::escolha_guardada(cfg.dock_x, cfg.dock_y, cfg.dock_w, cfg.dock_h, inicial)
+}
+
+/// A escolha que diz o lado do dock agora (spec 039): o arrastar que ainda espera o `dock_guardar`
+/// da página, ou a guardada na config.
+fn escolha_do_dock(cfg: &ConfigApp, ms: &[Monitor]) -> Option<Ret> {
+    let pendente = travar(&ESCOLHA_PENDENTE).map(|(r, _)| r);
+    let escala = lugar::principal(ms).map_or(1.0, |m| m.escala);
+    pendente.or_else(|| escolha_da_config(cfg, fisico(RECOLHIDO_INICIAL, escala)))
 }
 
 /// Onde e de que tamanho o dock abre (pura): a escolha ancorada pela borda dela, no tamanho da
@@ -1097,9 +1113,9 @@ pub fn mudar_etapa(app: &AppHandle, cfg: &ConfigApp) -> Lado {
     ajustar_limites(&d, cfg);
     if cfg.dock_expandido {
         let (w, h) = tamanho_expandido(cfg, d.scale_factor().unwrap_or(1.0));
-        redimensionar(app, &d, w, h)
+        redimensionar(app, &d, cfg, w, h)
     } else {
-        lado_do_dock(app)
+        lado_do_dock(app, cfg)
     }
 }
 
@@ -1121,7 +1137,8 @@ pub fn trocar_tamanho_do_dock(app: &AppHandle, cfg: &ConfigApp, antes: &str) {
     APP_MEXEU.store(monotonico(), Ordering::SeqCst);
     ajustar_limites(&d, cfg);
     if (w, h) != (r.w, r.h) && !lugar::minimizada(r) {
-        por_dock(&d, lugar::redimensionado(r, w, h, &monitores(app)), true, None);
+        let ms = monitores(app);
+        por_dock(&d, lugar::redimensionado(r, w, h, escolha_do_dock(cfg, &ms), &ms), true, None);
     }
 }
 
@@ -1129,11 +1146,11 @@ pub fn trocar_tamanho_do_dock(app: &AppHandle, cfg: &ConfigApp, antes: &str) {
 pub fn ajustar_recolhido(app: &AppHandle, cfg: &ConfigApp, larg: f64, alt: f64) -> Lado {
     let Some(d) = dock(app) else { return Lado::default() };
     if cfg.dock_expandido || !(larg > 0.0 && alt > 0.0) {
-        return lado_do_dock(app);
+        return lado_do_dock(app, cfg);
     }
     let escala = d.scale_factor().unwrap_or(1.0);
     let (w, h) = ((larg * escala).ceil() as i32, (alt * escala).ceil() as i32);
-    redimensionar(app, &d, w, h)
+    redimensionar(app, &d, cfg, w, h)
 }
 
 /// O botão principal do mouse está apertado agora?

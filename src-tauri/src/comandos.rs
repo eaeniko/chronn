@@ -241,6 +241,7 @@ pub fn criar_timer(
     nome: String,
     cor: String,
     espaco_id: Option<i64>,
+    sigla: Option<String>,
 ) -> Result<Snapshot, String> {
     agir(&app, &estado, |n, agora| {
         // o timer novo começa zerado no início do dia de trabalho (a sessão ligada a ele "desde o
@@ -254,7 +255,11 @@ pub fn criar_timer(
         if grupo_id.is_none() {
             n.checar_espaco(espaco, true)?;
         }
-        n.banco.criar_timer_no(grupo_id, espaco, nome_valido(&nome)?, &cor, agora, fuso).map_err(texto)?;
+        let id = n.banco.criar_timer_no(grupo_id, espaco, nome_valido(&nome)?, &cor, agora, fuso).map_err(texto)?;
+        // a sigla escrita (spec 039); sem ela, a tela usa as iniciais do nome
+        if let Some(s) = nucleo::modelo::sigla_guardada(sigla.as_deref()) {
+            n.banco.guardar_sigla(id, Some(&s)).map_err(texto)?;
+        }
         Ok(vec![])
     })
 }
@@ -624,8 +629,16 @@ pub fn salvar_regra_janela(
         n.salvar_regra_janela(&tipo, &valor, nome.as_deref(), timer_id)?;
         n.regras_janela()?
     };
-    avisar(&app);
+    regras_janela_mudaram(&app, &v);
     Ok(v)
+}
+
+/// Depois de gravar ou remover uma regra de programa ou de site: o estado novo e, para a janela
+/// principal, a lista nova (o snapshot não a leva), seja qual for a página que pediu (spec 039).
+fn regras_janela_mudaram(app: &AppHandle, regras: &[RegraJanelaDto]) {
+    use tauri::Emitter;
+    avisar(app);
+    let _ = app.emit_to(janelas::PRINCIPAL, janelas::EVENTO_REGRAS_JANELA, regras);
 }
 
 /// Remove a regra de programa ou de site e devolve a lista nova.
@@ -636,7 +649,7 @@ pub fn remover_regra_janela(app: AppHandle, estado: State<'_, Estado>, id: i64) 
         n.remover_regra_janela(id)?;
         n.regras_janela()?
     };
-    avisar(&app);
+    regras_janela_mudaram(&app, &v);
     Ok(v)
 }
 
@@ -964,10 +977,11 @@ pub fn contagem_aviso(app: AppHandle, estado: State<'_, Estado>, desligar: bool)
 #[tauri::command(rename_all = "snake_case")]
 pub fn dock_guardar(app: AppHandle, estado: State<'_, Estado>, x: i32, y: i32, larg: i32, alt: i32) -> Result<Lado, String> {
     let _ = (x, y, larg, alt);
-    if let Some((r, escala, expandido)) = janelas::tirar_escolha(&app) {
-        trava(&estado).guardar_escolha_dock(r.x, r.y, r.w, r.h, Some(escala), expandido)?;
-    }
-    Ok(janelas::lado_do_dock(&app))
+    let cfg = match janelas::tirar_escolha(&app) {
+        Some((r, escala, expandido)) => trava(&estado).guardar_escolha_dock(r.x, r.y, r.w, r.h, Some(escala), expandido)?,
+        None => trava(&estado).banco.config_app().map_err(texto)?,
+    };
+    Ok(janelas::lado_do_dock(&app, &cfg))
 }
 
 /// A página do dock responde ao `dock-ping` (spec 006, US 006.2: o sinal de vida).

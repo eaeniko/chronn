@@ -887,6 +887,76 @@ export function tamanhoDoDock(snap) {
   return TAMANHOS_DO_DOCK.includes(t) ? t : 'normal';
 }
 
+/** A forma do dock recolhido (Ajustes → Dock, spec 039): "coluna", ou "linha" em qualquer outro caso. */
+export const formaDoDock = (snap) => (snap?.config?.dock_forma === 'coluna' ? 'coluna' : 'linha');
+
+/** O que o dock recolhido mostra (Ajustes → Dock, spec 039, US 039.5). */
+const MOSTRAS_DO_DOCK = ['tudo', 'siglas', 'so_total'];
+
+/** O que o dock recolhido mostra, da config; um valor desconhecido (ou nenhum) é "tudo". */
+export function mostraDoDock(snap) {
+  const m = snap?.config?.dock_mostra;
+  return MOSTRAS_DO_DOCK.includes(m) ? m : 'tudo';
+}
+
+// ---- a sigla do timer (spec 039, US 039.5) ----
+
+/** Quantos caracteres (como a pessoa os vê) cabem na sigla escrita. */
+const SIGLA_MAX = 3;
+
+/** O texto em caracteres como a pessoa os vê: um emoji com cor de pele ou uma bandeira conta um. */
+const grafemas = (s) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)].map((x) => x.segment);
+
+/** A sigla escrita no campo: sem espaços nas pontas e até 3 caracteres; vazia quando não há nada. */
+export const siglaEscrita = (texto) => grafemas(String(texto ?? '').trim()).slice(0, SIGLA_MAX).join('').trim();
+
+/** As palavras de ligação que a sigla sozinha pula, em português e em inglês. */
+const LIGACOES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'of', 'the', 'and']);
+
+/**
+ * A sigla sozinha de um nome, em duas partes: `base`, a sigla ("Site novo", SN; "Inglês", IN), e
+ * `resto`, as letras que sobram para separar duas iguais, a partir da última usada ("ovo", e depois
+ * as da primeira palavra). Só letras e números contam (com os acentos deles); sem nenhum, o
+ * primeiro caractere do nome.
+ */
+function partesDaSigla(nome) {
+  const texto = String(nome ?? '').normalize('NFC').trim();
+  const todas = texto
+    .split(/\s+/)
+    .map((p) => p.match(/[\p{L}\p{N}]\p{M}*/gu) ?? [])
+    .filter((p) => p.length);
+  const uteis = todas.filter((p) => !LIGACOES.has(p.join('').toLowerCase()));
+  const [a, b, ...mais] = uteis.length ? uteis : todas;
+  const maiusculas = (letras) => letras.map((l) => l.toLocaleUpperCase(localeAtual()));
+  if (!a) return { base: grafemas(texto)[0] ?? '', resto: [] };
+  if (!b) return { base: maiusculas(a.slice(0, 2)).join(''), resto: maiusculas(a.slice(2)) };
+  return { base: maiusculas([a[0], b[0]]).join(''), resto: maiusculas([...b.slice(1), ...mais.flat(), ...a.slice(1)]) };
+}
+
+/** A sigla de um timer: a escrita (como foi escrita) ou, sem ela, a sozinha, das iniciais do nome. */
+export const siglaDoTimer = (nome, sigla = null) => siglaEscrita(sigla) || partesDaSigla(nome).base;
+
+/**
+ * As siglas dos timers à vista no dock: um Map do id para a sigla. A escrita nunca muda; a sozinha
+ * que repete outra ganha mais uma letra do nome (SN e SNO). Entre duas sozinhas, quem ganha a letra é
+ * a do timer mais novo (o id maior), e não a que vem depois no dock: a ordem do dock muda a cada ⏸, e
+ * as duas siglas trocariam de dono.
+ */
+export function siglasDoDock(timers) {
+  const chave = (s) => s.toLocaleUpperCase(localeAtual());
+  const siglas = new Map(timers.map((t) => [t.id, siglaEscrita(t.sigla)]));
+  const usadas = new Set([...siglas.values()].filter(Boolean).map(chave));
+  for (const t of [...timers].sort((x, y) => x.id - y.id)) {
+    if (siglas.get(t.id)) continue;
+    const { base, resto } = partesDaSigla(t.nome);
+    const maiores = usadas.has(chave(base)) ? resto.map((l) => base + l) : [];
+    const sigla = maiores.find((s) => !usadas.has(chave(s))) ?? maiores[0] ?? base;
+    usadas.add(chave(sigla));
+    siglas.set(t.id, sigla);
+  }
+  return siglas;
+}
+
 /**
  * Os timers pausados (o ⏸ ou a inatividade; o ■ não) há menos de `limiteMin` (`pausado_dock_min`,
  * 10 min por padrão; 0 = sai na hora; rodada 14), do ⏸ mais recente ao mais antigo.
@@ -926,6 +996,35 @@ function naOrdemDoDock(snap, agora, comSituacao) {
 /** Os timers que não couberam no dock recolhido, na ordem (spec 030: os que rodam também). */
 function timersDeFora(snap, comSituacao, agora) {
   return naOrdemDoDock(snap, agora, comSituacao).slice(maxDoDock(snap));
+}
+
+/** Quantos pontos o sinal do "Só o total" mostra; os outros timers que rodam viram um "+N". */
+const PONTOS_DO_SINAL = 3;
+
+/**
+ * O sinal do dock recolhido em "Só o total" (spec 039, US 039.5): a cor de cada timer que roda (até
+ * 3), quantos mais rodam e quantos esperam você (um que roda pode também esperar). São os timers do
+ * recolhido (`naOrdemDoDock`), sem o limite dele. `dica`: quais são ("2 rodando: Site novo e Inglês ·
+ * 1 esperando você: App mobile"); `leitor`: o que o leitor de tela ouve ("2 rodando, 1 esperando
+ * você"). Nulo sem nada rodando nem esperando.
+ */
+export function sinalDoDock(snap, comSituacao = false, agora = snap.agora) {
+  const todos = naOrdemDoDock(snap, agora, comSituacao);
+  const rodando = todos.filter((t) => t.rodando);
+  const esperando = comSituacao ? todos.filter((t) => esperaVoce(etiquetaComposta(t, agora, esperaDoDock(snap)))) : [];
+  const partes = [
+    [rodando, TEXTOS.fora.dicaRodando],
+    [esperando, TEXTOS.fora.dicaEsperando],
+  ].filter(([ts]) => ts.length);
+  if (!partes.length) return null;
+  const nomes = (ts) => new Intl.ListFormat(localeAtual(), { type: 'conjunction' }).format(ts.map((t) => t.nome));
+  return {
+    cores: rodando.slice(0, PONTOS_DO_SINAL).map((t) => t.cor),
+    mais: Math.max(0, rodando.length - PONTOS_DO_SINAL),
+    esperando: esperando.length,
+    dica: partes.map(([ts, texto]) => `${texto(ts.length)}: ${nomes(ts)}`).join(' · '),
+    leitor: partes.map(([ts, texto]) => texto(ts.length)).join(', '),
+  };
 }
 
 /** O tempo do pausado no dock recolhido (Ajustes → "Lembretes no dock"; 10 min sem config). */
@@ -1004,6 +1103,8 @@ export function timersParaDock(snap, agora = snap.agora, comSituacao = false) {
   return naOrdemDoDock(snap, agora, comSituacao).slice(0, maxDoDock(snap)).map((t) => ({
     id: t.id,
     nome: t.nome,
+    // spec 039: a sigla escrita (nula: a sozinha, do nome)
+    sigla: t.sigla ?? null,
     cor: t.cor,
     ms: msDoTimer(t, agora),
     desde: desdeTexto(t.zerado_em, agora, snap.config?.corte_min ?? 0),

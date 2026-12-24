@@ -1549,6 +1549,7 @@ preencherIcones(document);
 document.addEventListener('click', aoClicar);
 document.addEventListener('keydown', aoTeclar);
 vigiarAtualizacao();
+vigiarRegrasJanela();
 document.addEventListener('visibilitychange', ligarRelogio);
 
 /** A leitura do estado falhou (o banco não abriu depois de trocar): o erro fica à vista. */
@@ -1608,6 +1609,16 @@ function mostrarAtualizacao(n) {
 function vigiarAtualizacao() {
   chamar('atualizacao_estado').then(mostrarAtualizacao, (e) => console.error('worktimer: atualizacao_estado', e));
   ouvir('atualizacao', mostrarAtualizacao).catch((e) => console.error('worktimer: atualizacao', e));
+}
+
+/**
+ * As regras de programa e site mudaram no núcleo (spec 039, US 039.6): os Ajustes abertos redesenham
+ * a lista "Ligados a timers" na hora, também quando foi o "Desfazer" da faixa do dock (outra página).
+ */
+function vigiarRegrasJanela() {
+  ouvir('regras-janela-mudaram', (regras) => document.dispatchEvent(new CustomEvent('regras-janela-mudaram', { detail: regras }))).catch((e) =>
+    console.error('worktimer: regras-janela-mudaram', e),
+  );
 }
 
 /**

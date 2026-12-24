@@ -586,6 +586,24 @@ const PT = {
   dockSituacao: 'Mostrar o que cada timer está fazendo no dock',
   dockSituacaoDica: 'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você.',
   dockSituacaoDicaMais: 'Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
+  // ---- Ajustes → Dock: a forma do recolhido e o que ele mostra (spec 039) ----
+  dockFormaRotulo: 'Forma do dock recolhido',
+  dockFormaOps: [
+    ['linha', 'Em linha'],
+    ['coluna', 'Em coluna'],
+  ],
+  dockFormaDica: 'Em coluna: um timer por linha, com o que cada um está fazendo escrito.',
+  dockMostraRotulo: 'O que o dock recolhido mostra',
+  dockMostraOps: [
+    ['tudo', 'Tudo'],
+    ['siglas', 'Siglas'],
+    ['so_total', 'Só o total'],
+  ],
+  dockMostraDica: 'Siglas: o selo, a sigla, o tempo e o botão de cada timer; o nome fica na dica.',
+  dockMostraDicaTotal: 'Só o total: o “hoje” e um sinal do que roda; os botões ficam no dock expandido.',
+  // ---- a sigla no editar do timer (spec 039) ----
+  sigla: 'Sigla',
+  siglaDica: 'Até 3 letras ou um emoji (Win + . abre os emojis). Vazio: as iniciais do nome. Aparece no dock recolhido com “Siglas”.',
   // ---- Ajustes → Dock: o tamanho, os timers no recolhido e o ■ (spec 030) ----
   dockTamanhoRotulo: 'Tamanho do dock',
   dockTamanhoOps: [
@@ -1659,6 +1677,24 @@ const EN = {
   dockSituacao: 'Show what each timer is doing on the dock',
   dockSituacaoDica: 'Claude working, you reading (or writing in the session) or waiting for you.',
   dockSituacaoDicaMais: 'A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
+  // ---- Settings → Dock: the collapsed shape and what it shows (spec 039) ----
+  dockFormaRotulo: 'Collapsed dock shape',
+  dockFormaOps: [
+    ['linha', 'Row'],
+    ['coluna', 'Column'],
+  ],
+  dockFormaDica: 'Column: one timer per line, with what each one is doing written out.',
+  dockMostraRotulo: 'What the collapsed dock shows',
+  dockMostraOps: [
+    ['tudo', 'Everything'],
+    ['siglas', 'Initials'],
+    ['so_total', 'Total only'],
+  ],
+  dockMostraDica: 'Initials: each timer’s badge, initials, time and button; the name goes in the tooltip.',
+  dockMostraDicaTotal: 'Total only: “today” and a sign of what is running; the buttons stay in the expanded dock.',
+  // ---- the initials in the timer dialog (spec 039) ----
+  sigla: 'Initials',
+  siglaDica: 'Up to 3 letters or an emoji (Win + . opens the emoji panel). Empty: the name’s initials. Shown in the collapsed dock with “Initials”.',
   // ---- Settings → Dock: the size, the timers on the collapsed dock and ■ (spec 030) ----
   dockTamanhoRotulo: 'Dock size',
   dockTamanhoOps: [

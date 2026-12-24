@@ -1475,7 +1475,8 @@ impl Nucleo {
     }
 
     /// Confere o editar timer sem gravar nada (revisão da rodada 21: o diálogo confere tudo, o
-    /// "Ajustar hoje" junto, antes de gravar qualquer coisa). Devolve o timer com o espaço do grupo.
+    /// "Ajustar hoje" junto, antes de gravar qualquer coisa). Devolve o timer com o espaço do grupo e
+    /// a sigla sem as pontas (spec 039; vazia, nenhuma).
     /// O espaço arquivado só recusa um destino novo: ficar onde já está (o "Sem grupo" de um
     /// espaço arquivado, ao só renomear) vale.
     pub fn checar_editar_timer(&self, t: &Timer, ocultas: Option<&[i64]>) -> Result<Timer, String> {
@@ -1490,6 +1491,7 @@ impl Nucleo {
             }
         }
         let mut t = t.clone();
+        t.sigla = nucleo::modelo::sigla_guardada(t.sigla.as_deref());
         if let Some(g) = t.grupo_id {
             if let Some(e) = self.banco.espacos_dos_grupos().map_err(texto)?.get(&g) {
                 t.espaco_id = *e;
@@ -3113,6 +3115,18 @@ pub(crate) mod testes {
         .unwrap();
         n.apagar_espaco(estudos).unwrap();
         assert_eq!(abas(&n), (None, None));
+    }
+
+    /// Spec 039 (US 039.5): a sigla escrita passa pelo editar sem as pontas; vazia, sai.
+    #[test]
+    fn editar_timer_guarda_a_sigla_limpa() {
+        let mut n = nucleo(h(8, 0));
+        let id = n.banco.criar_timer(None, "Site novo", "#fff").unwrap();
+        let ler = |n: &Nucleo| n.banco.timers().unwrap().into_iter().find(|t| t.id == id).unwrap();
+        n.editar_timer(&Timer { sigla: Some(" ⭐ ".into()), ..ler(&n) }, h(9, 0)).unwrap();
+        assert_eq!(ler(&n).sigla.as_deref(), Some("⭐"));
+        n.editar_timer(&Timer { sigla: Some("  ".into()), ..ler(&n) }, h(9, 0)).unwrap();
+        assert_eq!(ler(&n).sigla, None);
     }
 
     #[test]
@@ -5536,6 +5550,23 @@ pub(crate) mod testes {
         let no_motor: Vec<&str> = n.motor.programas.regras.iter().map(|r| r.valor.as_str()).collect();
         assert_eq!(no_motor, ["blender"]);
         assert_eq!((n.motor.cfg.sites_ignorados.clone(), n.motor.cfg.programas_ignorados.len()), (vec!["youtube.com".to_string()], 0));
+    }
+
+    /// Spec 039: a sigla do timer (esquema 14) volta com o backup.
+    #[test]
+    fn restaurar_traz_a_sigla_do_timer() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join(".worktimer");
+        let banco = fila::caminhos::banco_em(&base);
+        let dir = base.join("backups");
+        let mut n = nucleo_em(&base, h(9, 0));
+        let t = n.banco.criar_timer(None, "Site novo", "#a00").unwrap();
+        n.banco.guardar_sigla(t, Some("WEB")).unwrap();
+        let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+        n.banco.guardar_sigla(t, None).unwrap();
+        let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+        n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+        assert_eq!(n.banco.timers().unwrap()[0].sigla.as_deref(), Some("WEB"));
     }
 
     /// Revisão final M3 (spec 016): um backup de antes da 0.7.0 (esquema 12) não tem o "Nunca

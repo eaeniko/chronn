@@ -131,10 +131,12 @@ export function criarRedesenho({
     // spec 038: a rolagem é a do painel; o de outra aba (outro `aria-labelledby`) abre no topo.
     // Sem abas, os dois são nulos: a rolagem fica
     const painel = lista ? lista.getAttribute('aria-labelledby') : null;
+    // spec 039: a rolagem da pergunta do recolhido é a da pergunta: outra (ou a lista) abre no topo
+    const pergunta = lista?.dataset?.pergunta;
     raiz.className = d.classe;
     raiz.innerHTML = d.html;
     const nova = rolavel ? raiz.querySelector(rolavel) : null;
-    if (nova && nova.getAttribute('aria-labelledby') === painel) nova.scrollTop = rolagem;
+    if (nova && nova.getAttribute('aria-labelledby') === painel && nova.dataset?.pergunta === pergunta) nova.scrollTop = rolagem;
     devolverFoco(foco, nova);
   }
 
