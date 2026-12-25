@@ -242,7 +242,8 @@ test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
   // desde a spec 030, e o número da aba do dock com
   // algo esperando você, spec 038), a linha do agora (no Painel e na linha do tempo), o "agora" da
   // legenda e o sino da pergunta na janela (spec 025: a pergunta é a sua vez); no dock recolhido (spec
-  // 039), o aro do selo no "Siglas" e o sino no "Só o total"
+  // 039), o aro do selo no "Siglas" e o sino no "Só o total"; no menu do espaço (spec 040), o texto do
+  // que espera você
   const usos = TODAS.filter((r) => r.arquivo !== 'tema.css' && coral.test(r.corpo)).flatMap((r) => seletores(r.sel).map((s) => `${r.arquivo} ${s}`));
   assert.deepEqual(usos.sort(), [
     'app.css .ksit.esperando',
@@ -259,6 +260,7 @@ test('spec 017: o coral só quer dizer "agora" e "sua vez"', () => {
     'dock.css .dmais .vez',
     'dock.css .dsinal .vez',
     'dock.css .dx-r .sit.esperando',
+    'dock.css .mesp .vez',
     'dock.css .s-esperando',
   ]);
   // a linha do agora usa o --agora, e só ela

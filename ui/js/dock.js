@@ -15,9 +15,8 @@
 // O total do dia ("hoje") é o de hoje.
 // Spec 038: com 2 ou mais espaços, o expandido tem as abas "Todos · <espaço> · …", só do dock
 // (`dock_aba`); a lista é a da aba, e o total (o do expandido e o "hoje" do recolhido) segue a aba.
-// O recolhido continua com os timers de todos os espaços, e o "Pausar tudo", pausando todos. Com 6
-// ou mais timers na aba, a lista começa pela faixa "Recentes" (os que rodam e os usados por último,
-// recentes.js), e os grupos seguem embaixo, como antes.
+// O "Pausar tudo" pausa todos os espaços. Com 6 ou mais timers na aba, a lista começa pela faixa
+// "Recentes" (os que rodam e os usados por último, recentes.js), e os grupos seguem embaixo, como antes.
 // Spec 030: o tamanho do dock (Normal, Grande, Maior) é o `data-tamanho` do <html>; como tudo é
 // rem, o dock inteiro cresce. O recolhido mostra até `maxDoDock` timers (de 1 a 6), e o "+N" conta
 // todo timer que ficou de fora.
@@ -25,6 +24,9 @@
 // e os botões) na borda mais perto do monitor, e um timer por linha saindo dela, com o que ele está
 // fazendo escrito. E o que ele mostra (`dock_mostra`): tudo, a sigla no lugar do nome, ou só o total,
 // com um sinal do que roda e do que espera você (igual nas duas formas).
+// Spec 040: o recolhido também segue a aba do dock: numa aba de espaço, só os timers dela (e o "+N" e o
+// limite só deles). O botão do espaço, antes do "hoje", troca a aba por um menu, e o número nele conta
+// o que roda ou espera você nos outros espaços: nada some sem aviso.
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
@@ -75,7 +77,12 @@ import {
   abaVizinha,
   espacoDoBotao,
   totalDoDock,
-  quadradinhoDaAba,
+  totalDoEspaco,
+  comAbas,
+  snapDoRecolhido,
+  botaoDoEspaco,
+  menuDoEspaco,
+  itemVizinho,
   dicaPausarTudoDoDock,
   textoSemTimers,
 } from './espacos.js';
@@ -102,9 +109,18 @@ let redimensionando = false;
  * rodam vêm primeiro) e põe o ▶ de outro timer sob o mouse.
  */
 let travaAte = 0;
+/**
+ * O último clique começou no menu do espaço (spec 040)? O 2º de um duplo cai no que o menu cobria (um
+ * timer da coluna, a pílula) e não vale, nem para abrir o app.
+ */
+let cliqueNoMenu = false;
 /** O timer do último clique numa linha da coluna (spec 039), para o segundo clique de um duplo. */
 let timerDoClique = null;
 const TRAVA_MS = 400;
+/** O menu do espaço do recolhido está aberto (spec 040). */
+let menuEspaco = false;
+/** O seletor de quem recebe o foco depois do próximo desenho (o item do menu, ou o botão dele). */
+let focoDepois = null;
 
 const todosTimers = () => (snap ? snap.grupos.flatMap((g) => g.timers) : []);
 const lerSnap = () => snap;
@@ -230,7 +246,7 @@ function timerRecolhido(t, sit, coluna = false, sigla = null) {
  * sino coral com quantos esperam você. Não é botão (o ⤢ abre o expandido): a dica diz quais são.
  */
 function sinalRecolhido(agora) {
-  const s = sinalDoDock(snap, comSituacao(), agora);
+  const s = sinalDoDock(snapDoRecolhido(snap), comSituacao(), agora);
   if (!s) return '';
   const pontos = s.cores.map((c) => `<i style="${varsDaCor('--c', c)}"></i>`).join('');
   const mais = s.mais ? `<span>+${s.mais}</span>` : '';
@@ -240,13 +256,15 @@ function sinalRecolhido(agora) {
 
 function recolhido(agora) {
   const sit = comSituacao();
+  // spec 040: os timers, o "+N", as siglas e o sinal são os da aba do dock
+  const daAba = snapDoRecolhido(snap);
   // spec 039: o que o recolhido mostra e a forma dele (o "Só o total" é igual nas duas)
   const mostra = mostraDoDock(snap);
   const soTotal = mostra === 'so_total';
   const coluna = !soTotal && formaDoDock(snap) === 'coluna';
-  const lista = soTotal ? [] : timersParaDock(snap, agora, sit);
+  const lista = soTotal ? [] : timersParaDock(daAba, agora, sit);
   const siglas = mostra === 'siglas' ? siglasDoDock(lista) : null;
-  const fora = soTotal ? null : textoDosDeFora(snap, sit, agora);
+  const fora = soTotal ? null : textoDosDeFora(daAba, sit, agora);
   // o "+N" (spec 030): cada parte num <span>, e a parte "esperando" (a sua vez) no coral
   const partes = fora?.partes.map((p) => `<span${p.vez ? ' class="vez"' : ''}>${esc(p.texto)}</span>`).join(' · ');
   const timers =
@@ -258,17 +276,23 @@ function recolhido(agora) {
   const p = snap.perguntas[0];
   // a pergunta de sessão nova tem o cartão mais largo (rodada 27, opção A: 25rem, 400 px)
   const ask = p ? `<div class="ask${perguntaGrande(p) ? ' sn' : ''}" data-pergunta="${p.id}">${htmlDaPergunta(p)}</div>` : '';
-  // o "hoje" é o da aba do dock (spec 038), com o quadradinho do espaço numa aba de espaço; os
-  // timers seguem os de todos os espaços
+  // o "hoje" é o da aba do dock (spec 038); com 2 ou mais espaços, o botão do espaço vem antes dele
+  // (spec 040), e o menu aberto fica embaixo da pílula ou, na coluna, colado na barra, por cima dos
+  // primeiros timers (sem timer, embaixo também: a pílula não alarga, e o botão não sai de baixo do mouse)
+  const estreito = coluna && siglas !== null;
+  const espaco = botaoDoEspaco(snap, agora, { comSituacao: sit, aberto: menuEspaco, comNome: coluna, estreito });
+  const dentro = coluna && lista.length > 0;
+  const menu = menuEspaco ? menuDoEspaco(snap, agora, { comSituacao: sit, estreito: estreito && dentro }) : '';
   const tot = totalDoDock(snap, agora);
-  const total = `<div class="dtot" title="${esc(tot.dica)}">${quadradinhoDaAba(snap, abaDoDock(snap))}${TEXTOS.hojeMin} <b class="mono" data-total-dia>${tot.texto}</b></div>`;
+  const total = `${espaco}<div class="dtot" title="${esc(tot.dica)}">${TEXTOS.hojeMin} <b class="mono" data-total-dia>${tot.texto}</b></div>`;
   const botoes = `<button class="dbt" data-acao="expandir" title="${TEXTOS.expandir}" aria-label="${TEXTOS.expandirODock}">${icone('expandir')}</button>${dois}`;
   // a coluna (spec 039), na ordem da importância: a barra, os timers e o "+N". Perto da borda de baixo,
   // o CSS a mostra de baixo para cima. Sem timer à vista, só a barra
   const pilula = coluna
-    ? `<div class="pilula coluna${siglas ? ' siglas' : ''}${lista.length ? '' : ' vazia'}"><div class="dbar">${marcaDeTeste()}${total}${botoes}</div>${timers}</div>`
+    ? `<div class="pilula coluna${siglas ? ' siglas' : ''}${lista.length ? '' : ' vazia'}"><div class="dbar">${marcaDeTeste()}${total}${botoes}</div>${menu && dentro ? `<div class="dsob"><div class="dlinhas">${timers}</div>${menu}</div>` : timers}</div>`
     : `<div class="pilula">${marcaDeTeste()}${soTotal ? sinalRecolhido(agora) : ''}${timers}${total}${botoes}</div>`;
-  return `${pilula}${ask}${avisoDeLigacao('dav')}`;
+  // o par da pílula com o menu de fora: ele encosta no lado do botão, que fica no fim dela
+  return `${menu && !dentro ? `<div class="dpm">${pilula}${menu}</div>` : pilula}${ask}${avisoDeLigacao('dav')}`;
 }
 
 /** Os avisos de ligada sozinha que ainda valem (o núcleo diz até quando). */
@@ -383,13 +407,16 @@ ${asks ? `<div class="dx-asks" data-tauri-drag-region="false">${asks}</div>` : '
 const redesenho = criarRedesenho({
   raiz,
   montar: desenhoAtual,
-  // a lista do expandido, ou a pergunta do recolhido quando ela rola (spec 039)
-  rolavel: '.dx-lista, .rec > .ask',
+  // a lista do expandido, a pergunta do recolhido quando ela rola (spec 039) e o menu do espaço com
+  // muitos espaços (spec 040)
+  rolavel: ['.dx-lista', '.rec > .ask', '.mesp'],
   // os números do relógio, que o desenho igual não traz, e o aviso que vence
   depois: () => {
     marcarRolagem();
+    marcarArrastar();
     andar();
     vencerAvisos();
+    levarFoco();
   },
 });
 
@@ -402,6 +429,75 @@ function desenhoAtual() {
 
 function desenhar() {
   redesenho.pedir();
+}
+
+// ---- o menu do espaço do recolhido (spec 040, US 040.2) ----
+
+const ITENS_DO_MENU = '.mesp [data-acao="espaco"]';
+
+/** O foco que esperava o desenho (com o Enter apertado, ele só sai ao soltar a tecla). */
+function levarFoco() {
+  if (!focoDepois) return;
+  const sel = focoDepois;
+  focoDepois = null;
+  const el = raiz.querySelector(sel);
+  el?.focus({ preventScroll: true });
+  // com muitos espaços, o menu rola: o escolhido à vista. Só o menu: com a janela ainda pequena, a
+  // página não pode rolar junto
+  const menu = el?.closest('.mesp');
+  if (menu) menu.scrollTop = el.offsetTop - (menu.clientHeight - el.offsetHeight) / 2;
+}
+
+/** O item do espaço escolhido, onde o foco entra no menu (o padrão de menu da WAI-ARIA). */
+const ITEM_ESCOLHIDO = `${ITENS_DO_MENU}[aria-checked="true"]`;
+
+function abrirMenuDoEspaco() {
+  menuEspaco = true;
+  focoDepois = ITEM_ESCOLHIDO;
+  desenhar();
+}
+
+/** Com o menu à vista e o foco fora dos itens (o 2º clique no botão, um clique no respiro): de volta a eles. */
+function voltarAoMenu() {
+  focoDepois = ITEM_ESCOLHIDO;
+  levarFoco();
+}
+
+/** Fecha o menu; `foco`: devolve o foco ao botão dele (a escolha, o Esc e o Tab; o clique fora, não). */
+function fecharMenuDoEspaco(foco = false) {
+  if (!menuEspaco) return;
+  menuEspaco = false;
+  focoDepois = foco ? '[data-acao="menu-espaco"]' : null;
+  desenhar();
+}
+
+/** As teclas do menu e do botão dele: ↓ ou ↑ no botão abre; no menu, as do `itemVizinho`, o Esc e o Tab. */
+function teclaNoMenuDoEspaco(ev) {
+  if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const item = ev.target.closest?.(ITENS_DO_MENU);
+  const noBotao = Boolean(ev.target.closest?.('[data-acao="menu-espaco"]'));
+  // segurar o Enter repete o clique: o menu abriria e fecharia sem parar
+  if (ev.key === 'Enter' && ev.repeat && (item || noBotao)) {
+    ev.preventDefault();
+    return;
+  }
+  // o Tab segue do botão para o próximo da pílula
+  if (menuEspaco && (ev.key === 'Escape' || ev.key === 'Tab')) {
+    fecharMenuDoEspaco(true);
+    return;
+  }
+  if (!item) {
+    if ((ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') || !(menuEspaco || noBotao)) return;
+    ev.preventDefault();
+    if (menuEspaco) voltarAoMenu();
+    else abrirMenuDoEspaco();
+    return;
+  }
+  const itens = [...raiz.querySelectorAll(ITENS_DO_MENU)];
+  const i = itemVizinho(itens.indexOf(item), itens.length, ev.key);
+  if (i === undefined) return;
+  ev.preventDefault();
+  itens[i].focus();
 }
 
 // ---- avisos fora do dock (rodada 15) ----
@@ -637,6 +733,10 @@ function andar() {
     const alvo = el.closest('.dtot') ?? el;
     trocarTitulo(alvo, total.dica);
   }
+  // spec 040: o total de cada espaço no menu do recolhido
+  for (const el of raiz.querySelectorAll('.mesp [data-total-aba]')) {
+    trocarTexto(el, totalDoEspaco(snap, el.dataset.totalAba === '' ? null : Number(el.dataset.totalAba), agora).texto);
+  }
   for (const t of todosTimers()) {
     // o número do timer (desde o zerar), com "desde …" na dica
     const ms = msDoTimer(t, agora);
@@ -658,6 +758,13 @@ function andar() {
 // em que o dock está). No expandido o tamanho é o do usuário.
 let medidaEnviada = '';
 let medirId = null;
+/**
+ * Com o menu do espaço à vista (spec 040), o dock não arrasta: apertar fora do menu só o fecha. Ele sai
+ * da página ao soltar, e o lugar escolhido seria gravado com a altura dele (a pílula pularia).
+ */
+function marcarArrastar() {
+  raiz.setAttribute('data-tauri-drag-region', raiz.querySelector('.mesp') ? 'false' : 'deep');
+}
 /** A pergunta do recolhido que rola (spec 039) não arrasta a janela: a barra de rolagem é dela. */
 function marcarRolagem() {
   const ask = raiz.querySelector('.rec > .ask');
@@ -704,6 +811,7 @@ function guardar() {
 async function mudarEtapa(exp) {
   if (exp === expandido) return;
   expandido = exp;
+  menuEspaco = false;
   medidaEnviada = '';
   desenhar();
   aplicarLado(await agir('dock_etapa', { expandido: exp }));
@@ -741,7 +849,7 @@ async function escolherAba(id) {
 async function aoClicar(ev) {
   if (ev.target.closest('.dlg-fundo, .faixa')) return;
   const alvo = ev.target.closest('[data-acao]');
-  if (!alvo || !snap || Date.now() < travaAte) return;
+  if (!alvo || !snap || Date.now() < travaAte || (ev.detail > 1 && cliqueNoMenu)) return;
   // spec 039: na coluna, os botões ficam um embaixo do outro. O segundo clique de um duplo, com as
   // linhas já noutra ordem, não vale no timer que veio parar sob o mouse
   const naColuna = ev.target.closest('.coluna .dk') ? alvo.dataset.timer : null;
@@ -777,6 +885,18 @@ async function aoClicar(ev) {
       await agir('pausar_tudo');
       break;
     case 'aba':
+      await escolherAba(espacoDoBotao(alvo));
+      break;
+    // spec 040: o botão do espaço do recolhido abre e fecha o menu; o 2º clique de um duplo não o fecha
+    // (só devolve ao menu o foco que o mouse levou)
+    case 'menu-espaco':
+      if (ev.detail > 1) {
+        if (menuEspaco) voltarAoMenu();
+      } else if (menuEspaco) fecharMenuDoEspaco(true);
+      else abrirMenuDoEspaco();
+      break;
+    case 'espaco':
+      fecharMenuDoEspaco(true);
       await escolherAba(espacoDoBotao(alvo));
       break;
     case 'expandir':
@@ -822,8 +942,10 @@ async function aoClicar(ev) {
   }
 }
 
-/** A alça do canto redimensiona o expandido. */
+/** A alça do canto redimensiona o expandido. Apertar fora do menu do espaço o fecha (o arrastar engole o clique). */
 function aoApertar(ev) {
+  if (ev.detail < 2) cliqueNoMenu = Boolean(ev.target.closest('.mesp'));
+  if (menuEspaco && !ev.target.closest('.mesp, [data-acao="menu-espaco"]')) fecharMenuDoEspaco();
   if (ev.button === 0 && ev.target.closest('.grip')) {
     ev.preventDefault();
     redimensionando = true;
@@ -834,13 +956,16 @@ function aoApertar(ev) {
 // Duplo clique fora dos botões abre o app. Vale o `dblclick`, não o segundo `mousedown`:
 // o primeiro clique começa o arrastar da janela e o Windows engole o segundo apertar.
 function aoClicarDuas(ev) {
-  if (ev.target.closest('button, label, input, .dlg-fundo, .faixa')) return;
+  if (cliqueNoMenu || ev.target.closest('button, label, input, .dlg-fundo, .faixa')) return;
   agir('abrir_app');
 }
 
-// Clicar fora do dock (a janela perde o foco) recolhe o expandido.
+// Clicar fora do dock (a janela perde o foco) recolhe o expandido e fecha o menu do espaço.
 function aoMudarFoco({ payload: focado }) {
   if (focado) return;
+  fecharMenuDoEspaco();
+  // sem a janela na frente, nada de pedir o foco no próximo desenho
+  focoDepois = null;
   // o dock não abre diálogos (rodada 16): nada segura o expandido além do redimensionar
   const recolher = recolherAoPerderFoco({ expandido, dialogo: false, redimensionando, soPeloDialogo: false });
   if (recolher) mudarEtapa(false);
@@ -864,6 +989,7 @@ document.addEventListener('keydown', (ev) => {
   raiz.querySelector(`[data-acao="aba"][data-espaco="${id ?? ''}"]`)?.focus();
   escolherAba(id);
 });
+document.addEventListener('keydown', teclaNoMenuDoEspaco);
 // o "Sempre que for na pasta" da pergunta de sessão nova (rodada 27): a caixa e a pasta mudam o
 // que os botões respondem; o dock se redesenha e o foco volta ao mesmo lugar
 document.addEventListener('change', (ev) => {
@@ -906,6 +1032,8 @@ function ligarRelogio() {
   clearInterval(relogioId);
   relogioId = document.hidden ? null : setInterval(andar, 1000);
   if (!document.hidden) andar();
+  // o dock escondido volta sem o menu aberto (spec 040)
+  else fecharMenuDoEspaco();
 }
 document.addEventListener('visibilitychange', ligarRelogio);
 nomearPagina(document, ' — dock');
@@ -934,6 +1062,8 @@ aoMudar((s) => {
   aplicarTema();
   aplicarTamanho();
   if (expandido === null) expandido = Boolean(s.config.dock_expandido);
+  // spec 040: um espaço só (os outros arquivados ou apagados): sem o botão, sem o menu
+  if (!comAbas(s)) menuEspaco = false;
   desenhar();
   verDicas(s);
   verLeituraApp(s);

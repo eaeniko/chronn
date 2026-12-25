@@ -271,14 +271,15 @@ test('spec 030 (US 030.1): o dock e o aviso crescem pelo 1rem (112,5% e 125%), e
   assert.match(regra(dock, '.dk i.selo'), /box-shadow: 0 0 0 \.1875rem /);
   assert.match(regra(dock, '.dk i.desp, .dx-r i.desp'), /width: \.3125rem; height: \.3125rem;/);
   assert.match(regra(dock, '.dk .sit .sesp::before'), /width: \.375rem; height: \.375rem;/);
-  assert.match(regra(dock, '.dtot .qd'), /width: \.375rem; height: \.375rem;/);
+  assert.match(regra(dock, '.qq i'), /width: \.3125rem; height: \.625rem;/);
+  assert.match(regra(dock, '.qq.um i'), /width: \.625rem;/);
   assert.match(regra(dock, '.dx-abas .aba i'), /width: \.4375rem; height: \.4375rem;/);
   assert.match(regra(dock, '.dx-r i'), /width: \.4375rem; height: \.4375rem;/);
   assert.match(regra(dock, '.dx-r.on i'), /box-shadow: 0 0 0 \.1875rem /);
   assert.match(regra(dock, '.dx-at'), /padding-left: calc\(2 \* var\(--e-2\) \+ \.4375rem\);/);
   assert.match(regra(dock, '.pilula'), /border: 1px solid var\(--bd-dock\);/);
   // o tamanho e o anel de nenhuma das marcas do dock em px
-  for (const sel of ['.dk i', '.dk i.selo', '.dk i.desp, .dx-r i.desp', '.dk .sit .sesp::before', '.dtot .qd', '.dx-abas .aba i', '.dx-r i', '.dx-r.on i', '.dx-at i']) {
+  for (const sel of ['.dk i', '.dk i.selo', '.dk i.desp, .dx-r i.desp', '.dk .sit .sesp::before', '.qq i', '.qq.um i', '.qq.finas i', '.dx-abas .aba i', '.dx-r i', '.dx-r.on i', '.dx-at i']) {
     assert.doesNotMatch(regra(dock, sel), /(?:width|height|box-shadow):[^;]*\d+px/, sel);
   }
 });

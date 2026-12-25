@@ -3,6 +3,20 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.2] - 2026-12-25
+
+### Added
+- The collapsed dock follows the space you choose: it shows only the timers of that space, next to
+  its total. With "All", it shows every timer, as before.
+- Switch spaces without opening the dock. With two or more spaces, click the colored square next to
+  today's total and pick one, with the mouse or the keyboard.
+- The square shows a number when timers in other spaces are running or waiting for you. Its tooltip
+  and the menu say which spaces.
+
+### Changed
+- In the column dock, the bar reads like a timer line: the space with its name on the left, and
+  today's total on the right, above the timers' times. With Initials, the times are on the right too.
+
 ## [0.7.1] - 2026-12-24
 
 ### Added

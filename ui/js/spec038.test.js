@@ -13,7 +13,6 @@ import {
   idDaAbaDoDock,
   abaVizinha,
   totalDoDock,
-  quadradinhoDaAba,
   dicaPausarTudoDoDock,
   textoSemTimers,
   pontoDoEspaco,
@@ -326,12 +325,6 @@ test('spec 038 (US 038.2): o total do dock é o da aba dele, pela escolha dos Aj
   }
 });
 
-test('spec 038 (US 038.2): o quadradinho do espaço antes do "hoje" do recolhido, só numa aba de espaço', () => {
-  // com o nome para o leitor de tela (revisão final F-M4)
-  assert.equal(quadradinhoDaAba(snapDe(), 1), '<i class="qd" style="--e:#5ec8f0" role="img" aria-label="Só Trabalho"></i>');
-  assert.equal(quadradinhoDaAba(snapDe(), null), '');
-});
-
 test('spec 038 (US 038.2): o "Pausar tudo" do dock pausa todos os espaços; a dica diz o que roda fora da aba', () => {
   assert.equal(dicaPausarTudoDoDock(snapDe(), null), '2 rodando');
   assert.equal(dicaPausarTudoDoDock(snapDe(), 1), '2 rodando (1 em Pessoal)');
@@ -403,15 +396,12 @@ test('spec 038: o expandido em "Todos", numa aba vazia e com um espaço só', ()
   assert.match(desenhosDoDock(vazio).expandido, /<p class="dx-vazio">Nenhum timer ainda\.<\/p>/);
 });
 
-test('spec 038: o recolhido mostra os timers de todos os espaços; o "hoje" é o da aba, com o quadradinho', () => {
+test('spec 038: o "hoje" do recolhido é o da aba, com o escopo na dica (os timers, desde a spec 040, também)', () => {
   const { recolhido: r } = desenhosDoDock(naAba(1));
-  // o Inglês (Pessoal) segue à vista, com o Site novo e o lembrete do App mobile
-  for (const id of [10, 11, 20]) assert.match(r, new RegExp(`data-hm="${id}"`), `timer ${id}`);
-  assert.match(r, /<div class="dtot" title="Só Trabalho\na lançar: [^"]*"><i class="qd" style="--e:#5ec8f0" role="img" aria-label="Só Trabalho"><\/i>hoje <b class="mono" data-total-dia>4h 00min<\/b><\/div>/);
-  // em "Todos", como antes
+  assert.match(r, /<div class="dtot" title="Só Trabalho\na lançar: [^"]*">hoje <b class="mono" data-total-dia>4h 00min<\/b><\/div>/);
+  // em "Todos", sem o escopo
   const { recolhido: t } = desenhosDoDock(naAba(null));
   assert.match(t, /<div class="dtot" title="a lançar: [^"]*">hoje <b class="mono" data-total-dia>5h 30min<\/b><\/div>/);
-  assert.doesNotMatch(t, /class="qd"/);
 });
 
 test('spec 038: o desenho com as abas não muda com o tempo, só os números (spec 008)', () => {
@@ -481,14 +471,13 @@ test('spec 038: o comando dock_aba grava pelo guardar_dock, dentro do agir, e es
   assert.match(fonte('../../src-tauri/src/main.rs'), /comandos::dock_etapa,\s*comandos::dock_aba,/);
 });
 
-test('spec 038: o CSS das abas, do número e do quadradinho no dock.css (o do mockup), só com os tokens', () => {
+test('spec 038: o CSS das abas e do número no dock.css (o do mockup), só com os tokens', () => {
   const css = fonte('../css/dock.css');
   assert.match(css, /\.dx-abas \{ display: flex;[^}]*flex-wrap: wrap;[^}]*\}/);
   assert.match(css, /\.dx-abas \.aba \{[^}]*min-height: 1\.75rem;[^}]*\}/);
   assert.match(css, /\.dx-abas \.aba\.on \{[^}]*\}/);
   assert.match(css, /\.ab-n \{[^}]*color: var\(--ok\);[^}]*\}/);
   assert.match(css, /\.ab-n\.vez \{ color: var\(--sinal\);[^}]*\}/);
-  assert.match(css, /\.dtot \.qd \{[^}]*background: var\(--e\);[^}]*\}/);
   // o que é das outras formas (a R3 e a linha) não entra
   // o painel da aba vazia, no Tab (revisão M3), com o anel de foco dos botões do dock, por dentro
   assert.match(css, /button:focus-visible \{ outline: 2px solid var\(--foco\); outline-offset: 2px; \}/);
@@ -901,21 +890,6 @@ test('spec 038 (revisão final F-M2): numa aba de espaço, "Todos" ganha o núme
   definirIdioma('en');
   try {
     assert.match(htmlAbasDoDock(s, 1, AGORA), /aria-label="All: 1 running \(in archived spaces\)">All<span class="ab-n" /);
-  } finally {
-    definirIdioma('pt-BR');
-  }
-});
-
-test('spec 038 (revisão final F-M4): o "Só <espaço>" do "hoje" do recolhido chega ao leitor de tela, no quadradinho', () => {
-  // o quadradinho é uma imagem com nome (como o ponto do espaço), sem a dica própria: a do "hoje" fica
-  assert.equal(quadradinhoDaAba(naAba(1), 1), '<i class="qd" style="--e:#5ec8f0" role="img" aria-label="Só Trabalho"></i>');
-  const comNome = naAba(2);
-  comNome.espacos[1] = { ...comNome.espacos[1], nome: 'Casa <&> "1"' };
-  assert.match(quadradinhoDaAba(comNome, 2), /aria-label="Só Casa &lt;&amp;&gt; &quot;1&quot;"/);
-  assert.equal(quadradinhoDaAba(naAba(null), null), '');
-  definirIdioma('en');
-  try {
-    assert.match(quadradinhoDaAba(naAba(1), 1), /role="img" aria-label="Only Trabalho"/);
   } finally {
     definirIdioma('pt-BR');
   }

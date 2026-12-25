@@ -4,7 +4,7 @@
 // com um só, a tela fica como antes. Também o "+ Novo" global (Timer, Grupo, Espaço) e o que vem
 // pré-escolhido nele. Sem DOM: testado com node --test.
 import { esc, cor, varsDaCor, esperaAppAtual, grupoNaLista, chaveGrupo, semTimerNenhum } from './componentes.js';
-import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce } from './formato.js';
+import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce, esperaDoDock } from './formato.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
@@ -35,7 +35,7 @@ export function abaAtual(snap) {
   return abaGuardada(snap, 'espaco_aba');
 }
 
-/** A aba do dock expandido (spec 038, `config.dock_aba`): só dele, independente da principal. */
+/** A aba do dock (spec 038, `config.dock_aba`), do expandido e do recolhido (spec 040): só dele, independente da principal. */
 export function abaDoDock(snap) {
   return abaGuardada(snap, 'dock_aba');
 }
@@ -116,11 +116,18 @@ function timersSemAba(snap) {
  * rodam. Nulo na aba `id` escolhida, com "Todos" escolhida (`aba` nula) ou sem nada.
  */
 export function numeroDaAba(snap, aba, id, agora, comSituacao = true) {
-  if (aba === null || id === aba) return null;
+  return aba === null || id === aba ? null : contarNoEspaco(snap, id, agora, comSituacao, esperaAppAtual());
+}
+
+/**
+ * Os timers de um espaço (nulo: os dos espaços arquivados) rodando ou esperando você, como no
+ * `numeroDaAba`. `limiteMin`: por quanto tempo o "esperando você" vale no lugar que mostra o número.
+ */
+function contarNoEspaco(snap, id, agora, comSituacao, limiteMin) {
   let rodando = 0;
   let esperando = 0;
   for (const t of id === null ? timersSemAba(snap) : timersDaAba(snap, id)) {
-    if (comSituacao && esperaVoce(etiquetaComposta(t, agora, esperaAppAtual(), 'longa'))) esperando += 1;
+    if (comSituacao && esperaVoce(etiquetaComposta(t, agora, limiteMin))) esperando += 1;
     else if (t.rodando) rodando += 1;
   }
   return rodando + esperando ? { n: rodando + esperando, rodando, esperando } : null;
@@ -179,14 +186,117 @@ export function totalDoEspaco(snap, aba, agora) {
 /** O total do dia do dock (US 038.2): o da aba do dock. */
 export const totalDoDock = (snap, agora) => totalDoEspaco(snap, abaDoDock(snap), agora);
 
+// ---- o espaço no dock recolhido (spec 040, US 040.1 e 040.2) ----
+
 /**
- * O quadradinho na cor do espaço antes do "hoje" do dock recolhido, numa aba de espaço. Para o
- * leitor de tela, uma imagem com o escopo ("Só Trabalho"), como o ponto do espaço; sem a dica
- * própria, para a do "hoje" valer no quadradinho também (revisão final da spec 038).
+ * O snapshot que o recolhido desenha (US 040.1): numa aba de espaço do dock, só com os grupos dela,
+ * para os timers, o "+N", as siglas e o sinal do "Só o total" serem os do espaço. Em "Todos", inteiro.
  */
-export function quadradinhoDaAba(snap, aba) {
-  const e = aba === null ? null : espacoPorId(snap, aba);
-  return e ? `<i class="qd" style="--e:${cor(e.cor)}" role="img" aria-label="${esc(TEXTOS.soOEspaco(e.nome))}"></i>` : '';
+export function snapDoRecolhido(snap) {
+  const aba = abaDoDock(snap);
+  return aba === null ? snap : { ...snap, grupos: gruposDaAba(snap, aba) };
+}
+
+/**
+ * O que roda ou espera você fora do espaço escolhido no recolhido (a N1): uma parte por espaço, na
+ * ordem deles, e no fim a dos arquivados (`id` nulo), `[{ id, nome, n, rodando, esperando }]`. O
+ * "esperando você" vale pelo tempo do recolhido (Ajustes → "Lembretes no dock"): o número conta o que
+ * apareceria em "Todos". Vazio em "Todos", onde nada fica escondido.
+ */
+export function foraDoRecolhido(snap, agora, comSituacao = true) {
+  const aba = abaDoDock(snap);
+  if (aba === null) return [];
+  return [...espacosAtivos(snap).filter((e) => e.id !== aba), { id: null, nome: TEXTOS.todos }]
+    .map((e) => ({ id: e.id, nome: e.nome, ...contarNoEspaco(snap, e.id, agora, comSituacao, esperaDoDock(snap)) }))
+    .filter((p) => p.n);
+}
+
+/** Quantas cores o quadradinho de "Todos" mostra (a partir daí, ficariam finas demais). */
+const CORES_DE_TODOS = 4;
+
+/** O quadradinho de um espaço, ou, em "Todos" (nulo), uma tira por espaço. Só para os olhos. */
+function coresDoEspaco(snap, id) {
+  const cores = id === null ? espacosAtivos(snap).slice(0, CORES_DE_TODOS) : [espacoPorId(snap, id)];
+  const classe = cores.length === 1 ? ' um' : cores.length > 2 ? ' finas' : '';
+  return `<span class="qq${classe}" aria-hidden="true">${cores.map((e) => `<i style="--e:${cor(e.cor)}"></i>`).join('')}</span>`;
+}
+
+/** O id do menu do espaço, para o botão dizer o que ele abre (`aria-controls`). */
+export const ID_MENU_DO_ESPACO = 'menu-espaco';
+
+/**
+ * O botão do espaço no recolhido (a E1), antes do "hoje" (vazio sem abas): o quadradinho do espaço
+ * escolhido, o número do que roda ou espera você fora dele (o `foraDoRecolhido`; no coral se algo
+ * espera você) e a setinha. A dica e o leitor de tela dizem o espaço e onde está o que ficou fora (sem
+ * o `aria-description`, o leitor leria a dica inteira de novo).
+ * `aberto`: o menu à vista; `comNome`: a coluna, onde a barra lê como uma linha de timer (o nome à
+ * esquerda, a hora à direita); `estreito`: a coluna do "Siglas", sem lugar para o nome nem a setinha.
+ */
+export function botaoDoEspaco(snap, agora, { comSituacao = true, aberto = false, comNome = false, estreito = false } = {}) {
+  if (!comAbas(snap)) return '';
+  const aba = abaDoDock(snap);
+  const fora = foraDoRecolhido(snap, agora, comSituacao);
+  const n = fora.reduce((s, p) => s + p.n, 0);
+  const vez = fora.some((p) => p.esperando);
+  const nome = nomeDaAba(snap, aba) || TEXTOS.todos;
+  const escolhido = TEXTOS.espacoDoDock(nome);
+  const onde = fora.map((p) => {
+    const texto = TEXTOS.numeroDaAba(p.nome, p.rodando, p.esperando);
+    return p.id === null ? TEXTOS.nosArquivados(texto) : texto;
+  });
+  const dica = [escolhido, ...onde, TEXTOS.cliqueParaTrocar].join('\n');
+  const escrito = comNome && !estreito ? `<span class="bn" aria-hidden="true">${esc(nome)}</span>` : '';
+  const numero = n ? `<span class="ab-n${vez ? ' vez' : ''}" aria-hidden="true">${n}</span>` : '';
+  return `<button type="button" class="besp" data-acao="menu-espaco" aria-haspopup="menu" aria-expanded="${aberto}"${aberto ? ` aria-controls="${ID_MENU_DO_ESPACO}"` : ''} title="${esc(dica)}" aria-label="${esc([escolhido, ...onde].join('. '))}" aria-description="${esc(TEXTOS.cliqueParaTrocar)}">${coresDoEspaco(snap, aba)}${escrito}${numero}${estreito ? '' : icone('seta')}</button>`;
+}
+
+/**
+ * O menu do espaço do recolhido (a E1; vazio sem abas): "Todos" e os espaços, cada um com o total do
+ * dia (anda pelo `data-total-aba`) e o que roda ou espera você nele, menos no escolhido, que já está à
+ * vista; em "Todos", o dos arquivados. `estreito` (a coluna do "Siglas"): o número no lugar do texto,
+ * sem o ✓ (o escolhido fica em negrito). As teclas são as do `itemVizinho`.
+ */
+export function menuDoEspaco(snap, agora, { comSituacao = true, estreito = false } = {}) {
+  if (!comAbas(snap)) return '';
+  const aba = abaDoDock(snap);
+  const itens = [{ id: null, nome: TEXTOS.todos }, ...espacosAtivos(snap)];
+  const item = ({ id, nome }) => {
+    const on = id === aba;
+    const c = on ? null : contarNoEspaco(snap, id, agora, comSituacao, esperaDoDock(snap));
+    // em "Todos", só cabe um: o que espera você vem antes (a dica do botão diz os dois)
+    const partes = !c
+      ? []
+      : id === null
+        ? [c.esperando ? { vez: true, texto: TEXTOS.esperandoEmArquivados(c.esperando) } : { texto: TEXTOS.emArquivados(c.n) }]
+        : [c.rodando && { texto: TEXTOS.rodando(c.rodando) }, c.esperando && { vez: true, texto: TEXTOS.esperandoMin(c.esperando) }].filter(Boolean);
+    const diz = !c
+      ? ''
+      : estreito
+        ? `<span class="ab-n${c.esperando ? ' vez' : ''}" role="img" aria-label="${esc(partes.map((p) => p.texto).join(' · '))}">${c.n}</span>`
+        : `<small>${partes.map((p) => (p.vez ? `<span class="vez">${esc(p.texto)}</span>` : esc(p.texto))).join(' · ')}</small>`;
+    const ok = estreito ? '' : `<span class="ok">${on ? icone('ok') : ''}</span>`;
+    return `<button type="button" role="menuitemradio" aria-checked="${on}" tabindex="-1" data-acao="espaco" data-espaco="${id ?? ''}">${ok}${coresDoEspaco(snap, id)}<span class="nome" title="${esc(nome)}">${esc(nome)}</span>${diz}<span class="mono" data-total-aba="${id ?? ''}">${esc(totalDoEspaco(snap, id, agora).texto)}</span></button>`;
+  };
+  return `<div class="mesp" id="${ID_MENU_DO_ESPACO}" role="menu" aria-label="${esc(TEXTOS.espacoDoDockRotulo)}">${itens.map(item).join('')}</div>`;
+}
+
+/**
+ * O item do menu que a tecla escolhe, a partir do `i` de `n` (o padrão de menu da WAI-ARIA): ↓ e ↑
+ * andam e dão a volta; Home e End vão às pontas. `undefined` em outra tecla.
+ */
+export function itemVizinho(i, n, tecla) {
+  switch (tecla) {
+    case 'ArrowDown':
+      return (i + 1) % n;
+    case 'ArrowUp':
+      return (i - 1 + n) % n;
+    case 'Home':
+      return 0;
+    case 'End':
+      return n - 1;
+    default:
+      return undefined;
+  }
 }
 
 /**

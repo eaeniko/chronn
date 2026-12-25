@@ -47,6 +47,15 @@ const PT = {
   soOEspaco: (espaco) => `Só ${espaco}`,
   /** O cabeçalho da faixa com os timers usados por último, no topo da lista do dock expandido. */
   recentes: 'Recentes',
+  // ---- o espaço no dock recolhido (spec 040) ----
+  espacoDoDockRotulo: 'Espaço do dock',
+  espacoDoDock: (espaco) => `Espaço do dock: ${espaco}`,
+  cliqueParaTrocar: 'Clique para trocar',
+  /** No menu do espaço, ao lado do nome: curto, para o nome caber na largura da coluna. */
+  esperandoMin: (n) => `${n} esperando`,
+  /** No menu do espaço, em "Todos": o que roda ou espera você nos espaços arquivados. */
+  emArquivados: (n) => `${n} em arquivados`,
+  esperandoEmArquivados: (n) => `${n} esperando em arquivados`,
   // ---- Ajustes → Aparência (rodada 21: o tema saiu do cabeçalho) ----
   temaClaro: 'Claro',
   temaEscuro: 'Escuro',
@@ -1172,6 +1181,13 @@ const EN = {
   nenhumTimerEm: (espaco) => `No timers in ${espaco}`,
   soOEspaco: (espaco) => `Only ${espaco}`,
   recentes: 'Recent',
+  // ---- the space in the collapsed dock (spec 040) ----
+  espacoDoDockRotulo: 'Dock space',
+  espacoDoDock: (espaco) => `Dock space: ${espaco}`,
+  cliqueParaTrocar: 'Click to switch',
+  esperandoMin: (n) => `${n} waiting`,
+  emArquivados: (n) => `${n} in archived`,
+  esperandoEmArquivados: (n) => `${n} waiting in archived`,
   // ---- Settings → Appearance ----
   temaClaro: 'Light',
   temaEscuro: 'Dark',

@@ -35,7 +35,9 @@ import {
   idDaAbaDoDock,
   ID_PAINEL_DO_DOCK,
   totalDoDock,
-  quadradinhoDaAba,
+  snapDoRecolhido,
+  botaoDoEspaco,
+  menuDoEspaco,
   dicaPausarTudoDoDock,
   textoSemTimers,
 } from './espacos.js';
@@ -55,8 +57,11 @@ export function trecho(de, ate) {
   return DOCK.slice(i, j);
 }
 
-/** O recolhido e o expandido do dock.js, com as dependências dele, num instante `agora` (o `Date.now()` também). */
-export function desenhosDoDock(snap, agora) {
+/**
+ * O recolhido e o expandido do dock.js, com as dependências dele, num instante `agora` (o `Date.now()`
+ * também). `menuEspaco`: o menu do espaço do recolhido aberto (spec 040).
+ */
+export function desenhosDoDock(snap, agora, { menuEspaco = false } = {}) {
   const codigo = trecho('const todosTimers =', 'async function agir(') + trecho('const porExtenso =', 'const redesenho = criarRedesenho(');
   const dep = {
     snap,
@@ -65,7 +70,9 @@ export function desenhosDoDock(snap, agora) {
     esc, varsDaCor, botaoPlay, botaoEncerrar, botaoReuniao, msDoTimer, podeEncerrar, esperaAppAtual, htmlEtiqueta, atividadePorId, linhaDivisao, tituloDoTempo, htmlDaPergunta, perguntaGrande,
     pontoDoEspaco, nomeDoGrupo, espacoNoRecolhido, pontoRecolhido, espacoEmTexto, marcaDeTeste, TEXTOS, icone, iconeDaEtiqueta,
     // spec 038: as abas do dock e o total da aba
-    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, quadradinhoDaAba, dicaPausarTudoDoDock, textoSemTimers,
+    abaDoDock, gruposDaAba, htmlAbas, idDaAbaDoDock, ID_PAINEL_DO_DOCK, totalDoDock, dicaPausarTudoDoDock, textoSemTimers,
+    // spec 040: os timers da aba, o botão do espaço e o menu dele
+    snapDoRecolhido, botaoDoEspaco, menuDoEspaco, menuEspaco,
     // spec 038: a faixa "Recentes"
     recentesDoDock, naFaixa,
     // spec 016: a linha "agora"

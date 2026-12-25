@@ -16,8 +16,8 @@
 /** O máximo que um desenho novo espera o mouse (ou a tecla) apertado (o arrastar pode nunca soltar). */
 export const TETO_APERTADO_MS = 1500;
 
-/** Os números do relógio do dock (o tempo do timer e o total do dia): o conteúdo e a dica. */
-const NUMEROS = /<(\w+)([^>]*\bdata-(?:tempo|hm|total-dia)\b[^>]*)>[^<]*<\/\1>/g;
+/** Os números do relógio do dock (o tempo do timer, o total do dia e o de cada espaço no menu dele): o conteúdo e a dica. */
+const NUMEROS = /<(\w+)([^>]*\bdata-(?:tempo|hm|total-dia|total-aba)\b[^>]*)>[^<]*<\/\1>/g;
 /** A sublinha por atividade: os textos (tempo e nome, que mudam com a chave dela) e a dica. */
 const DIVISAO = /<div([^>]*\bdata-divisao="[^"]*"[^>]*)>([\s\S]*?)<\/div>/g;
 /** A dica do "hoje" do recolhido (o total fica dentro dele). */
@@ -60,7 +60,8 @@ const DONOS = ['timer', 'pergunta', 'valor', 'sessao', 'espaco', 'lugar'];
 /**
  * O redesenho de `raiz`. `montar()` devolve o desenho de agora (`{ classe, html }`, ou nulo: nada
  * a desenhar); `depois()` roda a cada pedido atendido, trocado o DOM ou não (os números do relógio,
- * que o desenho igual não traz); `rolavel`: o seletor da lista cuja rolagem fica. `doc`, `janela`,
+ * que o desenho igual não traz); `rolavel`: o seletor da lista cuja rolagem fica (ou vários, cada um com
+ * a dele). `doc`, `janela`,
  * `relogio`, `agendar` e `cancelar` são trocáveis nos testes. Devolve `{ pedir }`: o desenho novo,
  * agora ou ao soltar o mouse.
  */
@@ -75,6 +76,7 @@ export function criarRedesenho({
   agendar = (f, ms) => setTimeout(f, ms),
   cancelar = (id) => clearTimeout(id),
 }) {
+  const rolaveis = rolavel === null ? [] : [rolavel].flat();
   /** A classe e a chave do que está no DOM. */
   let atual = null;
   /** Quando o mouse (ou a tecla do clique) foi apertado no dock (nulo: solto). */
@@ -96,24 +98,24 @@ export function criarRedesenho({
   }
 
   /**
-   * O botão com o foco do teclado no dock (a ação e de quem ele é), ou `{ painel: true }` com o
+   * O botão com o foco do teclado no dock (a ação e de quem ele é), ou `{ painel }` (o seletor) com o
    * foco na lista (o painel vazio das abas entra no Tab; spec 038), se a página tem o foco.
    */
   function marcaDoFoco() {
     const f = doc?.activeElement;
     if (!f || !raiz.contains(f)) return null;
-    const painel = rolavel !== null && f === raiz.querySelector(rolavel);
-    if (!painel && f.dataset?.acao === undefined) return null;
+    const painel = rolaveis.find((sel) => f === raiz.querySelector(sel));
+    if (painel === undefined && f.dataset?.acao === undefined) return null;
     // com a janela do dock sem o foco, devolver o foco a um botão poderia tirá-lo de outro app
     if (doc.hasFocus && !doc.hasFocus()) return null;
-    return painel ? { painel: true } : Object.fromEntries(['acao', ...DONOS].map((k) => [k, f.dataset[k]]));
+    return painel !== undefined ? { painel } : Object.fromEntries(['acao', ...DONOS].map((k) => [k, f.dataset[k]]));
   }
 
-  /** O foco de volta ao mesmo botão (ou à lista `nova`, se era nela). */
-  function devolverFoco(m, nova) {
+  /** O foco de volta ao mesmo botão (ou à lista nova, se era nela). */
+  function devolverFoco(m) {
     if (!m) return;
-    if (m.painel) {
-      nova?.focus({ preventScroll: true });
+    if (m.painel !== undefined) {
+      raiz.querySelector(m.painel)?.focus({ preventScroll: true });
       return;
     }
     const botoes = [...raiz.querySelectorAll('[data-acao]')];
@@ -126,18 +128,19 @@ export function criarRedesenho({
 
   function trocar(d) {
     const foco = marcaDoFoco();
-    const lista = rolavel ? raiz.querySelector(rolavel) : null;
-    const rolagem = lista ? lista.scrollTop : 0;
-    // spec 038: a rolagem é a do painel; o de outra aba (outro `aria-labelledby`) abre no topo.
-    // Sem abas, os dois são nulos: a rolagem fica
-    const painel = lista ? lista.getAttribute('aria-labelledby') : null;
-    // spec 039: a rolagem da pergunta do recolhido é a da pergunta: outra (ou a lista) abre no topo
-    const pergunta = lista?.dataset?.pergunta;
+    const listas = rolaveis.map((sel) => raiz.querySelector(sel));
+    const rolagens = listas.map((l) => l?.scrollTop ?? 0);
     raiz.className = d.classe;
     raiz.innerHTML = d.html;
-    const nova = rolavel ? raiz.querySelector(rolavel) : null;
-    if (nova && nova.getAttribute('aria-labelledby') === painel && nova.dataset?.pergunta === pergunta) nova.scrollTop = rolagem;
-    devolverFoco(foco, nova);
+    rolaveis.forEach((sel, i) => {
+      const velha = listas[i];
+      const nova = velha && raiz.querySelector(sel);
+      // spec 038: a rolagem é a do painel; o de outra aba (outro `aria-labelledby`) abre no topo.
+      // Sem abas, os dois são nulos: a rolagem fica. Spec 039: a da pergunta do recolhido é a da
+      // pergunta; outra abre no topo
+      if (nova && nova.getAttribute('aria-labelledby') === velha.getAttribute('aria-labelledby') && nova.dataset?.pergunta === velha.dataset?.pergunta) nova.scrollTop = rolagens[i];
+    });
+    devolverFoco(foco);
   }
 
   function aplicar() {

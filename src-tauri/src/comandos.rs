@@ -930,7 +930,8 @@ pub fn dock_etapa(app: AppHandle, estado: State<'_, Estado>, expandido: bool) ->
     Ok(janelas::mudar_etapa(&app, &cfg))
 }
 
-/// A aba de espaço do dock expandido (spec 038, US 038.1): o id do espaço, ou nulo para "Todos".
+/// A aba de espaço do dock, a mesma no expandido (spec 038, US 038.1) e no menu do recolhido (spec
+/// 040): o id do espaço, ou nulo para "Todos".
 /// É só do dock: a da janela principal (`espaco_aba`) fica. Pelo `agir`, o estado novo vai às duas
 /// janelas, e a principal não fica com uma aba do dock velha.
 #[tauri::command(rename_all = "snake_case")]

@@ -986,7 +986,8 @@ export function lembretesDeFora(snap, comSituacao = false, agora = snap.agora) {
 
 /**
  * Todos os timers do dock recolhido, na ordem dele: os que rodam (`rodandoNaOrdem`), depois os
- * pausados, depois os lembretes. O recolhido mostra os primeiros até o `maxDoDock`.
+ * pausados, depois os lembretes. O recolhido mostra os primeiros até o `maxDoDock`. Numa aba de
+ * espaço, o `snap` do dock já vem só com os timers dela (o `snapDoRecolhido`, spec 040).
  */
 function naOrdemDoDock(snap, agora, comSituacao) {
   const todos = snap.grupos.flatMap((g) => g.timers);
@@ -1077,7 +1078,7 @@ export function dicaDoLembrete(t, comEncerrar = true) {
 }
 
 /** O tempo do lembrete no dock recolhido (Ajustes → "Esperando você"; 30 min sem config). */
-const esperaDoDock = (snap) => snap.config?.espera_dock_min ?? 30;
+export const esperaDoDock = (snap) => snap.config?.espera_dock_min ?? 30;
 
 /**
  * Os timers que rodam, na ordem do dock recolhido: o que começou antes vem antes (empate pelo id).
