@@ -32,6 +32,8 @@ import {
 } from './componentes.js';
 import { ligarRenomear, depoisDoClique } from './renomear.js';
 import { arquivarTimer, arquivarGrupo, apagarTimer, apagarGrupo, usarAbrirArquivados, usarEsquecerGrupo } from './arquivados.js';
+import { ligarArrastar, listaDoTimer, listaDoGrupo, mesmaLista, comandoDaOrdem, umPasso, passoDaTecla, criarOrdemPendente } from './arrastar.js';
+import { porUso, criarOrdemPorUso, mesmaOrdemDosTimers, ninguemMexendo, aoFicarLivre } from './ordem-uso.js';
 import { secaoLinhaDoPainel, visaoLinha, CHAVE_LINHA } from './linha.js';
 import {
   abaAtual,
@@ -212,6 +214,8 @@ async function trocarVisao(v) {
   // a dica à vista fecha ao trocar de tela (sem contar como vista: volta depois)
   fecharDicaAVista();
   visao = v;
+  // spec 040: em "Usados por último", a ordem nova entra ao trocar de tela
+  if (snap) snap = ordemPorUso.refazer(snap);
   mostrarVisao(true);
   desenhar();
   if (snap && snap.config.visao !== v) {
@@ -225,6 +229,8 @@ async function trocarVisao(v) {
 const todosTimers = () => (snap ? snap.grupos.flatMap((g) => g.timers) : []);
 const grupoDe = (timer) => snap.grupos.find((g) => g.timers.includes(timer)) ?? null;
 const lerSnap = () => snap;
+/** "Usados por último" (spec 040): a ordem dos timers na tela, parada enquanto alguém mexe na janela. */
+const ordemPorUso = criarOrdemPorUso(() => ninguemMexendo(document));
 // a régua conta as horas desde a meia-noite, mesmo com o corte do dia depois dela
 const meiaNoite = () => snap.dia_inicio - snap.config.corte_min * 60_000;
 
@@ -299,6 +305,88 @@ function preservando(fn) {
   for (const el of document.querySelectorAll('.corpo [data-rolagem]')) el.scrollTop = rolagem[el.dataset.rolagem] ?? 0;
   if (chave && !document.contains(ativo)) focarPelaChave(chave);
   campoDeRenomear();
+}
+
+// ---- a ordem dos timers e dos grupos (spec 040, US 040.3) ----
+
+const ordemPendente = criarOrdemPendente();
+
+/**
+ * Põe a `lista` na ordem de `ids`: na tela na hora e, com `gravar()` (uma promessa; nula: o núcleo
+ * recusou, e o `agir` já avisou), no banco. Recusada, a tela volta à de antes. Devolve o de `gravar`.
+ */
+async function comAOrdemNaTela(lista, ids, gravar) {
+  const [meu, novo] = ordemPendente.comecar(snap, lista, ids);
+  snap = novo;
+  desenhar();
+  const r = await gravar();
+  const fica = ordemPendente.acabou(meu, r !== null, snap);
+  if (fica !== snap) {
+    snap = fica;
+    desenhar();
+  }
+  return r;
+}
+
+const gravarOrdem = (lista, ids) => comAOrdemNaTela(lista, ids, () => agir(...comandoDaOrdem(lista, ids)));
+
+const arrastar = ligarArrastar({
+  lista: $('#grupos'),
+  lerSnap,
+  aoSoltar(lista, id, ids) {
+    // em outro grupo do espaço (G1): o timer muda de grupo, no lugar do traço, com o "Desfazer"
+    if (lista.tipo === 'timer' && !mesmaLista(lista, listaDoTimer(snap, id))) moverTimer(todosTimers().find((t) => t.id === id), lista.grupoId, lista.espacoId, ids);
+    else gravarOrdem(lista, ids);
+  },
+  aoAcabar() {
+    // as faixas do topo também esperaram: elas empurram a lista
+    mostrarFaixaHooks();
+    mostrarFaixaWsl();
+    desenhar();
+  },
+});
+
+/** "Subir" e "Descer" (o ⋯, Alt+↑ e Alt+↓): um lugar, com o anúncio do lugar novo. */
+async function moverUm(tipo, id, passo) {
+  if (tipo === 'timer' && porUso(snap)) return;
+  const listaDeAgora = () => (tipo === 'timer' ? listaDoTimer(snap, id) : listaDoGrupo(snap, id));
+  const lista = listaDeAgora();
+  const ids = lista && umPasso(lista.ids, id, passo);
+  if (!ids) return;
+  const nome = (tipo === 'timer' ? todosTimers() : snap.grupos).find((x) => x.id === id)?.nome ?? '';
+  const dizer = (v) => {
+    if (v?.includes(id)) $('#anuncio').textContent = TEXTOS.lugarNaLista(nome, v.indexOf(id) + 1, v.length);
+  };
+  const gravacao = gravarOrdem(lista, ids);
+  dizer(ids);
+  // a linha (ou o cabeçalho) que andou não some atrás da borda da lista
+  const sel = tipo === 'timer' ? `#grupos .kl[data-timer="${id}"]` : `#grupos .ge[data-grupo="${id}"]`;
+  document.querySelector(sel)?.scrollIntoView({ block: 'nearest' });
+  // recusada, o leitor de tela ouve o lugar que ficou
+  if ((await gravacao) === null) dizer(listaDeAgora()?.ids);
+}
+
+/** O lugar na lista, para o ⋯ (só no Painel; o do timer, só em "A minha"): `{ i, n }`, ou nulo. */
+function lugarNoPainel(lista, id) {
+  return visao === 'painel' && lista && !(lista.tipo === 'timer' && porUso(snap)) ? { i: lista.ids.indexOf(id), n: lista.ids.length } : null;
+}
+
+/** O ⋯ → "Subir" ou "Descer": o foco volta ao ⋯, para mover mais uma vez. */
+function moverPeloMenu(tipo, id, qual) {
+  moverUm(tipo, id, qual === 'subir' ? -1 : 1);
+  document.querySelector(`#grupos [data-acao="menu-${tipo}"][data-${tipo}="${id}"]`)?.focus({ preventScroll: true });
+}
+
+/** Alt+↑ e Alt+↓ numa linha ou num cabeçalho de grupo do Painel; diz se a tecla foi usada. */
+function teclaDaOrdem(ev) {
+  const passo = passoDaTecla(ev);
+  if (!passo || !snap || arrastar.ativo()) return false;
+  const linha = ev.target.closest?.('#grupos .kl[data-timer]');
+  const grupo = linha ? null : ev.target.closest?.('#grupos .gh')?.querySelector('.ge');
+  if ((!linha && !grupo) || (linha && porUso(snap))) return false;
+  ev.preventDefault();
+  moverUm(linha ? 'timer' : 'grupo', Number(linha ? linha.dataset.timer : grupo.dataset.grupo), passo);
+  return true;
 }
 
 // ---- renomear o grupo no lugar (rodada 24) ----
@@ -458,6 +546,12 @@ const espera = criarEspera({ desenhar });
 
 function desenhar() {
   if (!snap || !visao) return;
+  // spec 040: nada se redesenha (nem a faixa da pergunta, que empurraria a lista) debaixo do que está
+  // sendo arrastado, por mais que dure; ao soltar, sim
+  if (arrastar.ativo()) {
+    if (visao === 'painel') return;
+    arrastar.cancelar();
+  }
   desenharPerguntas();
   desenharAgora();
   if (visao === 'ajustes') {
@@ -537,7 +631,9 @@ function desenharTopoDaAba() {
 /** A aba escolhida (pelo clique ou pelas setas) fica na config; o desenho segue na hora. */
 async function escolherAba(id) {
   if (!snap || id === abaDaTela()) return;
+  arrastar.cancelar();
   snap.config = { ...snap.config, espaco_aba: id };
+  snap = ordemPorUso.refazer(snap);
   desenhar();
   await agir('salvar_config', { config: snap.config });
 }
@@ -607,8 +703,8 @@ function andar() {
   if (!snap) return;
   const agora = Date.now();
   const minuto = Math.floor(agora / 60_000);
-  // com o mouse apertado, a volta do minuto fica para o segundo seguinte (D51)
-  if (minuto !== minutoDesenhado && !espera.apertado()) {
+  // com o mouse apertado (ou arrastando, spec 040), a volta do minuto fica para o segundo seguinte (D51)
+  if (minuto !== minutoDesenhado && !espera.apertado() && !arrastar.ativo()) {
     minutoDesenhado = minuto;
     desenharMinuto(agora);
   }
@@ -704,7 +800,9 @@ function selecionar(id) {
 
 async function aoClicar(ev) {
   if (ev.target.closest('.dlg-fundo, .faixa')) return;
-  const alvo = ev.target.closest('[data-acao], .corpo [data-timer][tabindex]');
+  // a alça de um grupo cobre a beirada do botão que o abre e fecha: o clique nela é o dele
+  const daAlca = ev.target.closest('.alca[data-alca="grupo"]')?.parentElement.querySelector('[data-acao="dobrar"]');
+  const alvo = daAlca ?? ev.target.closest('[data-acao], .corpo [data-timer][tabindex]');
   if (!alvo || !snap) return;
   const acao = alvo.dataset.acao;
   const id = Number(alvo.dataset.timer);
@@ -943,6 +1041,7 @@ function mostrarFaixaHooks(...estado) {
   const el = $('#faixa-hooks');
   if (!el) return;
   if (estado.length) estadoHooks = estado[0];
+  if (arrastar.ativo()) return;
   const f = faixaDosHooks(estadoHooks, Boolean(snap) && !semTimers(snap), claudeEncontrado);
   if (f) {
     el.querySelector('span').textContent = f.texto;
@@ -993,7 +1092,7 @@ let faixaWslEscondida = '';
 
 function mostrarFaixaWsl() {
   const el = $('#faixa-wsl');
-  if (!el) return;
+  if (!el || arrastar.ativo()) return;
   const f = faixaDoWsl(snap?.wsl_sem_hooks);
   if (f) {
     el.querySelector('span').textContent = f.texto;
@@ -1095,9 +1194,10 @@ function alternarMenuZerar(botao, timer, itens) {
 function alternarMenuGrupo(botao, grupoId) {
   const g = snap?.grupos.find((x) => x.id === grupoId);
   if (!g) return;
-  abrirMenu(botao, htmlDoMenuGrupo(snap, g), 'esquerda', (b) => {
+  abrirMenu(botao, htmlDoMenuGrupo(snap, g, lugarNoPainel(listaDoGrupo(snap, grupoId), grupoId)), 'esquerda', (b) => {
     if (b.dataset.mg === 'renomear') renomearGrupo(grupoId);
     else if (b.dataset.mg === 'editar') editarGrupo(snap, grupoId);
+    else if (b.dataset.mg === 'subir' || b.dataset.mg === 'descer') moverPeloMenu('grupo', grupoId, b.dataset.mg);
     else if (b.dataset.mg === 'arquivar') pegarErro(arquivarGrupo(snap, grupoId));
     else if (b.dataset.mg === 'apagar') pegarErro(apagarGrupo(g));
     else if (b.dataset.mg === 'mover') {
@@ -1124,8 +1224,9 @@ usarEsquecerGrupo((id) => {
 function alternarMenuTimer(botao, timerId) {
   const t = todosTimers().find((x) => x.id === timerId);
   if (!t) return;
-  abrirMenu(botao, htmlDoMenuTimer(t), 'esquerda', (b) => {
+  abrirMenu(botao, htmlDoMenuTimer(t, lugarNoPainel(listaDoTimer(snap, timerId), timerId)), 'esquerda', (b) => {
     if (b.dataset.mt === 'editar') editarTimer(snap, timerId);
+    else if (b.dataset.mt === 'subir' || b.dataset.mt === 'descer') moverPeloMenu('timer', timerId, b.dataset.mt);
     else if (b.dataset.mt === 'arquivar') pegarErro(arquivarTimer(snap, timerId));
     else if (b.dataset.mt === 'apagar') pegarErro(apagarTimer(snap, t));
     else if (b.dataset.mt === 'mover') {
@@ -1144,8 +1245,10 @@ async function moverGrupo(g, espacoId) {
   if (m) faixa(textoDoMovido(snap, g.nome, { espacoId, espacoAntes: m.espaco_id }), TEXTOS.desfazer, () => chamar('desfazer_mover', { movido: m }), DESFAZER_MOVER_MS);
 }
 
-async function moverTimer(t, grupoId, espacoId) {
-  const m = await agir('mover_timer', { timer_id: t.id, grupo_id: grupoId, espaco_id: espacoId });
+/** `ids` (solto pelo arrastar, spec 040): a ordem do grupo novo, com o timer no lugar; sem ela, no topo. */
+async function moverTimer(t, grupoId, espacoId, ids = null) {
+  const mover = () => agir('mover_timer', { timer_id: t.id, grupo_id: grupoId, espaco_id: espacoId, ids });
+  const m = await (ids ? comAOrdemNaTela({ tipo: 'timer', grupoId, espacoId, ids }, ids, mover) : mover());
   if (!m) return;
   const destino = grupoId === null ? espacoId : (snap.grupos.find((g) => g.id === grupoId)?.espaco_id ?? espacoId);
   faixa(
@@ -1533,6 +1636,7 @@ function aoTeclar(ev) {
       return;
     }
   }
+  if (teclaDaOrdem(ev)) return;
   // ↓ ou ↑ no botão das telas fechado abre o menu na primeira ou na última opção (revisão da rodada 22)
   if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target.matches?.('#bt-telas') && ev.target.getAttribute('aria-expanded') !== 'true') {
     ev.preventDefault();
@@ -1656,8 +1760,17 @@ async function remontarAjustesNoIdioma() {
   if (noIdioma) el.querySelector('input[name="idioma"]:checked')?.focus({ preventScroll: true });
 }
 
+/** Ninguém mais mexe na janela: em "Usados por último", a ordem se refaz (spec 040, US 040.4). */
+aoFicarLivre(() => {
+  if (!porUso(snap)) return;
+  const novo = ordemPorUso.refazer(snap);
+  const igual = mesmaOrdemDosTimers(snap, novo);
+  snap = novo;
+  if (!igual) espera.pedir();
+});
+
 aoMudar((s) => {
-  snap = s;
+  snap = ordemPendente.aplicar(ordemPorUso.aplicar(s));
   seguirIdioma(s);
   usarAtividades(s.atividades);
   usarCorte(s.config?.corte_min);

@@ -3,6 +3,20 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.4] - 2026-12-25
+
+### Added
+- Put your timers and groups in the order you want. On the Dashboard, a handle shows up on the left
+  when you point at a timer or a group: drag it, and a line shows where it will land.
+- Drop a timer on another group of the same space to move it there, with "Undo".
+- Without the mouse: "Move up" and "Move down" in the ⋯ menu, or Alt+↑ and Alt+↓ on the selected
+  timer or group.
+- Settings → Dashboard → "Timer order": "Mine", or "Last used", which puts the timer you used
+  last at the top of each group. Your own order is kept for when you switch back.
+
+### Changed
+- A new timer or group goes to the top of the list, and so does one you move to another group or space.
+
 ## [0.7.3] - 2026-12-25
 
 ### Fixed

@@ -226,7 +226,7 @@ test('spec 016 (24/12): a linha "agora" também na janela principal, no vão da 
   assert.match(f, /if \(el\.dataset\.html === html\) return;/);
   assert.match(f, /el\.hidden = !html;/);
   assert.match(f, /if \(tinhaFoco\) \(el\.querySelector\('button'\) \?\? \$\('#bt-telas'\)\)/);
-  assert.match(p, /function desenhar\(\) \{\n  if \(!snap \|\| !visao\) return;\n  desenharPerguntas\(\);\n  desenharAgora\(\);/);
+  assert.match(p, /function desenhar\(\) \{\n  if \(!snap \|\| !visao\) return;\n[^]{0,420}?\n  desenharPerguntas\(\);\n  desenharAgora\(\);/);
   // o "Ligar" abre a lista aqui mesmo
   assert.match(p, /case 'ligar-programa':[\s\S]{0,120}ligarProgramaATimer\(lerSnap, programaDoBotao\(alvo\.dataset\)/);
   // sem lugar, o nome corta; o "não conta", o "Ligar" e o total ficam

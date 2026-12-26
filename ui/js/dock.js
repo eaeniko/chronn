@@ -30,6 +30,7 @@
 // Duplo clique em qualquer etapa abre o app.
 // Posição, tamanho e etapa ficam no núcleo (dock_guardar / dock_etapa).
 import { chamar, aoMudar } from './api.js';
+import { porUso, criarOrdemPorUso, mesmaOrdemDosTimers, ninguemMexendo, aoFicarLivre } from './ordem-uso.js';
 import { relogioDoRecolhido, relogio, usarTotal, timersParaDock, textoDosDeFora, dicaDoLembrete, recolherAoPerderFoco, trocarTexto, etiquetaComposta, esperaVoce, REUNIAO, avisoDaLeituraApp, avisosDosHooks, avisoDaContagem, tamanhoDoDock, formaDoDock, mostraDoDock, siglasDoDock, sinalDoDock } from './formato.js';
 import {
   esc,
@@ -100,6 +101,8 @@ const escuroDoWindows = window.matchMedia('(prefers-color-scheme: dark)');
 
 let snap = null;
 let expandido = null;
+/** "Usados por último" (spec 040): a ordem do expandido, parada enquanto alguém mexe nele. */
+const ordemPorUso = criarOrdemPorUso(() => !expandido || ninguemMexendo(document));
 let lado = { direita: true, embaixo: false };
 /** A alça do canto foi apertada e o redimensionamento ainda não acabou. */
 let redimensionando = false;
@@ -811,6 +814,7 @@ function guardar() {
 async function mudarEtapa(exp) {
   if (exp === expandido) return;
   expandido = exp;
+  if (snap) snap = ordemPorUso.refazer(snap);
   menuEspaco = false;
   medidaEnviada = '';
   desenhar();
@@ -842,6 +846,7 @@ const escolherTimer = (pedido) => agir('pedir_ligar_sessao', { pedido });
 async function escolherAba(id) {
   if (!snap || id === abaDoDock(snap)) return;
   snap.config = { ...snap.config, dock_aba: id };
+  snap = ordemPorUso.refazer(snap);
   desenhar();
   await agir('dock_aba', { espaco_id: id });
 }
@@ -1049,8 +1054,17 @@ function lerIdiomaGuardado() {
 definirIdioma(idiomaInicial(lerIdiomaGuardado(), navigator.language));
 aplicarTextos(document);
 
+/** Ninguém mais mexe no dock: em "Usados por último", a ordem se refaz (spec 040, US 040.4). */
+aoFicarLivre(() => {
+  if (!porUso(snap)) return;
+  const novo = ordemPorUso.refazer(snap);
+  const igual = mesmaOrdemDosTimers(snap, novo);
+  snap = novo;
+  if (!igual) desenhar();
+});
+
 aoMudar((s) => {
-  snap = s;
+  snap = ordemPorUso.aplicar(s);
   esquecerEscolhas((s.perguntas ?? []).map((p) => p.id));
   // o idioma do estado (rodada 23): trocado, o dock se redesenha nele logo abaixo
   const idioma = idiomaDoEstado(s, navigator.language);

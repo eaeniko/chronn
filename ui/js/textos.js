@@ -68,6 +68,14 @@ const PT = {
   linhaVazia: 'Nada contado hoje. O tempo aparece aqui quando um timer roda.',
   mostrarLinhaNoPainel: 'Mostrar a linha do tempo no Painel',
   mostrarLinhaNoPainelDica: 'A linha de hoje, por timer, no fim do Painel. A tela “Linha do tempo” fica como está.',
+  // "Ordem dos timers" (spec 040, US 040.4)
+  ordemTimersRotulo: 'Ordem dos timers',
+  ordemTimersOps: [
+    ['minha', 'A minha'],
+    ['uso', 'Usados por último'],
+  ],
+  ordemTimersDica: 'A minha: arraste os timers no Painel para pôr na ordem que quiser.',
+  ordemTimersDicaUso: 'Usados por último: em cada grupo, o que você usou por último vem primeiro. Os grupos ficam na sua ordem.',
   totalTopoRotulo: 'Total do dia',
   totalTopoOpcoes: [
     ['os_dois', 'Os dois'],
@@ -92,6 +100,12 @@ const PT = {
   renomearGrupoRotulo: (nome) => `Novo nome para ${nome}`,
   moverParaOutroEspaco: 'Mover para outro espaço…',
   moverPara: 'Mover para…',
+  // ---- a ordem dos timers e dos grupos (spec 040) ----
+  arrastarOrdem: 'Arraste para mudar a ordem (no teclado, Alt+↑ e Alt+↓)',
+  /** Na etiqueta que segue o mouse, em cima de outro espaço; `item`: o item do ⋯ que faz isso. */
+  arrastarOutroEspaco: (item) => `Outro espaço: use ⋯ → ${item}`,
+  /** O que o leitor de tela ouve depois de mover: "Relatório: 1 de 3". */
+  lugarNaLista: (nome, i, n) => `${nome}: ${i} de ${n}`,
   ondeEsta: 'aqui',
   /** O aviso depois de mover, com o Desfazer: o espaço só quando ele mudou. */
   movido: (nome, destino, espaco) =>
@@ -1199,6 +1213,13 @@ const EN = {
   linhaVazia: 'Nothing counted today. Time shows up here when a timer runs.',
   mostrarLinhaNoPainel: 'Show the timeline on the Dashboard',
   mostrarLinhaNoPainelDica: 'Today’s timeline, per timer, at the end of the Dashboard. The “Timeline” screen stays as it is.',
+  ordemTimersRotulo: 'Timer order',
+  ordemTimersOps: [
+    ['minha', 'Mine'],
+    ['uso', 'Last used'],
+  ],
+  ordemTimersDica: 'Mine: drag the timers on the Dashboard to put them in any order.',
+  ordemTimersDicaUso: 'Last used: in each group, the timer you used last comes first. The groups stay in your order.',
   totalTopoRotulo: 'Day total',
   totalTopoOpcoes: [
     ['os_dois', 'Both'],
@@ -1223,6 +1244,9 @@ const EN = {
   renomearGrupoRotulo: (nome) => `New name for ${nome}`,
   moverParaOutroEspaco: 'Move to another space…',
   moverPara: 'Move to…',
+  arrastarOrdem: 'Drag to change the order (Alt+↑ and Alt+↓ on the keyboard)',
+  arrastarOutroEspaco: (item) => `Another space: use ⋯ → ${item}`,
+  lugarNaLista: (nome, i, n) => `${nome}: ${i} of ${n}`,
   ondeEsta: 'here',
   movido: (nome, destino, espaco) =>
     espaco

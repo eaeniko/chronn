@@ -319,10 +319,10 @@ function tratadores(aba) {
     trecho('let travaAte = 0;', 'const todosTimers =') +
     trecho('const ITENS_DO_MENU =', '// ---- avisos fora do dock') +
     trecho('async function escolherAba(', '// ---- início ----');
-  const dep = { snap, raiz, REUNIAO, abaDoDock, espacoDoBotao, itemVizinho, agir: async (c, a) => feitos.push([c, a]), recolherAoPerderFoco };
+  const dep = { raiz, ordemPorUso: { refazer: (s) => s }, REUNIAO, abaDoDock, espacoDoBotao, itemVizinho, agir: async (c, a) => feitos.push([c, a]), recolherAoPerderFoco };
   // eslint-disable-next-line no-new-func
-  const f = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep; let redimensionando = false; const expandido = false; const mudarEtapa = () => {};
-    const desenhar = () => levarFoco();\n${codigo}\nreturn { aoClicar, aoClicarDuas, aoApertar, aoMudarFoco, teclaNoMenuDoEspaco, aberto: () => menuEspaco };`)(dep);
+  const f = new Function('dep', `const { ${Object.keys(dep).join(', ')} } = dep; let snap = dep.snap; let redimensionando = false; const expandido = false; const mudarEtapa = () => {};
+    const desenhar = () => levarFoco();\n${codigo}\nreturn { aoClicar, aoClicarDuas, aoApertar, aoMudarFoco, teclaNoMenuDoEspaco, aberto: () => menuEspaco };`)({ ...dep, snap });
   const tecla = (key, target, repeat = false) => {
     const ev = { key, target, repeat, evitado: false, preventDefault: () => (ev.evitado = true) };
     f.teclaNoMenuDoEspaco(ev);

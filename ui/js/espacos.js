@@ -3,6 +3,7 @@
 // não arquivados, o Painel, os Cartões e a Linha do tempo ganham as abas "Todos · <espaço> · …";
 // com um só, a tela fica como antes. Também o "+ Novo" global (Timer, Grupo, Espaço) e o que vem
 // pré-escolhido nele. Sem DOM: testado com node --test.
+import { porUso } from './ordem-uso.js';
 import { esc, cor, varsDaCor, esperaAppAtual, grupoNaLista, chaveGrupo, semTimerNenhum } from './componentes.js';
 import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce, esperaDoDock } from './formato.js';
 import { TEXTOS } from './textos.js';
@@ -41,7 +42,7 @@ export function abaDoDock(snap) {
 }
 
 /** O espaço de um grupo do snapshot (os de antes da rodada 20 não têm: o primeiro). */
-const espacoDoGrupo = (g) => g.espaco_id ?? ESPACO_PRIMEIRO;
+export const espacoDoGrupo = (g) => g.espaco_id ?? ESPACO_PRIMEIRO;
 
 /** Os grupos da aba (nulo: todos), na ordem do snapshot (por espaço). */
 export const gruposDaAba = (snap, aba) => (aba === null ? snap.grupos : snap.grupos.filter((g) => espacoDoGrupo(g) === aba));
@@ -350,16 +351,21 @@ export function secoesDaAba(snap, aba, desenharGrupo, agora) {
  * quadradinho do seu espaço; dois "Sem grupo" de espaços diferentes à vista se chamam como no Foco
  * ("Sem grupo · Pessoal", o `nomeDoGrupo`). `fechados`: as chaves dos grupos fechados;
  * `selecionado`: o id do timer aberto no painel. Sem grupos na aba, o bloco "Nenhum timer ainda"
- * (numa aba de espaço, com o nome dele; D37).
+ * (numa aba de espaço, com o nome dele; D37). Spec 040: um grupo leva a alça de arrastar com outro no
+ * mesmo espaço (o "Sem grupo" é sempre o último, e não se arrasta); um timer, com outro no grupo ou outro
+ * grupo no espaço, para onde ir. Em "Usados por último", os timers não se arrastam.
  */
 export function listaDoPainel(snap, aba, agora, fechados, selecionado) {
   const grupos = gruposDaAba(snap, aba);
   if (!grupos.length) return semTimerNenhum(aba === null ? null : espacoPorId(snap, aba));
   const comQuadradinho = aba === null && comAbas(snap);
+  const comNome = (g) => g.id !== null && g.id !== undefined;
   return grupos
-    .map((g) =>
-      grupoNaLista({ ...g, nome: nomeDoGrupo(snap, g, aba) }, agora, !fechados.has(chaveGrupo(g)), selecionado, comQuadradinho ? espacoPorId(snap, espacoDoGrupo(g)) : null),
-    )
+    .map((g) => {
+      const vizinhos = grupos.filter((x) => x !== g && espacoDoGrupo(x) === espacoDoGrupo(g));
+      const alcas = { timers: !porUso(snap) && (g.timers.length > 1 || vizinhos.length > 0), grupo: comNome(g) && vizinhos.some(comNome) };
+      return grupoNaLista({ ...g, nome: nomeDoGrupo(snap, g, aba) }, agora, !fechados.has(chaveGrupo(g)), selecionado, comQuadradinho ? espacoPorId(snap, espacoDoGrupo(g)) : null, alcas);
+    })
     .join('');
 }
 
@@ -460,13 +466,27 @@ export function textoAoApagar(snap, e) {
 export const espacosParaMover = (snap, g) => espacosAtivos(snap).filter((e) => e.id !== espacoDoGrupo(g));
 
 /**
- * O menu ⋯ do cabeçalho de um grupo: Renomear (o primeiro, rodada 24), Editar, "Mover para outro
- * espaço…" (só com 2 ou mais espaços) e Arquivar.
+ * "Subir" e "Descer" (spec 040), com a tecla de cada um ao lado: só com dois ou mais na lista, e apagados
+ * na ponta. `lugar`: `{ i, n }`.
  */
-export function itensDoMenuGrupo(snap, g) {
+const itensDaOrdem = (lugar) =>
+  lugar && lugar.n > 1
+    ? [
+        { id: 'subir', rotulo: TEXTOS.subir, tecla: 'Alt+↑', apagado: lugar.i <= 0 },
+        { id: 'descer', rotulo: TEXTOS.descer, tecla: 'Alt+↓', apagado: lugar.i >= lugar.n - 1 },
+      ]
+    : [];
+
+/**
+ * O menu ⋯ do cabeçalho de um grupo: Renomear (o primeiro, rodada 24), Editar, "Mover para outro
+ * espaço…" (só com 2 ou mais espaços) e Arquivar. `lugar` (`{ i, n }`, no Painel; spec 040): com "Subir" e
+ * "Descer".
+ */
+export function itensDoMenuGrupo(snap, g, lugar = null) {
   const v = [
     { id: 'renomear', rotulo: TEXTOS.renomear },
     { id: 'editar', rotulo: TEXTOS.editar },
+    ...itensDaOrdem(lugar),
   ];
   if (comAbas(snap) && espacosParaMover(snap, g).length) v.push({ id: 'mover', rotulo: TEXTOS.moverParaOutroEspaco });
   v.push({ id: 'arquivar', rotulo: TEXTOS.arquivar });
@@ -475,12 +495,15 @@ export function itensDoMenuGrupo(snap, g) {
   return v;
 }
 
-const botaoDeMenu = (attrs, rotulo, desabilitado = false) =>
-  `<button type="button" role="menuitem" ${attrs}${desabilitado ? ' disabled' : ''}>${esc(rotulo)}</button>`;
+/** `tecla` (spec 040): o atalho, à direita do rótulo; o leitor de tela o ouve pelo aria-keyshortcuts. */
+const botaoDeMenu = (attrs, rotulo, desabilitado = false, tecla = '') =>
+  `<button type="button" role="menuitem" ${attrs}${desabilitado ? ' disabled' : ''}${
+    tecla ? ` aria-keyshortcuts="${tecla.replace('↑', 'ArrowUp').replace('↓', 'ArrowDown')}"` : ''
+  }>${esc(rotulo)}${tecla ? `<kbd aria-hidden="true">${tecla}</kbd>` : ''}</button>`;
 
-export const htmlDoMenuGrupo = (snap, g) =>
-  `<div class="menu-ajuda menu-grupo" role="menu" aria-label="${esc(g.nome)}">${itensDoMenuGrupo(snap, g)
-    .map((it) => botaoDeMenu(`data-mg="${it.id}" data-grupo="${g.id}"`, it.rotulo))
+export const htmlDoMenuGrupo = (snap, g, lugar = null) =>
+  `<div class="menu-ajuda menu-grupo" role="menu" aria-label="${esc(g.nome)}">${itensDoMenuGrupo(snap, g, lugar)
+    .map((it) => botaoDeMenu(`data-mg="${it.id}" data-grupo="${g.id}"`, it.rotulo, it.apagado, it.tecla))
     .join('')}</div>`;
 
 /** O segundo passo do "Mover para outro espaço…": os outros espaços, na ordem. */
@@ -500,10 +523,13 @@ export const ITENS_DO_MENU_TIMER = [
   { id: 'apagar', get rotulo() { return TEXTOS.apagarReticencias; } },
 ];
 
-export const htmlDoMenuTimer = (t) =>
-  `<div class="menu-ajuda menu-timer" role="menu" aria-label="${esc(t.nome)}">${ITENS_DO_MENU_TIMER.map((it) =>
-    botaoDeMenu(`data-mt="${it.id}" data-timer="${t.id}"`, it.rotulo),
-  ).join('')}</div>`;
+/** O menu ⋯ de um timer; `lugar` (`{ i, n }`, no Painel; spec 040): com "Subir" e "Descer" depois do "Mover para…". */
+export function htmlDoMenuTimer(t, lugar = null) {
+  const itens = ITENS_DO_MENU_TIMER.flatMap((it) => (it.id === 'mover' ? [it, ...itensDaOrdem(lugar)] : [it]));
+  return `<div class="menu-ajuda menu-timer" role="menu" aria-label="${esc(t.nome)}">${itens
+    .map((it) => botaoDeMenu(`data-mt="${it.id}" data-timer="${t.id}"`, it.rotulo, it.apagado, it.tecla))
+    .join('')}</div>`;
+}
 
 /**
  * Para onde o timer pode ir ("Mover para…"): por espaço (com 2 ou mais), os grupos e o "Sem
@@ -601,7 +627,7 @@ export const htmlDoMenuNovo = () =>
   ).join('')}</div>`;
 
 /** Um elemento que recebe texto (onde a tecla N é uma letra, não o atalho). */
-const editavel = (el) =>
+export const editavel = (el) =>
   Boolean(el) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable === true);
 
 /**

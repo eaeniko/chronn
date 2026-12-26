@@ -59,7 +59,7 @@ const DO_MOCKUP = [
   'setaDir', 'voltar', 'pontos', 'x', 'lista', 'grade', 'foco', 'linha', 'laptop', 'livro', 'pasta', 'link', 'sol', 'lua', 'relogio',
 ];
 /** Os que o mockup não tem, no mesmo traço: o recolher, o lançar e o baixar do cabeçalho, a etiqueta das atividades, o abrir o app e o subir. */
-const EXTRAS = ['recolher', 'lancar', 'baixar', 'etiqueta', 'abrir', 'setaCima'];
+const EXTRAS = ['recolher', 'lancar', 'baixar', 'etiqueta', 'abrir', 'alca', 'setaCima'];
 /** Do mockup, mas redesenhados (revisão da parte C, M4): a engrenagem dele lia como o `sol`. */
 const REDESENHADOS = ['engrenagem'];
 

@@ -149,7 +149,7 @@ test('rodada 21 §1: o aviso de mover, com o Desfazer por 10 s', () => {
   const p = fonte('painel.js');
   assert.match(p, /const DESFAZER_MOVER_MS = 10_000;/);
   assert.match(p, /agir\('mover_grupo', \{ grupo_id: g\.id, espaco_id: espacoId \}\)/);
-  assert.match(p, /agir\('mover_timer', \{ timer_id: t\.id, grupo_id: grupoId, espaco_id: espacoId \}\)/);
+  assert.match(p, /agir\('mover_timer', \{ timer_id: t\.id, grupo_id: grupoId, espaco_id: espacoId, ids \}\)/);
   assert.equal((p.match(/chamar\('desfazer_mover', \{ movido: m \}\)/g) ?? []).length, 2);
 });
 

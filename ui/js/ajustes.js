@@ -754,7 +754,12 @@ export const htmlIdioma = (escolha, efetivo = null, sistema = globalThis.navigat
 
 /** Ajustes → Painel (rodada 21): mostrar a linha do tempo no Painel (ligado por padrão). */
 export const htmlPainel = (c) =>
-  caixa('painel_linha', TEXTOS.mostrarLinhaNoPainel, TEXTOS.mostrarLinhaNoPainelDica, c?.painel_linha !== false) + campoTotalTopo(c?.total_topo);
+  caixa('painel_linha', TEXTOS.mostrarLinhaNoPainel, TEXTOS.mostrarLinhaNoPainelDica, c?.painel_linha !== false) + campoTotalTopo(c?.total_topo) + campoOrdemTimers(c?.ordem_timers);
+
+/** "Ordem dos timers" (`ordem_timers`, spec 040, US 040.4): a da pessoa (o padrão) ou por uso, em cada grupo. */
+export const campoOrdemTimers = (atual) => `<div class="campo"><span id="aj-ordem-timers">${TEXTOS.ordemTimersRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-ordem-timers">${TEXTOS.ordemTimersOps.map(([v, r]) => radio('ordem_timers', v, r, atual === 'uso' ? 'uso' : 'minha')).join('')}</div>
+<small>${TEXTOS.ordemTimersDica}</small><small>${TEXTOS.ordemTimersDicaUso}</small></div>`;
 
 /** "Total do dia" (spec 003): a soma, o tempo real ou os dois, no topo, nos espaços e nos grupos. */
 export const campoTotalTopo = (atual) => `<div class="campo"><span id="aj-total-topo">${TEXTOS.totalTopoRotulo}</span>
@@ -1549,7 +1554,7 @@ async function aoMudar(ev) {
     return salvarAtividade(a, nome === 'at_nome' ? { nome: v } : { cor: v });
   }
   // os valores são lidos agora, não quando a gravação sair da fila
-  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'dock_tamanho' || nome === 'dock_forma' || nome === 'dock_mostra' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo') {
+  if (nome === 'tema' || nome === 'idioma' || nome === 'dock_botoes' || nome === 'dock_espaco' || nome === 'dock_tamanho' || nome === 'dock_forma' || nome === 'dock_mostra' || nome === 'ao_fechar' || nome === 'ao_minimizar' || nome === 'conversa_nova' || nome === 'total_topo' || nome === 'ordem_timers') {
     const v = el.value;
     return salvar((c) => (c[nome] = v));
   }
@@ -1933,6 +1938,7 @@ export function atualizarAjustes(snap) {
     ['dock_modo', c.dock_modo ?? 'sempre'],
     ['conversa_nova', c.conversa_nova ?? 'confirmar'],
     ['total_topo', c.total_topo ?? 'os_dois'],
+    ['ordem_timers', c.ordem_timers === 'uso' ? 'uso' : 'minha'],
     ['espera_dock_min', c.espera_dock_min ?? 30],
     ['espera_app_min', c.espera_app_min ?? 0],
     ['pausado_dock_min', c.pausado_dock_min ?? 10],

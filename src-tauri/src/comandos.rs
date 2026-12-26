@@ -226,7 +226,9 @@ pub fn criar_grupo(app: AppHandle, estado: State<'_, Estado>, nome: String, cor:
         n.checar_espaco(espaco, true)?;
         let nome = nome_valido(&nome)?;
         n.checar_nome_de_grupo(nome, None)?;
-        n.banco.criar_grupo_em(nome, &cor, espaco).map_err(texto)?;
+        let id = n.banco.criar_grupo_em(nome, &cor, espaco).map_err(texto)?;
+        // spec 040: o novo entra no topo da lista
+        n.banco.grupo_no_topo(id).map_err(texto)?;
         Ok(vec![])
     })
 }
@@ -260,6 +262,8 @@ pub fn criar_timer(
             n.checar_espaco(espaco, true)?;
         }
         let id = n.banco.criar_timer_no(grupo_id, espaco, nome_valido(&nome)?, &cor, agora, fuso).map_err(texto)?;
+        // spec 040: o novo entra no topo da lista
+        n.banco.timer_no_topo(id).map_err(texto)?;
         // a sigla escrita (spec 039); sem ela, a tela usa as iniciais do nome
         if let Some(s) = nucleo::modelo::sigla_guardada(sigla.as_deref()) {
             n.banco.guardar_sigla(id, Some(&s)).map_err(texto)?;
@@ -319,6 +323,7 @@ pub fn mover_grupo(app: AppHandle, estado: State<'_, Estado>, grupo_id: i64, esp
 }
 
 /// "Mover para…" do timer: para um grupo (de qualquer espaço) ou para o "Sem grupo" de um espaço.
+/// `ids` (solto pelo arrastar, spec 040): a ordem da lista nova, com ele no lugar.
 #[tauri::command(rename_all = "snake_case")]
 pub fn mover_timer(
     app: AppHandle,
@@ -326,8 +331,9 @@ pub fn mover_timer(
     timer_id: i64,
     grupo_id: Option<i64>,
     espaco_id: i64,
+    ids: Option<Vec<i64>>,
 ) -> Result<Movido, String> {
-    let m = trava(&estado).mover_timer(timer_id, grupo_id, espaco_id)?;
+    let m = trava(&estado).mover_timer_para(timer_id, grupo_id, espaco_id, ids.as_deref())?;
     avisar(&app);
     Ok(m)
 }
@@ -337,6 +343,33 @@ pub fn mover_timer(
 pub fn desfazer_mover(app: AppHandle, estado: State<'_, Estado>, movido: Movido) -> Result<Snapshot, String> {
     agir(&app, &estado, |n, _| {
         n.desfazer_mover(&movido)?;
+        Ok(vec![])
+    })
+}
+
+// ---- a ordem escolhida pela pessoa (spec 040) ----
+
+/// Os timers de um grupo (ou do "Sem grupo" de um espaço) na ordem de `ids`: o arrastar no Painel, o
+/// "Subir" e o "Descer".
+#[tauri::command(rename_all = "snake_case")]
+pub fn ordenar_timers(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    grupo_id: Option<i64>,
+    espaco_id: i64,
+    ids: Vec<i64>,
+) -> Result<Snapshot, String> {
+    agir(&app, &estado, |n, _| {
+        n.ordenar_timers(grupo_id, espaco_id, &ids)?;
+        Ok(vec![])
+    })
+}
+
+/// Os grupos de um espaço na ordem de `ids`.
+#[tauri::command(rename_all = "snake_case")]
+pub fn ordenar_grupos(app: AppHandle, estado: State<'_, Estado>, espaco_id: i64, ids: Vec<i64>) -> Result<Snapshot, String> {
+    agir(&app, &estado, |n, _| {
+        n.ordenar_grupos(espaco_id, &ids)?;
         Ok(vec![])
     })
 }

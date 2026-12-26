@@ -382,7 +382,7 @@ test('rodada 23: as três janelas seguem o idioma do estado e trocam na hora', (
   }
   // a principal: troca os textos fixos, fecha o menu aberto, remonta os Ajustes e redesenha o tour
   assert.match(PAINEL, /if \(!definirIdioma\(id\)\) return;\s*aplicarTextos\(document\);[\s\S]*?menuAberto\?\.fechar\(\);\s*if \(visao === 'ajustes'\) remontarAjustesNoIdioma\(\);\s*if \(tourAtivo\(\)\) redesenharTour\(\);/);
-  assert.match(PAINEL, /aoMudar\(\(s\) => \{\s*snap = s;\s*seguirIdioma\(s\);/);
+  assert.match(PAINEL, /aoMudar\(\(s\) => \{\s*snap = [^;\n]*\(s\)\);\s*seguirIdioma\(s\);/);
   // o aviso recebe o lang do dock
   assert.match(DOCK, /lang: document\.documentElement\.lang/);
   assert.match(AVISO, /if \(aviso\.lang\) document\.documentElement\.lang = aviso\.lang;/);

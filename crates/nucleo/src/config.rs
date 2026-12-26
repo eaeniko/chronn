@@ -128,6 +128,9 @@ pub struct ConfigApp {
     /// antes), `"siglas"` (o selo, a sigla, o tempo e o botão de cada timer) ou `"so_total"` (o "hoje"
     /// e um sinal do que roda).
     pub dock_mostra: String,
+    /// "Ordem dos timers" (Ajustes → Painel, spec 040): `"minha"` (o padrão, também na config de antes:
+    /// a `ordem` do banco) ou `"uso"` (em cada grupo, o usado por último no topo; só na tela).
+    pub ordem_timers: String,
     /// "Procurar atualizações automaticamente" (Ajustes → Sobre, rodada 25): ligada por padrão,
     /// também para a config de antes. Uma vez por dia, ao abrir o app
     /// (`atualizacao::busca_automatica_devida`).
@@ -253,6 +256,7 @@ impl Default for ConfigApp {
             dock_encerrar: true,
             dock_forma: DOCK_FORMA_LINHA.into(),
             dock_mostra: DOCK_MOSTRA_TUDO.into(),
+            ordem_timers: ORDEM_MINHA.into(),
             atualizar_auto: true,
             atualizacao_ultima: None,
             contar_copia: true,
@@ -327,6 +331,10 @@ pub const DOCK_FORMA_COLUNA: &str = "coluna";
 pub const DOCK_MOSTRA_TUDO: &str = "tudo";
 pub const DOCK_MOSTRA_SIGLAS: &str = "siglas";
 pub const DOCK_MOSTRA_SO_TOTAL: &str = "so_total";
+
+/// Valores de `ordem_timers` (spec 040).
+pub const ORDEM_MINHA: &str = "minha";
+pub const ORDEM_USO: &str = "uso";
 
 /// Quanto o dock cresce em cada tamanho (spec 030, a opção T1): o Normal é o de hoje, o Grande
 /// 112,5% e o Maior 125%. Um nome desconhecido vale o Normal.
@@ -443,6 +451,10 @@ impl ConfigApp {
         }
         if ![DOCK_MOSTRA_TUDO, DOCK_MOSTRA_SIGLAS, DOCK_MOSTRA_SO_TOTAL].contains(&c.dock_mostra.as_str()) {
             c.dock_mostra = DOCK_MOSTRA_TUDO.into();
+        }
+        // a ordem dos timers desconhecida: a da pessoa (spec 040)
+        if ![ORDEM_MINHA, ORDEM_USO].contains(&c.ordem_timers.as_str()) {
+            c.ordem_timers = ORDEM_MINHA.into();
         }
         // o tempo da pergunta de programa fora da lista (config estragada): 60 s (spec 016)
         if !PERGUNTAR_PROGRAMA_OPCOES.contains(&c.perguntar_programa_s) {
@@ -642,6 +654,17 @@ mod testes {
         assert_eq!((c.dock_forma.as_str(), c.dock_mostra.as_str()), ("linha", "siglas"), "só o nome exato");
         let c = ConfigApp::de_json(r#"{"dock_forma": "coluna", "dock_mostra": "so total"}"#).unwrap();
         assert_eq!((c.dock_forma.as_str(), c.dock_mostra.as_str()), ("coluna", "tudo"));
+    }
+
+    /// Spec 040 (US 040.4): a ordem dos timers começa na da pessoa, também na config de antes e na
+    /// estragada, e a escolha vai e volta no JSON.
+    #[test]
+    fn a_ordem_dos_timers_comeca_na_da_pessoa() {
+        assert_eq!(ConfigApp::default().ordem_timers, ORDEM_MINHA);
+        assert_eq!(ConfigApp::de_json(r#"{"tema": "claro"}"#).unwrap().ordem_timers, "minha");
+        assert_eq!(ConfigApp::de_json(r#"{"ordem_timers": "sorteio"}"#).unwrap().ordem_timers, "minha");
+        let c = ConfigApp { ordem_timers: ORDEM_USO.into(), ..Default::default() };
+        assert_eq!(ConfigApp::de_json(&serde_json::to_string(&c).unwrap()).unwrap().ordem_timers, "uso");
     }
 
     #[test]

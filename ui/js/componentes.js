@@ -392,18 +392,25 @@ function etiquetaDaLinha(timer, agora) {
 }
 
 /**
+ * A alça de arrastar (spec 040), na margem da esquerda: só para o mouse e o toque (o teclado e o leitor de
+ * tela têm o ⋯ e Alt+↑ e Alt+↓). `tipo`: "timer" ou "grupo".
+ */
+const alca = (tipo, id) => `<span class="alca" data-alca="${tipo}" data-id="${id}" title="${esc(TEXTOS.arrastarOrdem)}" aria-hidden="true">${icone('alca')}</span>`;
+
+/**
  * A linha de um timer no Painel (spec 025, US 025.2; o `.ln` do mockup da direção A, aqui `.kl`,
  * porque o `.ln` é da linha do tempo), no lugar do cartão. Da esquerda para a direita: o ponto na
  * cor do timer, o nome, uma etiqueta, o vão, o "desde ontem", as ações discretas (⋯, 👥 e ■; o CSS
  * as esconde pela opacidade, com o lugar delas reservado, US 025.8), o tempo (que anda pelo
  * `data-tempo`) e o ▶. A linha é o alvo de selecionar (`data-timer`, `tabindex`), como o cartão
- * era; os botões fazem o que faziam nele.
+ * era; os botões fazem o que faziam nele. `comAlca` (spec 040): a alça de arrastar, na margem, que não
+ * muda o lugar de nada.
  */
-export function linhaTimer(timer, agora, selecionado) {
+export function linhaTimer(timer, agora, selecionado, comAlca = false) {
   const ms = msDoTimer(timer, agora);
   const cls = ['kl', timer.rodando && 'on', selecionado && 'sel', !timer.rodando && ms < 1000 && 'zero'].filter(Boolean).join(' ');
   return (
-    `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">` +
+    `<div class="${cls}" style="${varsDaCor('--c', timer.cor)}" data-timer="${timer.id}" tabindex="0">${comAlca ? alca('timer', timer.id) : ''}` +
     `<i class="pt" aria-hidden="true"></i><span class="nm">${esc(timer.nome)}</span>${etiquetaDaLinha(timer, agora)}<span class="sp"></span>` +
     `${desdeNaLinha(timer, agora)}<span class="acs">${botaoMenuTimer(timer)}${botaoReuniao(timer, 'ka')}${botaoEncerrar(timer, 'ka')}</span>` +
     `<span class="tm mono" data-tempo="${timer.id}"${tituloDoTempo(timer, agora)}>${relogio(ms)}</span>${botaoPlay(timer, 'pl')}</div>`
@@ -524,8 +531,9 @@ export const barraRodando = (rodando, texto = TEXTOS.pausarTudo, espaco = null) 
  * dos timers dele (cada um desde o seu zerar), com o tempo real (a união) do mesmo período na dica.
  * `espaco` (o Painel em "Todos", com abas; spec 025): o quadradinho na cor do espaço antes do nome,
  * com o nome do espaço na dica e para o leitor de tela (o cabeçalho de espaço saiu da lista).
+ * `comAlca`: a alça de arrastar o grupo (spec 040).
  */
-export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh', espaco = null) {
+export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh', espaco = null, comAlca = false) {
   const chave = chaveGrupo(grupo);
   const qd = espaco ? `<i class="qd" style="--e:${cor(espaco.cor)}" role="img" title="${esc(espaco.nome)}" aria-label="${esc(espaco.nome)}"></i>` : '';
   const total = totalDoGrupo(grupo.timers, agora, grupo.real_antes_ms ?? 0);
@@ -537,7 +545,7 @@ export function cabecalhoGrupo(grupo, agora, aberto, classe = 'gh', espaco = nul
     grupo.id === null
       ? ''
       : `<button class="ge" data-acao="menu-grupo" data-grupo="${grupo.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(grupo.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;
-  return `<div class="${classe}">
+  return `<div class="${classe}">${comAlca ? alca('grupo', grupo.id) : ''}
     <button class="gd" data-acao="dobrar" data-grupo="${chave}" aria-expanded="${aberto}">
       ${setaDeDobrar(aberto)}${qd}<b>${esc(grupo.nome)}</b>${selo ? `<span class="lk">${selo}</span>` : ''}
     </button>${editar}
@@ -561,12 +569,13 @@ export function secaoGrupo(grupo, agora, aberto, cartao) {
 /**
  * Um grupo no Painel em lista (spec 025, US 025.2): o cabeçalho de hoje (no desenho mais leve do
  * `.gh` do mockup; com o quadradinho do `espaco`, se dado) e uma linha por timer, na ordem do
- * snapshot; fechado, só o cabeçalho; vazio, o "+ Novo timer em <grupo>" (D37).
+ * snapshot; fechado, só o cabeçalho; vazio, o "+ Novo timer em <grupo>" (D37). `alcas` (spec 040):
+ * quem se arrasta, os `timers` e o `grupo`; o `data-casa` diz ao arrastar que grupo é este.
  */
-export function grupoNaLista(grupo, agora, aberto, selecionado = null, espaco = null) {
+export function grupoNaLista(grupo, agora, aberto, selecionado = null, espaco = null, alcas = {}) {
   const vazio = !grupo.timers.length && grupo.id !== null;
-  const linhas = !aberto ? '' : vazio ? linhaGrupoVazio(grupo) : grupo.timers.map((t) => linhaTimer(t, agora, t.id === selecionado)).join('');
-  return `<section class="grp gl${aberto ? '' : ' fechado'}">${cabecalhoGrupo(grupo, agora, aberto, 'gh', espaco)}${linhas}</section>`;
+  const linhas = !aberto ? '' : vazio ? linhaGrupoVazio(grupo) : grupo.timers.map((t) => linhaTimer(t, agora, t.id === selecionado, alcas.timers)).join('');
+  return `<section class="grp gl${aberto ? '' : ' fechado'}" data-casa="${grupo.id ?? ''}" data-casa-espaco="${grupo.espaco_id ?? 1}">${cabecalhoGrupo(grupo, agora, aberto, 'gh', espaco, alcas.grupo)}${linhas}</section>`;
 }
 
 /**

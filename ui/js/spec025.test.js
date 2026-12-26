@@ -536,12 +536,12 @@ test('spec 025 (US 025.2): o grupo na lista: o cabeçalho de hoje e as linhas; f
   const g = s.grupos[0];
   assert.equal(
     grupoNaLista(g, AGORA, true, 11, s.espacos[0]),
-    `<section class="grp gl">${cabecalhoGrupo(g, AGORA, true, 'gh', s.espacos[0])}${g.timers.map((t) => linhaTimer(t, AGORA, t.id === 11)).join('')}</section>`,
+    `<section class="grp gl" data-casa="100" data-casa-espaco="1">${cabecalhoGrupo(g, AGORA, true, 'gh', s.espacos[0])}${g.timers.map((t) => linhaTimer(t, AGORA, t.id === 11)).join('')}</section>`,
   );
   assert.match(grupoNaLista(g, AGORA, true, 11), /<div class="kl sel" [^>]*data-timer="11" tabindex="0">/);
-  assert.equal(grupoNaLista(g, AGORA, false, 11, null), `<section class="grp gl fechado">${cabecalhoGrupo(g, AGORA, false)}</section>`);
+  assert.equal(grupoNaLista(g, AGORA, false, 11, null), `<section class="grp gl fechado" data-casa="100" data-casa-espaco="1">${cabecalhoGrupo(g, AGORA, false)}</section>`);
   const vazio = { ...g, id: 300, timers: [] };
-  assert.equal(grupoNaLista(vazio, AGORA, true), `<section class="grp gl">${cabecalhoGrupo(vazio, AGORA, true)}${linhaGrupoVazio(vazio)}</section>`);
+  assert.equal(grupoNaLista(vazio, AGORA, true), `<section class="grp gl" data-casa="300" data-casa-espaco="1">${cabecalhoGrupo(vazio, AGORA, true)}${linhaGrupoVazio(vazio)}</section>`);
   // o cabeçalho segue o de hoje (a seta, o selo, o ⋯ e o total, com o data-grupo), sem o quadradinho
   // quando não há espaço
   assert.match(cabecalhoGrupo(g, AGORA, true), /<button class="gd" data-acao="dobrar" data-grupo="100" aria-expanded="true">/);
@@ -559,7 +559,8 @@ test('spec 025 (US 025.2): sem o cabeçalho de espaço no Painel; em "Todos", o 
   // seu espaço
   const todos = listaDoPainel(s, null, AGORA, new Set(), 10);
   assert.doesNotMatch(todos, /esp-h|class="esp"|data-total-espaco/);
-  assert.equal(todos, s.grupos.map((g) => grupoNaLista(g, AGORA, true, 10, s.espacos.find((e) => e.id === g.espaco_id))).join(''));
+  // (a alça de arrastar dos timers, spec 040, só com para onde ir: aqui, com outro no grupo)
+  assert.equal(todos, s.grupos.map((g) => grupoNaLista(g, AGORA, true, 10, s.espacos.find((e) => e.id === g.espaco_id), { timers: g.timers.length > 1 })).join(''));
   assert.ok(todos.indexOf(qd(s.espacos[0])) < todos.indexOf(qd(s.espacos[1])));
   // numa aba de espaço, sem o quadradinho
   const pessoal = listaDoPainel(s, 2, AGORA, new Set(), null);
@@ -568,7 +569,7 @@ test('spec 025 (US 025.2): sem o cabeçalho de espaço no Painel; em "Todos", o 
   // sem abas (um espaço só), também sem
   assert.doesNotMatch(listaDoPainel(umEspaco(), null, AGORA, new Set(), null), /class="qd"/);
   // o grupo fechado (os fechados de hoje, pela chave)
-  assert.match(listaDoPainel(s, null, AGORA, new Set(['100']), null), /^<section class="grp gl fechado">/);
+  assert.match(listaDoPainel(s, null, AGORA, new Set(['100']), null), /^<section class="grp gl fechado" /);
   // sem timers na aba: o texto de hoje
   assert.equal(listaDoPainel({ ...s, grupos: [] }, null, AGORA, new Set(), null), componentes.semTimerNenhum());
   // dois "Sem grupo" de espaços diferentes à vista: "Sem grupo · Pessoal", como no Foco
@@ -1364,7 +1365,7 @@ test('spec 025 (D37): o grupo vazio, um botão tracejado "+ Novo timer em <grupo
   const g = { id: 300, espaco_id: 2, nome: 'Projeto B', timers: [], real_antes_ms: 0 };
   const bt = `<button type="button" class="bt liso vz-n" data-acao="novo-timer" data-grupo="300" data-espaco="2">${icone('mais')}Novo timer em Projeto B</button>`;
   assert.equal(linhaGrupoVazio(g), bt);
-  assert.equal(grupoNaLista(g, AGORA, true), `<section class="grp gl">${cabecalhoGrupo(g, AGORA, true)}${bt}</section>`);
+  assert.equal(grupoNaLista(g, AGORA, true), `<section class="grp gl" data-casa="300" data-casa-espaco="2">${cabecalhoGrupo(g, AGORA, true)}${bt}</section>`);
   assert.ok(componentes.secaoGrupo(g, AGORA, true, () => '').includes(`${cabecalhoGrupo(g, AGORA, true)}\n  ${bt}`));
   assert.match(noIdioma('en', () => linhaGrupoVazio(g)), /New timer in Projeto B<\/button>$/);
   assert.match(linhaGrupoVazio({ ...g, nome: '<b>' }), /Novo timer em &lt;b&gt;/);

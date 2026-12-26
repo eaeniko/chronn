@@ -46,9 +46,9 @@ pub struct Linhas {
 pub struct Apagado {
     /// As linhas apagadas, tabela por tabela, na ordem de pôr de volta.
     pub linhas: Vec<Linhas>,
-    /// Os timers que só mudaram de lugar ("Só o grupo"): o timer, o grupo, o espaço e o
-    /// arquivado de antes.
-    pub lugares: Vec<(i64, Option<i64>, i64, bool)>,
+    /// Os timers que só mudaram de lugar ("Só o grupo"): o timer, o grupo, o espaço, o arquivado e
+    /// a ordem (spec 040) de antes.
+    pub lugares: Vec<(i64, Option<i64>, i64, bool, i64)>,
     /// As sessões que ficaram sem timer: a sessão, o timer e a ligação de antes.
     pub sessoes: Vec<(String, i64, Option<String>)>,
 }
@@ -242,7 +242,8 @@ impl Banco {
 
     /// "Só o grupo" (spec 004): os timers dele (os arquivados também) vão para o "Sem grupo" do
     /// espaço do grupo, com as horas, e o grupo sai. Os de um grupo arquivado ficam arquivados (não
-    /// voltam à tela sozinhos). Devolve o grupo e os lugares de antes, para o "Desfazer".
+    /// voltam à tela sozinhos). Eles entram juntos no topo da lista, na ordem que tinham (spec 040).
+    /// Devolve o grupo e os lugares de antes, para o "Desfazer".
     pub fn apagar_so_o_grupo(&self, id: i64) -> Result<Apagado> {
         let mut a = Apagado { linhas: vec![self.linhas_de("grupos", "id", &[id])?], ..Default::default() };
         if a.linhas[0].valores.is_empty() {
@@ -250,10 +251,19 @@ impl Banco {
         }
         let (espaco, arquivado): (i64, bool) =
             self.conn.query_row("SELECT espaco_id, arquivado FROM grupos WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let mut st = self.conn.prepare("SELECT id, grupo_id, espaco_id, arquivado FROM timers WHERE grupo_id = ?1 ORDER BY id")?;
-        a.lugares =
-            st.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_>>()?;
+        let mut st = self.conn.prepare("SELECT id, grupo_id, espaco_id, arquivado, ordem FROM timers WHERE grupo_id = ?1 ORDER BY arquivado, ordem, id")?;
+        a.lugares = st
+            .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<Result<_>>()?;
         let tx = self.conn.unchecked_transaction()?;
+        let topo: i64 = tx.query_row(
+            "SELECT coalesce(min(ordem), 0) FROM timers WHERE grupo_id IS NULL AND espaco_id = ?1",
+            params![espaco],
+            |r| r.get(0),
+        )?;
+        for (i, (timer, ..)) in a.lugares.iter().enumerate() {
+            tx.execute("UPDATE timers SET ordem = ?2 WHERE id = ?1", params![timer, topo - a.lugares.len() as i64 + i as i64])?;
+        }
         tx.execute(
             "UPDATE timers SET grupo_id = NULL, espaco_id = ?2, arquivado = (arquivado OR ?3) WHERE grupo_id = ?1",
             params![id, espaco, arquivado],
@@ -304,10 +314,10 @@ impl Banco {
                 tx.execute(&sql, params_from_iter(linha.iter().map(do_json)))?;
             }
         }
-        for (timer, grupo, espaco, arquivado) in &a.lugares {
+        for (timer, grupo, espaco, arquivado, ordem) in &a.lugares {
             tx.execute(
-                "UPDATE timers SET grupo_id = ?2, espaco_id = ?3, arquivado = ?4 WHERE id = ?1",
-                params![timer, grupo, espaco, arquivado],
+                "UPDATE timers SET grupo_id = ?2, espaco_id = ?3, arquivado = ?4, ordem = ?5 WHERE id = ?1",
+                params![timer, grupo, espaco, arquivado, ordem],
             )?;
         }
         for (sessao, timer, ligacao) in &a.sessoes {
@@ -474,6 +484,23 @@ mod testes {
         b.por_de_volta(&ap).unwrap();
         let x = b.timers_com(true).unwrap().into_iter().find(|x| x.id == t).unwrap();
         assert_eq!((x.grupo_id, x.arquivado), (Some(g), false));
+    }
+
+    /// Spec 040: os timers do grupo apagado chegam juntos ao topo do "Sem grupo", na ordem deles, e o
+    /// "Desfazer" devolve as duas listas como eram.
+    #[test]
+    fn so_o_grupo_poe_os_timers_no_topo_na_ordem_deles() {
+        let b = banco();
+        let g = b.criar_grupo("Casa", "#fff").unwrap();
+        let [a, c] = ["A", "C"].map(|n| b.criar_timer(Some(g), n, "#fff").unwrap());
+        let [s1, s2, s3] = ["S1", "S2", "S3"].map(|n| b.criar_timer(None, n, "#fff").unwrap());
+        b.ordenar_timers(Some(g), 1, &[c, a]).unwrap();
+        b.ordenar_timers(None, 1, &[s3, s2, s1]).unwrap();
+        let ap = b.apagar_so_o_grupo(g).unwrap();
+        assert_eq!(b.lista_de_timers(None, 1).unwrap(), [c, a, s3, s2, s1]);
+        b.por_de_volta(&ap).unwrap();
+        assert_eq!(b.lista_de_timers(None, 1).unwrap(), [s3, s2, s1]);
+        assert_eq!(b.lista_de_timers(Some(g), 1).unwrap(), [c, a]);
     }
 
     #[test]

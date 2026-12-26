@@ -312,6 +312,19 @@ pub fn ULTIMO_ESPACO() -> &'static str {
     ta("erro.ultimo_espaco")
 }
 
+/// Quem está logo acima de `id` na `lista`; nulo se ele é o primeiro.
+fn acima_de(lista: &[i64], id: i64) -> Option<i64> {
+    lista.iter().position(|x| *x == id).filter(|i| *i > 0).map(|i| lista[i - 1])
+}
+
+/// A `lista` com `id` logo abaixo de `depois_de`; sem ele (nulo, ou já fora da lista), no topo.
+fn com_o_lugar(mut lista: Vec<i64>, id: i64, depois_de: Option<i64>) -> Vec<i64> {
+    lista.retain(|x| *x != id);
+    let i = depois_de.and_then(|d| lista.iter().position(|x| *x == d)).map_or(0, |i| i + 1);
+    lista.insert(i, id);
+    lista
+}
+
 /// O que um "Mover" mudou (rodada 21), para o "Desfazer": o grupo ou o timer e onde ele estava.
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Movido {
@@ -329,6 +342,10 @@ pub struct Movido {
     /// Depois do mover: o espaço do grupo, ou o do timer.
     #[serde(default)]
     pub para_espaco_id: i64,
+    /// Antes do mover: quem estava logo acima na lista de onde saiu (nulo: era o primeiro; spec 040).
+    /// O "Desfazer" devolve para baixo dele, mesmo com a lista já em outra ordem.
+    #[serde(default)]
+    pub depois_de: Option<i64>,
 }
 
 /// A recusa do "Desfazer" quando o grupo ou o timer já mudou de lugar depois do mover.
@@ -1380,22 +1397,38 @@ impl Nucleo {
         self.checar_banco()?;
         self.checar_espaco(espaco_id, true)?;
         let g = self.banco.grupos().map_err(texto)?.into_iter().find(|g| g.id == grupo_id).ok_or(ta("erro.grupo_nao_encontrado"))?;
+        let depois_de = acima_de(&self.banco.lista_de_grupos(g.espaco_id).map_err(texto)?, grupo_id);
         self.banco.mover_grupo(grupo_id, espaco_id).map_err(texto)?;
-        Ok(Movido { tipo: "grupo".into(), id: grupo_id, grupo_id: None, espaco_id: g.espaco_id, para_grupo_id: None, para_espaco_id: espaco_id })
+        Ok(Movido { tipo: "grupo".into(), id: grupo_id, grupo_id: None, espaco_id: g.espaco_id, para_grupo_id: None, para_espaco_id: espaco_id, depois_de })
+    }
+
+    /// O `mover_timer_para` sem um lugar, como o do ⋯.
+    #[cfg(test)]
+    pub fn mover_timer(&mut self, timer_id: i64, grupo_id: Option<i64>, espaco_id: i64) -> Result<Movido, String> {
+        self.mover_timer_para(timer_id, grupo_id, espaco_id, None)
     }
 
     /// "Mover para…" do timer: para o grupo `grupo_id` (de qualquer espaço) ou, sem grupo, para o
-    /// "Sem grupo" do espaço `espaco_id`. O histórico vai junto. Devolve o de antes.
-    pub fn mover_timer(&mut self, timer_id: i64, grupo_id: Option<i64>, espaco_id: i64) -> Result<Movido, String> {
+    /// "Sem grupo" do espaço `espaco_id`. O histórico vai junto. `ids`: a ordem da lista nova (solto pelo
+    /// arrastar, spec 040); sem ela, o timer entra no topo. Devolve o de antes.
+    pub fn mover_timer_para(
+        &mut self,
+        timer_id: i64,
+        grupo_id: Option<i64>,
+        espaco_id: i64,
+        ids: Option<&[i64]>,
+    ) -> Result<Movido, String> {
         self.checar_banco()?;
         let t = self.banco.timers().map_err(texto)?.into_iter().find(|t| t.id == timer_id).ok_or(ta("erro.timer_nao_encontrado"))?;
+        let espaco_antes = self.banco.espacos_dos_timers().map_err(texto)?.get(&timer_id).copied().unwrap_or(t.espaco_id);
         let antes = Movido {
             tipo: "timer".into(),
             id: timer_id,
             grupo_id: t.grupo_id,
-            espaco_id: self.banco.espacos_dos_timers().map_err(texto)?.get(&timer_id).copied().unwrap_or(t.espaco_id),
+            espaco_id: espaco_antes,
             para_grupo_id: None,
             para_espaco_id: 0,
+            depois_de: acima_de(&self.banco.lista_de_timers(t.grupo_id, espaco_antes).map_err(texto)?, timer_id),
         };
         let espaco = match grupo_id {
             Some(g) => {
@@ -1408,7 +1441,7 @@ impl Nucleo {
                 espaco_id
             }
         };
-        self.banco.mover_timer(timer_id, grupo_id, espaco).map_err(texto)?;
+        self.banco.mover_timer(timer_id, grupo_id, espaco, ids).map_err(texto)?;
         Ok(Movido { para_grupo_id: grupo_id, para_espaco_id: espaco, ..antes })
     }
 
@@ -1424,7 +1457,9 @@ impl Nucleo {
                     return Err(DESFAZER_JA_MUDOU().into());
                 }
                 self.checar_espaco(m.espaco_id, true).map_err(|e| tfa("erro.nao_da_desfazer", &[&minuscula(&e)]))?;
-                self.banco.mover_grupo(m.id, m.espaco_id).map_err(texto)?
+                self.banco.mover_grupo(m.id, m.espaco_id).map_err(texto)?;
+                let ids = com_o_lugar(self.banco.lista_de_grupos(m.espaco_id).map_err(texto)?, m.id, m.depois_de);
+                self.banco.ordenar_grupos(m.espaco_id, &ids).map_err(texto)?
             }
             "timer" => {
                 let t = self.banco.timers().map_err(texto)?.into_iter().find(|t| t.id == m.id).ok_or(DESFAZER_JA_MUDOU())?;
@@ -1440,11 +1475,35 @@ impl Nucleo {
                     }
                     None => self.checar_espaco(m.espaco_id, true).map_err(|e| tfa("erro.nao_da_desfazer", &[&minuscula(&e)]))?,
                 }
-                self.banco.mover_timer(m.id, m.grupo_id, m.espaco_id).map_err(texto)?
+                let ids = com_o_lugar(self.banco.lista_de_timers(m.grupo_id, m.espaco_id).map_err(texto)?, m.id, m.depois_de);
+                self.banco.mover_timer(m.id, m.grupo_id, m.espaco_id, Some(&ids)).map_err(texto)?;
             }
             _ => return Err("Mover desconhecido".into()),
         };
         Ok(())
+    }
+
+    // ---- a ordem escolhida pela pessoa (spec 040) ----
+
+    /// Arrastar um timer dentro do grupo (ou "Subir" e "Descer"): os timers do grupo `grupo_id`, ou do
+    /// "Sem grupo" do espaço `espaco_id`, na ordem de `ids`.
+    pub fn ordenar_timers(&mut self, grupo_id: Option<i64>, espaco_id: i64, ids: &[i64]) -> Result<(), String> {
+        self.checar_banco()?;
+        match grupo_id {
+            Some(g) if !self.banco.grupos().map_err(texto)?.iter().any(|x| x.id == g) => {
+                return Err(ta("erro.grupo_nao_encontrado").into());
+            }
+            Some(_) => {}
+            None => self.checar_espaco(espaco_id, false)?,
+        }
+        self.banco.ordenar_timers(grupo_id, espaco_id, ids).map_err(texto)
+    }
+
+    /// Arrastar um grupo: os grupos do espaço `espaco_id` na ordem de `ids`.
+    pub fn ordenar_grupos(&mut self, espaco_id: i64, ids: &[i64]) -> Result<(), String> {
+        self.checar_banco()?;
+        self.checar_espaco(espaco_id, false)?;
+        self.banco.ordenar_grupos(espaco_id, ids).map_err(texto)
     }
 
     // ---- espaços (rodada 20) ----
@@ -3231,6 +3290,53 @@ pub(crate) mod testes {
         assert!(n.pausar_tudo(Some(999), h(10, 20)).is_err());
     }
 
+    /// Spec 040: a ordem escolhida aparece no estado, soltar noutro grupo põe no lugar certo, o
+    /// "Desfazer" devolve o lugar de antes, e um grupo ou espaço que não existe é recusado.
+    #[test]
+    fn a_ordem_escolhida_vale_no_estado_e_o_desfazer_devolve_o_lugar() {
+        let mut n = nucleo(h(8, 0));
+        let (pessoal, obra, leitura, _) = dois_espacos(&mut n);
+        let casa = n.banco.grupos().unwrap().into_iter().find(|g| g.espaco_id == pessoal).unwrap().id;
+        let horta = n.banco.criar_timer(Some(casa), "Horta", "#111111").unwrap();
+        let lista = |n: &Nucleo, g: Option<i64>| -> Vec<i64> {
+            let s = n.snapshot(h(9, 0)).unwrap();
+            s.grupos.iter().find(|x| x.id == g && x.espaco_id == pessoal).unwrap().timers.iter().map(|t| t.id).collect()
+        };
+        assert_eq!(lista(&n, Some(casa)), [obra, horta]);
+        n.ordenar_timers(Some(casa), pessoal, &[horta, obra]).unwrap();
+        assert_eq!(lista(&n, Some(casa)), [horta, obra]);
+        // solto depois da Leitura, no "Sem grupo"; o "Desfazer" devolve ao topo da Casa
+        let m = n.mover_timer_para(horta, None, pessoal, Some(&[leitura, horta])).unwrap();
+        assert_eq!(lista(&n, None), [leitura, horta]);
+        n.desfazer_mover(&m).unwrap();
+        assert_eq!(lista(&n, Some(casa)), [horta, obra]);
+        // pelo ⋯, sem lugar: entra no topo
+        n.mover_timer(obra, None, pessoal).unwrap();
+        assert_eq!(lista(&n, None), [obra, leitura]);
+        // a lista de onde ele saiu mudou antes do "Desfazer": volta para baixo de quem estava em cima
+        let [t1, t2, t3] = ["Um", "Dois", "Tres"].map(|x| n.banco.criar_timer(Some(casa), x, "#111111").unwrap());
+        n.ordenar_timers(Some(casa), pessoal, &[t1, t2, t3, horta]).unwrap();
+        let m = n.mover_timer(t2, None, pessoal).unwrap();
+        n.ordenar_timers(Some(casa), pessoal, &[horta, t3, t1]).unwrap();
+        n.desfazer_mover(&m).unwrap();
+        assert_eq!(lista(&n, Some(casa)), [horta, t3, t1, t2]);
+        // o primeiro volta ao topo
+        let m = n.mover_timer(horta, None, pessoal).unwrap();
+        n.ordenar_timers(Some(casa), pessoal, &[t2, t1, t3]).unwrap();
+        n.desfazer_mover(&m).unwrap();
+        assert_eq!(lista(&n, Some(casa)), [horta, t2, t1, t3]);
+        // o grupo: o "Desfazer" devolve entre os mesmos dois
+        let [g1, g2] = ["Um", "Dois"].map(|x| n.banco.criar_grupo_em(x, "#111111", pessoal).unwrap());
+        n.ordenar_grupos(pessoal, &[g1, casa, g2]).unwrap();
+        let m = n.mover_grupo(casa, ESPACO_PRIMEIRO).unwrap();
+        assert_eq!(n.banco.lista_de_grupos(pessoal).unwrap(), [g1, g2]);
+        n.desfazer_mover(&m).unwrap();
+        assert_eq!(n.banco.lista_de_grupos(pessoal).unwrap(), [g1, casa, g2]);
+        assert!(n.ordenar_timers(Some(999), pessoal, &[]).is_err());
+        assert!(n.ordenar_timers(None, 999, &[]).is_err());
+        assert!(n.ordenar_grupos(999, &[]).is_err());
+    }
+
     /// Rodada 21: mover leva o histórico junto; os totais dos espaços são pela posição de agora.
     #[test]
     fn mover_grupo_e_timer_entre_espacos_com_os_totais_e_o_desfazer() {
@@ -3264,7 +3370,7 @@ pub(crate) mod testes {
         let m = n.mover_grupo(casa, ESPACO_PRIMEIRO).unwrap();
         assert_eq!(
             m,
-            Movido { tipo: "grupo".into(), id: casa, grupo_id: None, espaco_id: pessoal, para_grupo_id: None, para_espaco_id: ESPACO_PRIMEIRO }
+            Movido { tipo: "grupo".into(), id: casa, grupo_id: None, espaco_id: pessoal, para_grupo_id: None, para_espaco_id: ESPACO_PRIMEIRO, depois_de: None }
         );
         assert_eq!(totais(&n), ((110 * MIN, 30 * MIN), (60 * MIN, 30 * MIN)), "o tempo real do Geral: a união de Flow e Obra ontem");
         assert_eq!(trechos(&n), antes_de_tudo, "nenhum trecho muda");
@@ -3275,7 +3381,7 @@ pub(crate) mod testes {
         let m = n.mover_timer(leitura, None, ESPACO_PRIMEIRO).unwrap();
         assert_eq!(
             m,
-            Movido { tipo: "timer".into(), id: leitura, grupo_id: None, espaco_id: pessoal, para_grupo_id: None, para_espaco_id: ESPACO_PRIMEIRO }
+            Movido { tipo: "timer".into(), id: leitura, grupo_id: None, espaco_id: pessoal, para_grupo_id: None, para_espaco_id: ESPACO_PRIMEIRO, depois_de: None }
         );
         assert_eq!(totais(&n), ((50 * MIN, 90 * MIN), (50 * MIN, 60 * MIN)));
         assert_eq!(trechos(&n), antes_de_tudo);

@@ -427,7 +427,7 @@ test('spec 038: o clique e as teclas trocam a aba na hora e gravam a do dock; o 
   assert.match(clique, /await escolherAba\(espacoDoBotao\(alvo\)\);/);
   const escolher = trecho('async function escolherAba(', '\n}\n');
   assert.match(escolher, /if \(!snap \|\| id === abaDoDock\(snap\)\) return;/);
-  assert.match(escolher, /snap\.config = \{ \.\.\.snap\.config, dock_aba: id \};\s*desenhar\(\);\s*await agir\('dock_aba', \{ espaco_id: id \}\);/);
+  assert.match(escolher, /snap\.config = \{ \.\.\.snap\.config, dock_aba: id \};\s*snap = ordemPorUso\.refazer\(snap\);\s*desenhar\(\);\s*await agir\('dock_aba', \{ espaco_id: id \}\);/);
   // as setas: o foco vai para a aba nova antes do desenho (o redesenho o devolve a ela)
   const teclas = trecho("document.addEventListener('keydown'", '\n});\n');
   assert.match(teclas, /const id = abaVizinha\(snap, espacoDoBotao\(aba\), ev\.key\);\s*if \(id === undefined\) return;\s*ev\.preventDefault\(\);\s*raiz\.querySelector\(`\[data-acao="aba"\]\[data-espaco="\$\{id \?\? ''\}"\]`\)\?\.focus\(\);\s*escolherAba\(id\);/);

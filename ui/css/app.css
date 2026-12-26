@@ -289,6 +289,37 @@ svg { display: block; fill: currentColor; }
 .kl:hover { background: var(--pn); }
 /* o anel de foco por dentro: a lista rola, e o de fora seria cortado na primeira e na última linha */
 .kl:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+/* spec 040 (US 040.3): a alça de arrastar, na margem da esquerda da lista; aparece com o mouse (ou o
+   foco) na linha ou no cabeçalho do grupo, sem mover nada */
+.kl, .gl > .gh { position: relative; }
+.alca {
+  /* 28 px (o piso da spec 018), com o desenho no meio da margem; no cabeçalho do grupo, 2 px a mais em cima e embaixo */
+  position: absolute; left: calc(-1 * var(--e-borda)); top: 0; bottom: 0; width: 1.75rem; padding-right: calc(1.75rem - var(--e-borda)); display: grid; place-items: center;
+  color: var(--tx3); cursor: grab; opacity: 0; transition: opacity .15s; touch-action: none;
+}
+.alca .ico { width: var(--ic-14); height: var(--ic-14); }
+.gh > .alca { top: -2px; bottom: -2px; }
+.alca:hover { color: var(--tx); }
+@media (hover: none) { .alca { opacity: 1; } }
+.kl:hover > .alca, .kl:focus-visible > .alca, .gh:hover > .alca, .gh:has(:focus-visible) > .alca { opacity: 1; }
+/* arrastando: o que vai fica apagado no lugar, a etiqueta segue o mouse e o traço mostra onde entra; o
+   outro grupo que vai receber o timer acende */
+.lst.arrastando, .lst.arrastando * { cursor: grabbing; }
+.lst.arrastando .alca { opacity: 0; }
+.lst .arr-indo { opacity: .35; }
+.lst .arr-alvo { background: var(--pn); border-radius: var(--r-md); }
+.arr-traco { position: fixed; z-index: 30; height: 2px; border-radius: var(--r-pill); background: var(--foco); pointer-events: none; }
+.arr-traco::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--foco); }
+.arr-et {
+  position: fixed; z-index: 31; left: 0; top: 0; display: flex; align-items: center; gap: var(--e-2); max-width: 24rem; padding: var(--e-2) var(--e-3);
+  pointer-events: none; background: var(--pn2); color: var(--tx); border: 1px solid var(--mu2); border-radius: var(--r-md); font-size: var(--f-14);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--sombra) 40%, transparent);
+}
+.arr-et i { width: .625rem; height: .625rem; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+.arr-et i.grupo { border-radius: var(--r-xs); }
+.arr-et b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arr-et small { font-size: var(--f-12); color: var(--tx3); white-space: nowrap; }
+.arr-et small:empty { display: none; }
 .kl .pt { width: .625rem; height: .625rem; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .kl .nm { flex: 0 1 auto; min-width: 3.5em; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a etiqueta, no desenho das de hoje: a reunião, a situação e o ajuste (curto ao lado delas), numa
@@ -714,6 +745,8 @@ body:has(> .dlg-fundo) :is(.kl.on .pt, .kc.on, .fi.run i, .kc.on .h i, .fm .why 
   font: inherit; font-size: var(--f-14); text-align: left; color: var(--tx); background: none; border: 0; border-radius: var(--r-sm);
   padding: var(--e-2); cursor: pointer;
 }
+/* o atalho de um item (spec 040), à direita */
+.menu-ajuda kbd { float: right; margin-left: var(--e-4); font: inherit; font-size: var(--f-12); color: var(--mu); }
 .menu-ajuda button:hover, .menu-ajuda button:focus-visible { background: var(--btn); }
 /* a opção focada pelo teclado: o contorno do foco, nos dois temas (revisão da rodada 22; spec 017) */
 .menu-ajuda button:focus { outline: none; }

@@ -59,6 +59,8 @@ export const ICONES = {
   // "Abrir o app" do dock (era o ⧉): uma janela na frente de outra
   abrir: '<rect x="5.4" y="5.4" width="8" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.6 2.6H4.2a1.6 1.6 0 0 0-1.6 1.6v6.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   // o "Subir" da ordem dos espaços (era o ↑): a `seta` de cabeça para baixo; o "Descer" é a `seta`
+  // a alça de arrastar um timer ou um grupo no Painel (spec 040): seis pontos
+  alca: '<circle cx="6" cy="4" r="1.2" fill="currentColor"/><circle cx="10" cy="4" r="1.2" fill="currentColor"/><circle cx="6" cy="8" r="1.2" fill="currentColor"/><circle cx="10" cy="8" r="1.2" fill="currentColor"/><circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="10" cy="12" r="1.2" fill="currentColor"/>',
   setaCima: '<path d="M4.5 9.7 8 6.3l3.5 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 

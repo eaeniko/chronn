@@ -92,7 +92,7 @@ test('D51: na janela principal, o estado novo e a volta do minuto passam pela es
   const aoMudar = PAINEL.slice(PAINEL.indexOf('\naoMudar((s) => {'), PAINEL.indexOf('}, erroDoEstado);'));
   assert.match(aoMudar, /\n  espera\.pedir\(\);/);
   assert.doesNotMatch(aoMudar, /\n  desenhar\(\);/);
-  assert.match(PAINEL, /if \(minuto !== minutoDesenhado && !espera\.apertado\(\)\)/);
+  assert.match(PAINEL, /if \(minuto !== minutoDesenhado && !espera\.apertado\(\) && !arrastar\.ativo\(\)\)/);
 });
 
 test('D52: a faixa refeita devolve o foco à mesma resposta da mesma pergunta; noutra pergunta, a nenhuma', () => {

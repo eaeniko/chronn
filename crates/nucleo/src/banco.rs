@@ -321,6 +321,67 @@ struct CacheAcumulado {
     valor: Acumulado,
 }
 
+/// Spec 040: os timers do grupo `?1` ou, com ele nulo, os do "Sem grupo" do espaço `?2`, como a tela
+/// mostra: os sem grupo e os de um grupo arquivado. Com grupo, o espaço guardado no timer não conta.
+const MESMO_GRUPO: &str = "(CASE WHEN ?1 IS NOT NULL THEN grupo_id IS ?1
+     ELSE (grupo_id IS NULL AND espaco_id = ?2)
+       OR (arquivado = 0 AND grupo_id IN (SELECT id FROM grupos WHERE arquivado = 1 AND espaco_id = ?2)) END)";
+/// O lugar antes do primeiro timer dessa mesma lista (quem chega entra no topo).
+const TOPO_DOS_TIMERS: &str =
+    "(SELECT coalesce(min(x.ordem), 1) - 1 FROM timers x WHERE x.grupo_id IS ?1 AND (?1 IS NOT NULL OR x.espaco_id = ?2))";
+/// O lugar antes do primeiro grupo do espaço `?2`.
+const TOPO_DOS_GRUPOS: &str = "(SELECT coalesce(min(x.ordem), 1) - 1 FROM grupos x WHERE x.espaco_id = ?2)";
+
+/// Grava o timer. O lugar dele na lista não vem daqui (spec 040): fica o de agora ou, num grupo novo, o
+/// topo.
+fn gravar_timer(conn: &Connection, t: &Timer) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE timers SET grupo_id=?1, espaco_id=?2, nome=?3, cor=?4, link_card=?5, arquivado=?6, link_card_nome=?7,
+             atividade_padrao_id=?8, sigla=?9, ordem = CASE WHEN {MESMO_GRUPO} THEN ordem ELSE {TOPO_DOS_TIMERS} END WHERE id=?10"
+        ),
+        params![
+            t.grupo_id, t.espaco_id, t.nome, t.cor, t.link_card, t.arquivado, t.link_card_nome, t.atividade_padrao_id,
+            t.sigla, t.id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Os `atuais` na ordem de `ids` (sem repetir e sem os de fora), e depois os que não vieram.
+fn na_ordem(atuais: &[i64], ids: &[i64]) -> Vec<i64> {
+    let mut v: Vec<i64> = Vec::with_capacity(atuais.len());
+    for id in ids.iter().chain(atuais) {
+        if atuais.contains(id) && !v.contains(id) {
+            v.push(*id);
+        }
+    }
+    v
+}
+
+/// Os timers de uma lista, na ordem; os arquivados, no fim.
+fn timers_da_lista(conn: &Connection, grupo_id: Option<i64>, espaco_id: i64) -> Result<Vec<i64>> {
+    conn.prepare(&format!("SELECT id FROM timers WHERE {MESMO_GRUPO} ORDER BY arquivado, ordem, id"))?
+        .query_map(params![grupo_id, espaco_id], |r| r.get(0))?
+        .collect()
+}
+
+/// Os grupos de um espaço, na ordem; os arquivados, no fim.
+fn grupos_da_lista(conn: &Connection, espaco_id: i64) -> Result<Vec<i64>> {
+    conn.prepare("SELECT id FROM grupos WHERE espaco_id = ?1 ORDER BY arquivado, ordem, id")?
+        .query_map(params![espaco_id], |r| r.get(0))?
+        .collect()
+}
+
+/// Grava a ordem dos timers de uma lista (dentro da transação de quem chama).
+fn gravar_ordem_dos_timers(conn: &Connection, grupo_id: Option<i64>, espaco_id: i64, ids: &[i64]) -> Result<()> {
+    let atuais = timers_da_lista(conn, grupo_id, espaco_id)?;
+    for (i, id) in na_ordem(&atuais, ids).into_iter().enumerate() {
+        conn.execute("UPDATE timers SET ordem = ?1 WHERE id = ?2", params![i as i64, id])?;
+    }
+    Ok(())
+}
+
 impl Banco {
     /// Abre (e migra) o banco. A migração para a versão 6 usa o relógio do sistema.
     pub fn abrir(caminho: &Path) -> Result<Banco> {
@@ -475,18 +536,28 @@ impl Banco {
             .unwrap_or(ESPACO_PRIMEIRO))
     }
 
+    /// Cria o grupo no fim da lista do espaço (spec 040; o app põe o novo no topo, `grupo_no_topo`).
     pub fn criar_grupo_em(&self, nome: &str, cor: &str, espaco_id: i64) -> Result<i64> {
-        self.conn.execute("INSERT INTO grupos (nome, cor, espaco_id) VALUES (?1, ?2, ?3)", params![nome, cor, espaco_id])?;
+        self.conn.execute(
+            "INSERT INTO grupos (nome, cor, espaco_id, ordem)
+             VALUES (?1, ?2, ?3, (SELECT coalesce(max(ordem), -1) + 1 FROM grupos WHERE espaco_id = ?3))",
+            params![nome, cor, espaco_id],
+        )?;
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Grava o grupo. O lugar dele na lista não vem daqui (spec 040): fica o de agora ou, num espaço
+    /// novo, o topo.
     pub fn editar_grupo(&self, g: &Grupo) -> Result<()> {
         self.conn.execute(
-            "UPDATE grupos SET nome=?1, cor=?2, link_projeto=?3, card_padrao=?4, ordem=?5, arquivado=?6,
-             link_projeto_nome=?7, card_padrao_nome=?8, espaco_id=?9 WHERE id=?10",
+            &format!(
+                "UPDATE grupos SET nome=?1, espaco_id=?2, cor=?3, link_projeto=?4, card_padrao=?5, arquivado=?6,
+                 link_projeto_nome=?7, card_padrao_nome=?8,
+                 ordem = CASE WHEN espaco_id = ?2 THEN ordem ELSE {TOPO_DOS_GRUPOS} END WHERE id=?9"
+            ),
             params![
-                g.nome, g.cor, g.link_projeto, g.card_padrao, g.ordem, g.arquivado,
-                g.link_projeto_nome, g.card_padrao_nome, g.espaco_id, g.id
+                g.nome, g.espaco_id, g.cor, g.link_projeto, g.card_padrao, g.arquivado,
+                g.link_projeto_nome, g.card_padrao_nome, g.id
             ],
         )?;
         Ok(())
@@ -501,17 +572,79 @@ impl Banco {
 
     /// "Mover para outro espaço…" do grupo (rodada 21): só muda o `grupos.espaco_id`. Os timers
     /// do grupo vão junto (contam no espaço do grupo), com todo o histórico; nenhum trecho muda.
+    /// No espaço novo, ele entra no topo da lista (spec 040).
     pub fn mover_grupo(&self, id: i64, espaco_id: i64) -> Result<bool> {
-        Ok(self.conn.execute("UPDATE grupos SET espaco_id = ?1 WHERE id = ?2", params![espaco_id, id])? > 0)
+        let sql = format!(
+            "UPDATE grupos SET espaco_id = ?2, ordem = CASE WHEN espaco_id = ?2 THEN ordem ELSE {TOPO_DOS_GRUPOS} END WHERE id = ?1"
+        );
+        Ok(self.conn.execute(&sql, params![id, espaco_id])? > 0)
     }
 
     /// "Mover para…" do timer (rodada 21): só muda o `grupo_id` e o `espaco_id` do timer (com
-    /// grupo, o espaço do grupo). Nenhum trecho muda: o histórico vai junto.
-    pub fn mover_timer(&self, id: i64, grupo_id: Option<i64>, espaco_id: i64) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE timers SET grupo_id = ?1, espaco_id = ?2 WHERE id = ?3",
-            params![grupo_id, espaco_id, id],
-        )? > 0)
+    /// grupo, o espaço do grupo). Nenhum trecho muda: o histórico vai junto. No grupo novo, ele entra
+    /// no topo da lista ou, com `ids` (solto pelo arrastar, spec 040), no lugar que eles dizem.
+    pub fn mover_timer(&self, id: i64, grupo_id: Option<i64>, espaco_id: i64, ids: Option<&[i64]>) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let sql = format!(
+            "UPDATE timers SET grupo_id = ?1, espaco_id = ?2,
+             ordem = CASE WHEN {MESMO_GRUPO} THEN ordem ELSE {TOPO_DOS_TIMERS} END WHERE id = ?3"
+        );
+        let moveu = tx.execute(&sql, params![grupo_id, espaco_id, id])? > 0;
+        if let Some(ids) = ids {
+            gravar_ordem_dos_timers(&tx, grupo_id, espaco_id, ids)?;
+        }
+        tx.commit()?;
+        Ok(moveu)
+    }
+
+    // ---- a ordem escolhida pela pessoa (spec 040, US 040.3) ----
+
+    /// Põe os timers do grupo `grupo_id` (ou, sem grupo, do "Sem grupo" do espaço `espaco_id`) na
+    /// ordem de `ids`. Um id que não é da lista não conta; um da lista que não veio (um arquivado) fica
+    /// depois dos outros, na ordem de antes.
+    pub fn ordenar_timers(&self, grupo_id: Option<i64>, espaco_id: i64, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        gravar_ordem_dos_timers(&tx, grupo_id, espaco_id, ids)?;
+        tx.commit()
+    }
+
+    /// Põe os grupos do espaço `espaco_id` na ordem de `ids`, com as regras do `ordenar_timers`.
+    pub fn ordenar_grupos(&self, espaco_id: i64, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let atuais = grupos_da_lista(&tx, espaco_id)?;
+        for (i, id) in na_ordem(&atuais, ids).into_iter().enumerate() {
+            tx.execute("UPDATE grupos SET ordem = ?1 WHERE id = ?2", params![i as i64, id])?;
+        }
+        tx.commit()
+    }
+
+    /// Põe o timer (recém-criado) no topo da lista dele.
+    pub fn timer_no_topo(&self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE timers SET ordem = (SELECT min(x.ordem) - 1 FROM timers x
+             WHERE x.grupo_id IS timers.grupo_id AND (timers.grupo_id IS NOT NULL OR x.espaco_id = timers.espaco_id)) WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// Põe o grupo (recém-criado) no topo da lista do espaço dele.
+    pub fn grupo_no_topo(&self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE grupos SET ordem = (SELECT min(x.ordem) - 1 FROM grupos x WHERE x.espaco_id = grupos.espaco_id) WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// Os timers do grupo (ou do "Sem grupo" do espaço), na ordem; os arquivados, no fim.
+    pub fn lista_de_timers(&self, grupo_id: Option<i64>, espaco_id: i64) -> Result<Vec<i64>> {
+        timers_da_lista(&self.conn, grupo_id, espaco_id)
+    }
+
+    /// Os grupos do espaço, na ordem; os arquivados, no fim.
+    pub fn lista_de_grupos(&self, espaco_id: i64) -> Result<Vec<i64>> {
+        grupos_da_lista(&self.conn, espaco_id)
     }
 
     /// O nome de cada grupo (os arquivados também).
@@ -668,7 +801,8 @@ impl Banco {
     }
 
     /// `criar_timer_em` com o espaço do timer sem grupo (rodada 20). Com grupo, o timer guarda o
-    /// espaço do grupo (o que vale é sempre o do grupo).
+    /// espaço do grupo (o que vale é sempre o do grupo). Ele entra no fim da lista (spec 040; o app põe
+    /// o novo no topo, `timer_no_topo`).
     pub fn criar_timer_no(&self, grupo_id: Option<i64>, espaco_id: i64, nome: &str, cor: &str, agora: Ms, fuso_min: i32) -> Result<i64> {
         let zerado = inicio_de_hoje(&self.conn, agora, fuso_min)?;
         let espaco = match grupo_id {
@@ -680,8 +814,10 @@ impl Banco {
             None => espaco_id,
         };
         self.conn.execute(
-            "INSERT INTO timers (grupo_id, nome, cor, zerado_em, espaco_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![grupo_id, nome, cor, zerado, espaco],
+            "INSERT INTO timers (grupo_id, espaco_id, nome, cor, zerado_em, ordem)
+             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT coalesce(max(x.ordem), -1) + 1 FROM timers x
+             WHERE x.grupo_id IS ?1 AND (?1 IS NOT NULL OR x.espaco_id = ?2)))",
+            params![grupo_id, espaco, nome, cor, zerado],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
@@ -894,14 +1030,7 @@ impl Banco {
     /// rodada 20).
     pub fn editar_timer_com_ocultas(&self, t: &Timer, ocultas: &[i64]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE timers SET grupo_id=?1, nome=?2, cor=?3, link_card=?4, ordem=?5, arquivado=?6, link_card_nome=?7,
-             atividade_padrao_id=?8, espaco_id=?9, sigla=?10 WHERE id=?11",
-            params![
-                t.grupo_id, t.nome, t.cor, t.link_card, t.ordem, t.arquivado, t.link_card_nome, t.atividade_padrao_id,
-                t.espaco_id, t.sigla, t.id
-            ],
-        )?;
+        gravar_timer(&tx, t)?;
         tx.execute("DELETE FROM timer_atividades_ocultas WHERE timer_id = ?1", params![t.id])?;
         for a in ocultas {
             tx.execute(
@@ -913,15 +1042,7 @@ impl Banco {
     }
 
     pub fn editar_timer(&self, t: &Timer) -> Result<()> {
-        self.conn.execute(
-            "UPDATE timers SET grupo_id=?1, nome=?2, cor=?3, link_card=?4, ordem=?5, arquivado=?6, link_card_nome=?7,
-             atividade_padrao_id=?8, espaco_id=?9, sigla=?10 WHERE id=?11",
-            params![
-                t.grupo_id, t.nome, t.cor, t.link_card, t.ordem, t.arquivado, t.link_card_nome, t.atividade_padrao_id,
-                t.espaco_id, t.sigla, t.id
-            ],
-        )?;
-        Ok(())
+        gravar_timer(&self.conn, t)
     }
 
     /// Timers nao arquivados, por `ordem`, `id`.
@@ -1639,6 +1760,94 @@ mod testes {
         t.nome = "A2".into();
         b.editar_timer(&t).unwrap();
         assert_eq!(b.timers().unwrap()[0].nome, "A2");
+    }
+
+    /// Spec 040 (US 040.3): a ordem escolhida fica gravada, o novo do app entra no topo, só os da lista
+    /// mudam, e editar não mexe no lugar.
+    #[test] fn a_ordem_dos_timers_e_dos_grupos_fica_gravada() {
+        let b = Banco::abrir_memoria().unwrap();
+        let g = b.criar_grupo("Projeto A", "#fff").unwrap();
+        let g2 = b.criar_grupo("Projeto B", "#fff").unwrap();
+        let [t1, t2, t3] = ["A", "B", "C"].map(|n| b.criar_timer(Some(g), n, "#111").unwrap());
+        let fora = b.criar_timer(Some(g2), "Fora", "#111").unwrap();
+        let ids = |g: Option<i64>| b.timers().unwrap().into_iter().filter(|t| t.grupo_id == g).map(|t| t.id).collect::<Vec<_>>();
+        let grupos = || b.grupos().unwrap().iter().map(|g| g.id).collect::<Vec<_>>();
+        // um repetido e um de outro grupo não contam; o que não veio fica no fim
+        b.ordenar_timers(Some(g), ESPACO_PRIMEIRO, &[t3, fora, t1, t3]).unwrap();
+        assert_eq!(ids(Some(g)), [t3, t1, t2]);
+        assert_eq!(b.timers().unwrap().iter().find(|t| t.id == fora).unwrap().ordem, 0, "o outro grupo não muda");
+        let t4 = b.criar_timer(Some(g), "D", "#111").unwrap();
+        assert_eq!(ids(Some(g)), [t3, t1, t2, t4]);
+        b.timer_no_topo(t4).unwrap();
+        assert_eq!(ids(Some(g)), [t4, t3, t1, t2]);
+        // o diálogo aberto antes do arrastar grava a ordem velha dele: ela não conta
+        let ler = |id: i64| b.timers().unwrap().into_iter().find(|t| t.id == id).unwrap();
+        b.editar_timer_com_ocultas(&Timer { nome: "C2".into(), ordem: 99, ..ler(t3) }, &[]).unwrap();
+        assert_eq!((ids(Some(g)), ler(t3).nome.as_str()), (vec![t4, t3, t1, t2], "C2"));
+        // trocar de grupo pelo editar: no topo do outro
+        b.editar_timer(&Timer { grupo_id: Some(g2), ..ler(t3) }).unwrap();
+        assert_eq!((ids(Some(g)), ids(Some(g2))), (vec![t4, t1, t2], vec![t3, fora]));
+        // os grupos
+        b.ordenar_grupos(ESPACO_PRIMEIRO, &[g2, g]).unwrap();
+        assert_eq!(grupos(), [g2, g]);
+        let velho = b.grupos().unwrap().into_iter().find(|x| x.id == g).unwrap();
+        b.editar_grupo(&Grupo { nome: "Projeto A2".into(), ordem: -5, ..velho }).unwrap();
+        assert_eq!(grupos(), [g2, g]);
+        let g3 = b.criar_grupo("Novo", "#fff").unwrap();
+        b.grupo_no_topo(g3).unwrap();
+        assert_eq!(grupos(), [g3, g2, g]);
+    }
+
+    /// Spec 040: mover leva ao topo da lista nova, ou ao lugar onde foi solto, e o "Sem grupo" de cada
+    /// espaço tem a ordem dele.
+    #[test] fn mover_entra_no_topo_e_o_sem_grupo_e_por_espaco() {
+        let b = Banco::abrir_memoria().unwrap();
+        let outro = b.criar_espaco("Pessoal", "#2fd19b").unwrap();
+        let g = b.criar_grupo("Projeto A", "#fff").unwrap();
+        let [t1, t2] = ["A", "B"].map(|n| b.criar_timer(Some(g), n, "#111").unwrap());
+        let [s1, s2] = ["S1", "S2"].map(|n| b.criar_timer_no(None, ESPACO_PRIMEIRO, n, "#111", 0, 0).unwrap());
+        let [p1, p2] = ["P1", "P2"].map(|n| b.criar_timer_no(None, outro, n, "#111", 0, 0).unwrap());
+        let ids = |g: Option<i64>, e: i64| {
+            b.timers().unwrap().into_iter().filter(|t| t.grupo_id == g && t.espaco_id == e).map(|t| t.id).collect::<Vec<_>>()
+        };
+        b.ordenar_timers(None, outro, &[p2, p1, s2]).unwrap();
+        assert_eq!((ids(None, outro), ids(None, ESPACO_PRIMEIRO)), (vec![p2, p1], vec![s1, s2]));
+        b.mover_timer(t2, None, outro, None).unwrap();
+        assert_eq!(ids(None, outro), [t2, p2, p1]);
+        // de volta: no topo, e depois no lugar de antes
+        b.mover_timer(t2, Some(g), ESPACO_PRIMEIRO, None).unwrap();
+        assert_eq!(b.lista_de_timers(Some(g), ESPACO_PRIMEIRO).unwrap(), [t2, t1]);
+        b.ordenar_timers(Some(g), ESPACO_PRIMEIRO, &[t1, t2]).unwrap();
+        assert_eq!(ids(Some(g), ESPACO_PRIMEIRO), [t1, t2]);
+        // para onde ele já está: fica no lugar
+        b.mover_timer(t2, Some(g), ESPACO_PRIMEIRO, None).unwrap();
+        assert_eq!(ids(Some(g), ESPACO_PRIMEIRO), [t1, t2]);
+        // solto entre os dois do "Sem grupo"
+        b.mover_timer(t1, None, ESPACO_PRIMEIRO, Some(&[s1, t1, s2])).unwrap();
+        assert_eq!((ids(None, ESPACO_PRIMEIRO), ids(Some(g), ESPACO_PRIMEIRO)), (vec![s1, t1, s2], vec![t2]));
+        // o grupo noutro espaço: no topo
+        let casa = b.criar_grupo_em("Casa", "#fff", outro).unwrap();
+        b.mover_grupo(g, outro).unwrap();
+        assert_eq!(b.grupos().unwrap().iter().filter(|x| x.espaco_id == outro).map(|x| x.id).collect::<Vec<_>>(), [g, casa]);
+        // o espaço velho guardado no timer não atrapalha a ordem do grupo
+        let t3 = b.criar_timer(Some(g), "C", "#111").unwrap();
+        b.ordenar_timers(Some(g), outro, &[t3, t2]).unwrap();
+        assert_eq!(b.timers().unwrap().iter().filter(|t| t.grupo_id == Some(g)).map(|t| t.id).collect::<Vec<_>>(), [t3, t2]);
+    }
+
+    /// Spec 040: os timers de um grupo arquivado aparecem no "Sem grupo" do espaço dele, e se ordenam lá.
+    #[test] fn o_timer_de_um_grupo_arquivado_se_ordena_no_sem_grupo() {
+        let b = Banco::abrir_memoria().unwrap();
+        let g = b.criar_grupo("Velho", "#fff").unwrap();
+        let t1 = b.criar_timer(Some(g), "A", "#111").unwrap();
+        let t2 = b.criar_timer(None, "B", "#111").unwrap();
+        let velho = b.grupos().unwrap().remove(0);
+        b.editar_grupo(&Grupo { arquivado: true, ..velho }).unwrap();
+        let ids = || b.timers().unwrap().iter().map(|t| t.id).collect::<Vec<_>>();
+        b.ordenar_timers(None, ESPACO_PRIMEIRO, &[t2, t1]).unwrap();
+        assert_eq!(ids(), [t2, t1]);
+        b.ordenar_timers(None, ESPACO_PRIMEIRO, &[t1, t2]).unwrap();
+        assert_eq!(ids(), [t1, t2]);
     }
 
     #[test] fn aplicar_abre_e_fecha_trecho() {

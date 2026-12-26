@@ -206,7 +206,8 @@ function criarTimers() {
         const g = s.grupos.filter((x) => x.id !== null).reduce((m, x) => (m === null || x.id > m.id ? x : m), null);
         grupoId = g?.id ?? null;
       }
-      for (const t of faltamCriar(timers, criados)) {
+      // spec 040: cada timer novo entra no topo; de trás para a frente, a lista fica na ordem escrita
+      for (const t of faltamCriar(timers, criados).reverse()) {
         const i = timers.indexOf(t);
         await chamar('criar_timer', { grupo_id: grupoId, nome: t, cor: PALETA[i % PALETA.length] });
         criados.push(t);
