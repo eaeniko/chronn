@@ -31,12 +31,16 @@ fn agir(
         // sem banco (a troca falhou de vez): nada vai para o banco em memória
         n.checar_banco()?;
         let agora = agora_ms();
-        let mud = f(&mut n, agora)?;
-        n.aplicar(&mud)?;
-        n.snapshot(agora)?
+        // com o banco preso, o motor já mudou e a gravação espera (A21): a tela mostra o erro e
+        // também o estado de agora
+        match f(&mut n, agora) {
+            Ok(mud) => n.aplicar(&mud).and_then(|_| n.snapshot(agora)),
+            Err(e) if n.tem_pendentes() => Err(e),
+            Err(e) => return Err(e),
+        }
     };
     avisar(app);
-    Ok(snap)
+    snap
 }
 
 fn nome_valido(nome: &str) -> Result<&str, String> {
@@ -918,8 +922,7 @@ pub fn link_dos_creditos(qual: &str) -> Option<&'static str> {
 pub fn abrir_link(qual: String) -> Result<(), String> {
     let url = link_dos_creditos(&qual).ok_or(ta("erro.link"))?;
     // o Explorer entrega o https ao navegador padrão (como o "Abrir pasta" dos backups)
-    let programa = if cfg!(windows) { "explorer" } else { "open" };
-    std::process::Command::new(programa).arg(url).spawn().map_err(|e| tfa("erro.abrir_link", &[&e.to_string()]))?;
+    std::process::Command::new(explorador()).arg(url).spawn().map_err(|e| tfa("erro.abrir_link", &[&e.to_string()]))?;
     Ok(())
 }
 
@@ -1195,9 +1198,12 @@ pub fn backup_restaurar(app: AppHandle, estado: State<'_, Estado>, nome: String)
         let (fuso, dia) = fuso_local();
         let agora = agora_ms();
         n.restaurar_backup(&fila::caminhos::backups(), &nome, &fila::caminhos::banco(), agora_local(), agora, fuso, dia)?;
-        n.gravar_hook_json(&fila::caminhos::hook_json())?;
+        // o backup já está restaurado: o `hook.json` que falha agora fica para o laço (A24)
+        n.atualizar_hook_json(&fila::caminhos::hook_json());
         n.snapshot(agora)?
     };
+    // as pastas ignoradas são as do backup: as distros do WSL ligadas recebem também (A22)
+    crate::wsl_app::regravar_hook_json_das_distros(snap.config.wsl_distros.clone(), snap.config.pastas_ignoradas.clone());
     avisar(&app);
     Ok(snap)
 }
@@ -1205,8 +1211,18 @@ pub fn backup_restaurar(app: AppHandle, estado: State<'_, Estado>, nome: String)
 /// Abre a pasta no Explorer (fora do Windows, o `open`), sem esperar: o "Abrir pasta" dos backups
 /// e o "Sim" da caixa dos dados que não abrem (spec 008).
 pub fn abrir_no_explorador(pasta: &Path) -> std::io::Result<()> {
-    let programa = if cfg!(windows) { "explorer" } else { "open" };
-    std::process::Command::new(programa).arg(pasta).spawn().map(drop)
+    std::process::Command::new(explorador()).arg(pasta).spawn().map(drop)
+}
+
+/// O Explorer do Windows, pelo caminho completo (US 013.3); fora do Windows, o `open`.
+fn explorador() -> PathBuf {
+    if cfg!(windows) { crate::wsl_real::programa_do_windows(&["explorer.exe"]) } else { "open".into() }
+}
+
+/// O PowerShell do Windows, pelo caminho completo (US 013.3).
+#[cfg(windows)]
+fn powershell() -> PathBuf {
+    crate::wsl_real::programa_do_windows(&["System32", "WindowsPowerShell", "v1.0", "powershell.exe"])
 }
 
 /// "Abrir pasta": a pasta dos backups no Explorer.
@@ -1279,7 +1295,7 @@ pub fn apagar_perfil_teste(app: AppHandle) -> Result<(), String> {
         const SEM_JANELA: u32 = 0x0800_0000;
         // um processo destacado espera este app terminar (o banco e o WebView2 abertos não
         // deixam apagar) e apaga as pastas
-        std::process::Command::new("powershell")
+        std::process::Command::new(powershell())
             .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &linha_de_apagar(std::process::id(), &pastas)])
             .creation_flags(SEM_JANELA)
             .spawn()
@@ -1413,6 +1429,21 @@ pub fn desfazer_apagar(app: AppHandle, estado: State<'_, Estado>, apagado: nucle
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// US 013.3: os programas do Windows só pelo caminho completo. Pelo nome, o Windows procura
+    /// primeiro na pasta do app, onde a pessoa pode gravar.
+    #[test]
+    fn us0133_os_programas_do_windows_vao_pelo_caminho_completo() {
+        // as chamadas deste arquivo, no próprio código: nenhuma pelo nome
+        let codigo = include_str!("comandos.rs").split("mod testes {").next().unwrap();
+        for nome in ["explorer", "powershell"] {
+            assert!(!codigo.contains(&format!("\"{nome}\"")), "{nome} chamado só pelo nome");
+        }
+        #[cfg(windows)]
+        for p in [explorador(), powershell()] {
+            assert!(p.is_absolute() && p.is_file(), "{}", p.display());
+        }
+    }
 
     #[test]
     fn os_links_dos_creditos_sao_so_os_dois_fixos() {

@@ -3,6 +3,7 @@
 // O evento "estado-mudou" pede snapshot novo e redesenha a visão; a cada segundo só os números
 // andam, e as réguas da linha do tempo são redesenhadas uma vez por minuto.
 import { chamar, aoMudar, ouvir } from './api.js';
+import { criarEspera, trocarDesenho, esquecerDesenhos } from './espera.js';
 import { estadoDoIcone, abrirAtualizar } from './atualizacao.js';
 import { curto, relogio, relogioGrande, horaMin, totalDeTimers, totalDoGrupo, dataDoDia, trocarTexto, msDeHoje, desdeTexto, desdeDeAntes, usarTotal, dicaDoTotalDoDia, itensDoMenuZerar, temaResolvido, segueOSistema, REUNIAO } from './formato.js';
 import {
@@ -20,6 +21,7 @@ import {
   htmlDaFaixaDaPergunta,
   saidaDaPergunta,
   destinoDoFocoDaPergunta,
+  botaoDaMesmaResposta,
   sempreDoBotao,
   htmlDoMenuZerar,
   esc,
@@ -90,7 +92,7 @@ import {
   GRUPO_NOME_MAX,
   ligarProgramaATimer,
 } from './editar.js';
-import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro, irParaSecao } from './ajustes.js';
+import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro, irParaSecao, seguirAtualizacao } from './ajustes.js';
 import { inicioSemTimers, semTimers, primeiroUso } from './primeiro-uso.js';
 import { NOME_APP, nomearPagina, linhaDoConsole } from './nome.js';
 import { vigiarTitulos, trocarTitulo } from './titulos.js';
@@ -371,7 +373,12 @@ async function terminarRenomear(r, nome, comTeclado) {
   if (!comTeclado) await depoisDoClique(document, ultimoMousedown);
   const g = snap?.grupos.find((x) => x.id === r.grupoId);
   if (nome && g) await agir('editar_grupo', { grupo: grupoParaSalvar({ ...g, nome }) });
-  desenhar();
+  // o cabeçalho foi trocado à mão: sem isto, o nome recusado pelo núcleo ficaria à vista
+  esquecerDesenhos();
+  // depois da gravação, o mouse já pode estar apertado noutro botão (D51); com o teclado, o foco
+  // volta logo abaixo e precisa do desenho pronto
+  if (comTeclado) desenhar();
+  else espera.pedir();
   if (comTeclado) document.querySelector(`.corpo [data-acao="menu-grupo"][data-grupo="${r.grupoId}"]`)?.focus();
 }
 
@@ -395,6 +402,7 @@ function desenharPerguntas() {
     const acao = saidaDaPergunta(el.dataset.html, html, comMovimento());
     const sai = acao === 'sai';
     const tinhaFoco = el.contains(document.activeElement);
+    const focado = tinhaFoco ? { ...document.activeElement.dataset } : null;
     clearTimeout(perguntaSaindo);
     el.classList.remove('saindo');
     el.inert = false;
@@ -414,10 +422,14 @@ function desenharPerguntas() {
       }, 150);
     } else {
       el.innerHTML = html;
+      // com o foco na faixa, o leitor de tela diz qual é a pergunta
+      el.querySelector('.pg-txt')?.setAttribute('id', 'pergunta-texto');
     }
     if (tinhaFoco) {
       const destino = destinoDoFocoDaPergunta(acao, html, visao === 'ajustes');
-      (destino === 'pergunta' ? el.querySelector('.o button') : $(destino === 'voltar' ? '#bt-voltar' : '#bt-telas'))?.focus({ preventScroll: true });
+      const botoes = [...el.querySelectorAll('.o button')];
+      const mesmo = botoes[botaoDaMesmaResposta(focado, botoes.map((b) => b.dataset))];
+      (destino === 'pergunta' ? (mesmo ?? el) : $(destino === 'voltar' ? '#bt-voltar' : '#bt-telas'))?.focus({ preventScroll: true });
     }
   }
   el.hidden = !p && !el.classList.contains('saindo');
@@ -441,6 +453,9 @@ function desenharAgora() {
   if (tinhaFoco) (el.querySelector('button') ?? $('#bt-telas'))?.focus({ preventScroll: true });
 }
 
+/** O desenho pedido pelo núcleo ou pelo relógio: espera o soltar do mouse (D51). */
+const espera = criarEspera({ desenhar });
+
 function desenhar() {
   if (!snap || !visao) return;
   desenharPerguntas();
@@ -460,9 +475,9 @@ function desenhar() {
 
   preservando(() => {
     if (visao === 'painel') desenharPainel(atual, agora);
-    else if (visao === 'cartoes') $('#v-cartoes').innerHTML = visaoCartoes(snap, agora, fechados, selecionado, abaDaTela());
+    else if (visao === 'cartoes') trocarDesenho($('#v-cartoes'), visaoCartoes(snap, agora, fechados, selecionado, abaDaTela()));
     else if (visao === 'foco') desenharFoco(atual, agora);
-    else $('#v-linha').innerHTML = visaoLinha(snap, meiaNoite(), agora, abaDaTela());
+    else trocarDesenho($('#v-linha'), visaoLinha(snap, meiaNoite(), agora, abaDaTela()));
   });
   desenharTopoDaAba();
   minutoDesenhado = Math.floor(agora / 60_000);
@@ -553,17 +568,17 @@ window.addEventListener('resize', ajustarCabecalho);
 function desenharPainel(atual, agora) {
   const a = abaDaTela();
   const grupos = gruposDaAba(snap, a);
-  $('#grupos').innerHTML = listaDoPainel(snap, a, agora, fechados, selecionado);
+  trocarDesenho($('#grupos'), listaDoPainel(snap, a, agora, fechados, selecionado));
   const foco = $('#foco');
   if (atual) {
     const g = grupoDe(atual);
-    foco.innerHTML = relogioFoco(atual, agora, g) + destino(atual, g);
+    trocarDesenho(foco, relogioFoco(atual, agora, g) + destino(atual, g));
     foco.style.setProperty('--c', cor(atual.cor));
     foco.style.setProperty('--c-sobre', iconeSobre(atual.cor));
   } else {
-    foco.innerHTML = painelSemSelecao(grupos);
+    trocarDesenho(foco, painelSemSelecao(grupos));
   }
-  $('#linha').innerHTML = linhaDoPainel(grupos, agora);
+  trocarDesenho($('#linha'), linhaDoPainel(grupos, agora));
 }
 
 /**
@@ -574,16 +589,16 @@ const linhaDoPainel = (grupos, agora) =>
   secaoLinhaDoPainel(grupos, meiaNoite(), agora, { mostrar: snap.config.painel_linha !== false, aberta: !fechados.has(CHAVE_LINHA) });
 
 function desenharFoco(atual, agora) {
-  $('#v-foco').innerHTML = visaoFoco(snap, agora, fechados, atual, atual ? grupoDe(atual) : null, meiaNoite());
+  trocarDesenho($('#v-foco'), visaoFoco(snap, agora, fechados, atual, atual ? grupoDe(atual) : null, meiaNoite()));
 }
 
 /** Uma vez por minuto: as réguas e o que mostra minutos (blocos abertos crescem). */
 function desenharMinuto(agora) {
   preservando(() => {
-    if (visao === 'painel') $('#linha').innerHTML = linhaDoPainel(gruposDaAba(snap, abaDaTela()), agora);
-    else if (visao === 'linha') $('#v-linha').innerHTML = visaoLinha(snap, meiaNoite(), agora, abaDaTela());
+    if (visao === 'painel') trocarDesenho($('#linha'), linhaDoPainel(gruposDaAba(snap, abaDaTela()), agora));
+    else if (visao === 'linha') trocarDesenho($('#v-linha'), visaoLinha(snap, meiaNoite(), agora, abaDaTela()));
     else if (visao === 'foco') desenharFoco(timerSelecionado(), agora);
-    else if (visao === 'cartoes') $('#v-cartoes').innerHTML = visaoCartoes(snap, agora, fechados, selecionado, abaDaTela());
+    else if (visao === 'cartoes') trocarDesenho($('#v-cartoes'), visaoCartoes(snap, agora, fechados, selecionado, abaDaTela()));
   });
 }
 
@@ -592,7 +607,8 @@ function andar() {
   if (!snap) return;
   const agora = Date.now();
   const minuto = Math.floor(agora / 60_000);
-  if (minuto !== minutoDesenhado) {
+  // com o mouse apertado, a volta do minuto fica para o segundo seguinte (D51)
+  if (minuto !== minutoDesenhado && !espera.apertado()) {
     minutoDesenhado = minuto;
     desenharMinuto(agora);
   }
@@ -1609,6 +1625,8 @@ function mostrarAtualizacao(n) {
 function vigiarAtualizacao() {
   chamar('atualizacao_estado').then(mostrarAtualizacao, (e) => console.error('worktimer: atualizacao_estado', e));
   ouvir('atualizacao', mostrarAtualizacao).catch((e) => console.error('worktimer: atualizacao', e));
+  // e a linha do Sobre, com os Ajustes abertos (D63)
+  ouvir('atualizacao', seguirAtualizacao).catch((e) => console.error('worktimer: atualizacao', e));
 }
 
 /**
@@ -1653,7 +1671,7 @@ aoMudar((s) => {
     if (querAjustes) abrirAjustes(secaoDoPedido(querAjustes));
     pedirAjustes();
   }
-  desenhar();
+  espera.pedir();
   // com timers e os hooks desligados, a faixa "Ligar" (os timers podem ter acabado de nascer)
   mostrarFaixaHooks();
   mostrarFaixaWsl();

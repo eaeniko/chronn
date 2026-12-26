@@ -3,6 +3,29 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.3] - 2026-12-25
+
+### Fixed
+- Time is no longer lost when the data file cannot be written for a while (another program holding
+  it, a full disk). The changes wait and are saved in order.
+- A Claude conversation you resume after more than 7 days keeps the timer you chose. Answering
+  "Which timer should count it?" no longer moves hours that are already in another timer.
+- Every click on the buttons of the main window works, even if the screen updates while you press.
+- With the keyboard, a new question no longer moves the focus to a different answer.
+- Restoring a backup keeps Claude Code on WSL connected, and your windows where they are.
+- Removing the rule of a program in use, and then picking another timer for it, no longer counts
+  the same time twice.
+- Claude Code events are no longer lost when they are very large or arrive while the queue is being
+  cleaned.
+- Rules and "Never count" work for sites with "_" in the name.
+- "Take the tour" opens the tour at the end of the first setup.
+- About shows a new version as soon as the daily check finds it.
+
+### Changed
+- Errors while counting and in the automatic backups are written to `avisos.log`, in the data
+  folder, with a size limit. It never has conversation text or window titles.
+- File Explorer and PowerShell are opened by their full Windows path.
+
 ## [0.7.2] - 2026-12-25
 
 ### Added

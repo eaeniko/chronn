@@ -1,10 +1,10 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
-use std::io::{Read, Write};
+use std::io::Write;
 
 fn executar() -> Option<()> {
-    let mut buf = Vec::new();
-    std::io::stdin().take(1_000_000).read_to_end(&mut buf).ok()?;
-    let entrada: serde_json::Value = serde_json::from_slice(&buf).ok()?;
+    // a entrada inteira, sem guardar o que não vai para a fila: um `PostToolUse` com uma resposta
+    // grande passa de 1 MB, e cortada ela não é lida (US 013.5)
+    let entrada = fila::ler_entrada(std::io::stdin().lock())?;
     let ignoradas: Vec<String> = std::fs::read(fila::caminhos::hook_json())
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())

@@ -583,7 +583,7 @@ test('spec 025 (US 025.2): sem o cabeçalho de espaço no Painel; em "Todos", o 
   assert.match(visaoCartoes(s, AGORA, new Set(), null, null), /class="esp-h"/);
   // o painel.js desenha a lista por ela (o secoesDaAba fica para os Cartões)
   const p = fonte('painel.js');
-  assert.match(p, /\$\('#grupos'\)\.innerHTML = listaDoPainel\(snap, a, agora, fechados, selecionado\);/);
+  assert.match(p, /trocarDesenho\(\$\('#grupos'\), listaDoPainel\(snap, a, agora, fechados, selecionado\)\);/);
   assert.doesNotMatch(p, /secoesDaAba|secaoGrupo/);
   // o renomear no lugar guarda a seta e o quadradinho
   assert.match(p, /caixa\.innerHTML = `\$\{gd\.querySelector\('\.fd'\)\?\.outerHTML \?\? ''\}\$\{gd\.querySelector\('\.qd'\)\?\.outerHTML \?\? ''\}<input class="g-ren"/);
@@ -663,7 +663,7 @@ test('spec 025 (US 025.2): a linha do tempo presa embaixo, fora da rolagem da li
   // recolhida, só o cabeçalho; desligada, nada (a lista ocupa a coluna inteira)
   assert.doesNotMatch(secaoLinhaDoPainel(seis, 0, AGORA, { mostrar: true, aberta: false }), /class="tl"/);
   assert.equal(secaoLinhaDoPainel(seis, 0, AGORA, { mostrar: false, aberta: true }), '');
-  assert.match(fonte('painel.js'), /\$\('#linha'\)\.innerHTML = linhaDoPainel\(grupos, agora\);/);
+  assert.match(fonte('painel.js'), /trocarDesenho\(\$\('#linha'\), linhaDoPainel\(grupos, agora\)\);/);
 });
 
 test('spec 025: o tour e as dicas acham a linha do Painel; o texto do tour fala da linha (pt e en); o mini-tour dos Cartões aponta o .kc', () => {
@@ -1387,7 +1387,7 @@ test('spec 025 (D37): o painel do timer sem seleção: o círculo tracejado com 
   assert.equal(componentes.painelSemSelecao(vazios), '', 'só grupos vazios: o painel vazio');
   assert.equal(componentes.painelSemSelecao([]), '', 'sem grupo nenhum: o painel vazio');
   assert.match(noIdioma('en', () => componentes.painelSemSelecao(comTimer)), /<b>Pick a timer<\/b><p>Click a timer in the list to see its activities and the Claude sessions linked to it\.<\/p>/);
-  assert.match(fonte('painel.js'), /\} else \{\n {4}foco\.innerHTML = painelSemSelecao\(grupos\);\n {2}\}/);
+  assert.match(fonte('painel.js'), /\} else \{\n {4}trocarDesenho\(foco, painelSemSelecao\(grupos\)\);\n {2}\}/);
   assert.match(regra('app.css', '.vz-p'), /width: 3rem; height: 3rem; border-radius: 50%; border: 2px dashed var\(--bd\);/);
 });
 

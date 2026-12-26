@@ -12,7 +12,7 @@ use crate::relatorio::{acumulado, Acumulado, Zerados};
 use crate::tempo::{dia_de, inicio_do_dia, Ms};
 
 mod arquivo;
-pub use arquivo::{lugar_ocupado, Apagado, Linhas, TempoGuardado};
+pub use arquivo::{lugar_ocupado, recusa_definitiva, Apagado, Linhas, TempoGuardado};
 
 /// Esquema da versão 1 (o banco novo passa por ele e depois pelas migrações).
 pub(crate) const ESQUEMA_V1: &str = "
@@ -1007,7 +1007,7 @@ impl Banco {
                 Mudanca::FechouLinha { inicio, fim, .. } => self.mexeu_no_passado(Some((*inicio).min(*fim))),
                 Mudanca::Reatribuir { .. } => self.mexeu_no_passado(None),
                 // muda também as linhas abertas, que podem ser de antes do `desde` (spec 007)
-                Mudanca::ReatribuirDesde { .. } => self.mexeu_no_passado(None),
+                Mudanca::ReatribuirDesde { .. } | Mudanca::ReatribuirSemTimer { .. } => self.mexeu_no_passado(None),
                 Mudanca::Sessao(_) | Mudanca::Encerrados { .. } | Mudanca::Conta { .. } | Mudanca::Pergunta(..) | Mudanca::PerguntaResolvida(_)
                 | Mudanca::ProgramaPerguntado(_) => {}
             }
@@ -1073,6 +1073,16 @@ impl Banco {
                          atividade_id = COALESCE((SELECT atividade_padrao_id FROM timers WHERE id = ?1), atividade_id)
                          WHERE sessao_id = ?2 AND (inicio >= ?3 OR fim IS NULL)",
                         params![timer_id, sessao_id, desde],
+                    )?;
+                    tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
+                }
+                // só os sem timer (N20); as linhas abertas da sessão mudam também, como no motor
+                Mudanca::ReatribuirSemTimer { sessao_id, timer_id } => {
+                    tx.execute(
+                        "UPDATE trechos SET timer_id = ?1,
+                         atividade_id = COALESCE((SELECT atividade_padrao_id FROM timers WHERE id = ?1), atividade_id)
+                         WHERE sessao_id = ?2 AND (timer_id IS NULL OR fim IS NULL)",
+                        params![timer_id, sessao_id],
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
                 }
@@ -1307,31 +1317,17 @@ impl Banco {
     }
 
     pub fn sessoes_desde(&self, t: Ms) -> Result<Vec<Sessao>> {
-        let mut st = self.conn.prepare(
-            "SELECT id, cwd, nome, transcript, timer_id, estado, ultimo_evento, terminou_em, criada_em, ligacao, desligada_em, origem, conta
-             FROM sessoes WHERE ultimo_evento >= ?1 ORDER BY ultimo_evento, id",
-        )?;
-        let v = st.query_map(params![t], |r| {
-            let estado: String = r.get(5)?;
-            // valor desconhecido (de uma versão mais nova): sem origem
-            let ligacao: Option<String> = r.get(9)?;
-            Ok(Sessao {
-                id: r.get(0)?,
-                cwd: r.get(1)?,
-                nome: r.get(2)?,
-                transcript: r.get(3)?,
-                timer_id: r.get(4)?,
-                estado: EstadoSessao::de_str(&estado).ok_or_else(|| texto_invalido(5, estado))?,
-                ultimo_evento: r.get(6)?,
-                terminou_em: r.get(7)?,
-                criada_em: r.get(8)?,
-                ligacao: ligacao.as_deref().and_then(Ligacao::de_str),
-                desligada_em: r.get(10)?,
-                origem: r.get(11)?,
-                conta: r.get(12)?,
-            })
-        })?;
+        let mut st = self.conn.prepare(&format!("SELECT {COLUNAS_SESSAO} FROM sessoes WHERE ultimo_evento >= ?1 ORDER BY ultimo_evento, id"))?;
+        let v = st.query_map(params![t], ler_sessao)?;
         v.collect()
+    }
+
+    /// A sessão `id`, de qualquer data (N20: a conversa retomada depois dos dias que o app carrega ao
+    /// abrir).
+    pub fn sessao(&self, id: &str) -> Result<Option<Sessao>> {
+        let mut st = self.conn.prepare_cached(&format!("SELECT {COLUNAS_SESSAO} FROM sessoes WHERE id = ?1"))?;
+        let mut v = st.query_map(params![id], ler_sessao)?;
+        v.next().transpose()
     }
 
     // ---- contas do Claude (rodada 28) ----
@@ -1494,6 +1490,13 @@ impl Banco {
             .optional()
     }
 
+    /// As chaves da config que começam com `prefixo`, com o valor.
+    pub fn valores_com_prefixo(&self, prefixo: &str) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare("SELECT chave, valor FROM config WHERE substr(chave, 1, length(?1)) = ?1 ORDER BY chave")?;
+        let v = st.query_map(params![prefixo], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        v.collect()
+    }
+
     pub fn gravar_valor(&self, chave: &str, v: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO config (chave, valor) VALUES (?1, ?2)
@@ -1523,6 +1526,32 @@ fn movida_a_mao(conn: &Connection, sessao_id: &str, pela_regra: Option<i64>) -> 
     let ultimo = v.last().and_then(|(t, _)| *t);
     let em_dois = timers.len() >= 2 && ultimo.is_some() && ultimo != pela_regra;
     Ok(ao_desligar || em_dois)
+}
+
+const COLUNAS_SESSAO: &str =
+    "id, cwd, nome, transcript, timer_id, estado, ultimo_evento, terminou_em, criada_em, ligacao, desligada_em, origem, conta";
+
+/// A linha de `sessoes`, com as colunas na ordem de `COLUNAS_SESSAO`.
+fn ler_sessao(r: &rusqlite::Row) -> Result<Sessao> {
+    let estado: String = r.get(5)?;
+    // valor desconhecido (de uma versão mais nova): sem origem
+    let ligacao: Option<String> = r.get(9)?;
+    Ok(Sessao {
+        id: r.get(0)?,
+        cwd: r.get(1)?,
+        nome: r.get(2)?,
+        transcript: r.get(3)?,
+        timer_id: r.get(4)?,
+        // idem: parada. Um erro aqui prenderia a fila inteira, porque o evento da sessão espera por ela
+        estado: EstadoSessao::de_str(&estado).unwrap_or(EstadoSessao::Parada),
+        ultimo_evento: r.get(6)?,
+        terminou_em: r.get(7)?,
+        criada_em: r.get(8)?,
+        ligacao: ligacao.as_deref().and_then(Ligacao::de_str),
+        desligada_em: r.get(10)?,
+        origem: r.get(11)?,
+        conta: r.get(12)?,
+    })
 }
 
 /// Grava a sessão. Privacidade (rodada 27): o título de uma conversa do Chat fica só em memória

@@ -497,6 +497,9 @@ pub enum Mudanca {
     /// anteriores nunca mudam de timer sozinhos, podem já ter sido lançados), e os abertos da
     /// sessão, como no motor (spec 007).
     ReatribuirDesde { sessao_id: String, timer_id: i64, desde: Ms },
+    /// Como `Reatribuir`, mas só os trechos sem timer (e os abertos da sessão, como no motor): a
+    /// resposta da pergunta "Em qual timer contar?" nunca tira horas de outro timer (N20).
+    ReatribuirSemTimer { sessao_id: String, timer_id: i64 },
     Sessao(Sessao),
     Pergunta(u64, Pergunta),
     PerguntaResolvida(u64),

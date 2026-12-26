@@ -84,6 +84,17 @@ pub fn lugar_ocupado(e: &rusqlite::Error) -> bool {
     e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation)
 }
 
+/// O banco recusou o conteúdo da gravação: tentar de novo dá o mesmo erro. O resto (o arquivo preso
+/// por outro programa, o disco cheio, a pasta sem permissão) pode passar, e a gravação espera (A21).
+pub fn recusa_definitiva(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode as C;
+    match e.sqlite_error_code() {
+        Some(C::ConstraintViolation | C::TypeMismatch | C::ParameterOutOfRange | C::TooBig | C::ApiMisuse | C::Unknown) => true,
+        Some(_) => false,
+        None => true,
+    }
+}
+
 impl Banco {
     /// Os timers escondidos (spec 004): arquivados, ou num grupo arquivado, ou num espaço
     /// arquivado (o do grupo, para o timer com grupo).

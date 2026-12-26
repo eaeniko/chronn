@@ -128,6 +128,18 @@ impl Programas {
         }
     }
 
+    /// O trecho da janela fechou em `fim`: o uso seguido, que não acaba enquanto a janela conta por
+    /// uma regra, recomeça ali. Sem a regra, o "Escolher o timer…" contaria de novo, noutro timer, o
+    /// que já foi contado (N21).
+    pub(crate) fn contou_ate(&mut self, fim: Ms) {
+        if let Some((_, desde)) = &mut self.uso {
+            *desde = (*desde).max(fim);
+        }
+        if let Some((_, desde)) = &mut self.uso_troca {
+            *desde = (*desde).max(fim);
+        }
+    }
+
     /// O relógio voltou para trás (spec 007): a espera da troca, o tempo no Chronn e o uso seguido,
     /// contados no relógio adiantado, recomeçam no certo.
     pub(crate) fn relogio_voltou(&mut self) {
@@ -362,9 +374,17 @@ impl Motor {
             return;
         }
         let chave = a.foco.as_ref().filter(|f| !f.anonima).map(Foco::chave);
+        // com alguém cuidando do programa, o uso recomeça a cada amostra: tirada a regra (ou o "nunca
+        // conta"), a pergunta conta dali, sem levar o que foi contado, pausado ou recusado (N21)
+        let cuidado = a.foco.as_ref().is_some_and(|f| {
+            self.nunca_conta(f) || regra_do_foco(&self.programas.regras, &f.processo, f.site.as_deref(), |_| true).is_some()
+        });
         let p = &mut self.programas;
         if p.uso.as_ref().map(|(c, _)| c) == chave.as_ref() {
             p.uso_troca = None;
+            if let Some((_, desde)) = p.uso.as_mut().filter(|_| cuidado) {
+                *desde = a.t;
+            }
         } else if p.uso.is_none() {
             p.uso = chave.map(|c| (c, a.t));
             p.uso_troca = None;
@@ -1591,6 +1611,47 @@ mod testes {
         assert!(m.perguntas.is_empty());
         let volta = hs(9, 2, 5);
         assert_eq!(seguidas(&mut m, volta, volta + S5, blender), vec![abriu(3, volta)]);
+    }
+
+    /// N21: a regra tirada com o programa em uso. A pergunta conta desde ali, e o "Escolher o
+    /// timer…" não conta de novo a hora que já foi para o timer da regra.
+    #[test]
+    fn n21_tirar_a_regra_e_responder_nao_conta_a_mesma_hora_duas_vezes() {
+        let mut m = motor();
+        let mut v = seguidas(&mut m, h(9, 0), h(10, 0), blender);
+        m.definir_regras_janela(vec![]);
+        let espera = m.cfg.perguntar_programa_ms;
+        assert!(espera > 0);
+        let mut t = h(10, 0) + S5;
+        while !m.perguntas.iter().any(|(_, p)| matches!(p, Pergunta::ProgramaNovo { .. })) {
+            assert!(t < h(11, 0), "a pergunta vem");
+            v.extend(janela(&m.amostra(&blender(t))));
+            t += S5;
+        }
+        m.definir_regras_janela(vec![regra(2, TipoJanela::Programa, "blender", 1)]);
+        let id = m.perguntas[0].0;
+        v.extend(janela(&m.responder(id, Resposta::LigarA { timer_id: 1, criar_regra: false }, t)));
+        let fim = h(10, 0) + S5;
+        assert_eq!(v, vec![abriu(3, h(9, 0)), fechou(3, fim, MotivoFim::Desligada), abriu(1, fim)]);
+    }
+
+    /// N21 (revisão): o tempo depois do ⏸, com a regra ainda lá, também não vai para o timer novo.
+    #[test]
+    fn n21_o_tempo_pausado_nao_vai_para_o_timer_novo() {
+        let mut m = contando_blender();
+        m.pausar(3, hs(9, 10, 2));
+        assert_eq!(seguidas(&mut m, hs(9, 10, 5), h(10, 0), blender), vec![], "pausado até sair");
+        m.definir_regras_janela(vec![]);
+        let mut t = h(10, 0) + S5;
+        while !m.perguntas.iter().any(|(_, p)| matches!(p, Pergunta::ProgramaNovo { .. })) {
+            assert!(t < h(11, 0), "a pergunta vem");
+            m.amostra(&blender(t));
+            t += S5;
+        }
+        m.definir_regras_janela(vec![regra(2, TipoJanela::Programa, "blender", 1)]);
+        let id = m.perguntas[0].0;
+        let v = janela(&m.responder(id, Resposta::LigarA { timer_id: 1, criar_regra: false }, t));
+        assert_eq!(v, vec![abriu(1, h(10, 0))]);
     }
 
     /// O `LigarA` só abre o trecho com a regra valendo: o timer encerrado (■) fica inerte, e com a

@@ -404,6 +404,8 @@ export function pronto(resumo = feito) {
 <p class="dlg-p">${TEXTOS.puProntoMuda}</p>`,
     enviar: TEXTOS.puFazerTour,
     cancelar: TEXTOS.agoraNao,
+    // sem isto, o diálogo sai como não enviado, e o tour não abre (D61)
+    aoEnviar: () => {},
     // o foco começa no "Fazer o tour (1 min)" (revisão)
     aoMontar(form) {
       form.querySelector('[type="submit"]')?.setAttribute('autofocus', '');

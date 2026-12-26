@@ -1132,6 +1132,19 @@ function desenharVerificacao() {
   if (bt) bt.disabled = verificacao.estado === 'procurando';
 }
 
+/** O estado da linha depois de uma busca que não foi a do botão (D63): `n` é a versão achada, ou nulo. */
+export function verificacaoDepoisDaBusca(v, n) {
+  // a do botão põe o próprio resultado; e sem nada na linha, "versão mais recente" não aparece sozinho
+  if (v.estado === 'procurando' || (!n && v.estado === null)) return v;
+  return { estado: n ? 'disponivel' : 'recente', novidade: n ?? null };
+}
+
+/** A busca automática acabou, com o app aberto: a linha do Sobre segue o ícone do topo. */
+export function seguirAtualizacao(n) {
+  Object.assign(verificacao, verificacaoDepoisDaBusca(verificacao, n));
+  desenharVerificacao();
+}
+
 /** Procura agora: "Procurando…", depois o resultado na linha (o ícone do topo vem pelo evento). */
 async function verificarAtualizacoes() {
   Object.assign(verificacao, { estado: 'procurando', novidade: null });

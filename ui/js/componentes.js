@@ -730,12 +730,22 @@ export const saidaDaPergunta = (antes, depois, comMovimento) => (comMovimento &&
 
 /**
  * Para onde vai o foco do teclado quando a pergunta que o tinha muda (`acao`: o `saidaDaPergunta`;
- * `depois`: o HTML novo). Só a pergunta seguinte, que entra na hora, recebe o foco; a que sai com
+ * `depois`: o HTML novo). Só a pergunta que entra na hora recebe o foco (`botaoDaMesmaResposta` diz
+ * se num botão ou na faixa); a que sai com
  * fade (ou some sem ela) manda o foco ao botão das telas (nos Ajustes, onde ele está escondido, ao
  * Voltar), nunca à que está saindo nem ao body.
  */
 export const destinoDoFocoDaPergunta = (acao, depois, nosAjustes = false) =>
   acao === 'troca' && depois ? 'pergunta' : nosAjustes ? 'voltar' : 'telas';
+
+/**
+ * O botão da faixa da pergunta que fica com o foco do teclado quando ela se refaz (D52): o da mesma
+ * pergunta com a mesma resposta (`antes` e os `botoes` novos: o `dataset` de cada um). Nenhum, se a
+ * pergunta mudou ou a resposta saiu: o foco vai para a faixa, e um Enter já a caminho não responde
+ * no lugar de quem ia escolher. Devolve o índice, ou -1.
+ */
+export const botaoDaMesmaResposta = (antes, botoes) =>
+  antes?.pergunta === undefined ? -1 : botoes.findIndex((b) => ['pergunta', 'acao', 'valor'].every((k) => b[k] === antes[k]));
 
 // ---- a pergunta de sessão nova no dock (rodada 27, opção A) ----
 

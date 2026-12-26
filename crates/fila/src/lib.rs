@@ -2,7 +2,7 @@
 pub mod caminhos;
 
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,9 +162,28 @@ pub fn ler_novos(caminho: &Path, offset: u64) -> std::io::Result<(Vec<EventoHook
 /// Acima disto a fila já lida é esvaziada (5 MB).
 pub const LIMITE_FILA: u64 = 5 * 1024 * 1024;
 
+/// Quanto tempo esperar por um hook que abriu a fila antes de ela sair do lugar e ainda não
+/// escreveu (ele escreve logo depois de abrir).
+const ESPERA_DO_HOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Tenta abrir algumas vezes: quem segura um arquivo (um antivírus) costuma soltar logo.
+fn insistir(abrir: impl Fn() -> std::io::Result<std::fs::File>) -> std::io::Result<std::fs::File> {
+    for _ in 0..4 {
+        if let Ok(f) = abrir() {
+            return Ok(f);
+        }
+        std::thread::sleep(ESPERA_DO_HOOK);
+    }
+    abrir()
+}
+
 /// Esvazia a fila se ela passou de `limite` e já foi lida inteira (`offset` = tamanho).
-/// Devolve se esvaziou: quem lê recomeça do zero. O hook abre em modo de acréscimo a cada
-/// evento, então segue escrevendo no arquivo vazio.
+/// Devolve se esvaziou: quem lê recomeça do zero.
+///
+/// O arquivo sai do lugar inteiro (vira `.lida`) em vez de ser cortado: um evento que chega entre
+/// a conferência do tamanho e o corte sumiria com ele (US 013.5). O hook que chega depois cria a
+/// fila nova; o que já tinha aberto a de antes escreve nela, e o que passou do `offset` volta para
+/// a fila nova.
 pub fn esvaziar_se_lida(caminho: &Path, offset: u64, limite: u64) -> std::io::Result<bool> {
     let tamanho = match std::fs::metadata(caminho) {
         Ok(m) => m.len(),
@@ -174,13 +193,62 @@ pub fn esvaziar_se_lida(caminho: &Path, offset: u64, limite: u64) -> std::io::Re
     if tamanho <= limite || tamanho != offset {
         return Ok(false);
     }
-    let f = std::fs::OpenOptions::new().write(true).open(caminho)?;
-    // confere de novo com o arquivo aberto: evento que chegou agora fica para a próxima vez
-    if f.metadata()?.len() != offset {
-        return Ok(false);
+    let mut lida = caminho.as_os_str().to_owned();
+    lida.push(".lida");
+    let lida = std::path::PathBuf::from(lida);
+    // aberta antes de sair do lugar: depois, um antivírus poderia segurar a `.lida` e a sobra se
+    // perderia. Se o sistema não deixa mover um arquivo aberto, abre depois
+    let mut aberta = Some(std::fs::File::open(caminho)?);
+    if std::fs::rename(caminho, &lida).is_err() {
+        aberta = None;
+        std::fs::rename(caminho, &lida)?;
     }
-    f.set_len(0)?;
+    std::thread::sleep(ESPERA_DO_HOOK);
+    let mut sobra = Vec::new();
+    let mut f = match aberta {
+        Some(f) => f,
+        None => insistir(|| std::fs::File::open(&lida))?,
+    };
+    f.seek(SeekFrom::Start(offset))?;
+    f.read_to_end(&mut sobra)?;
+    drop(f);
+    // no WSL (`\\wsl.localhost\\…`), a fila vazia fica para o hook criar, com o dono dele: criada
+    // daqui, seria do usuário padrão da distro
+    if !sobra.is_empty() || !caminho.to_string_lossy().starts_with(r"\\") {
+        let mut nova = insistir(|| std::fs::OpenOptions::new().create(true).append(true).open(caminho))?;
+        nova.write_all(&sobra)?;
+    }
+    // sem conseguir apagar, a próxima vez escreve por cima
+    let _ = std::fs::remove_file(&lida);
     Ok(true)
+}
+
+/// Os campos da entrada do hook que `linha_do_evento` usa. O resto (o que a ferramenta leu ou
+/// respondeu, que pode ter muitos MB) é pulado sem ficar na memória. `None`: não é um JSON.
+pub fn ler_entrada(entrada: impl Read) -> Option<serde_json::Value> {
+    const CAMPOS: [&str; 6] = ["hook_event_name", "session_id", "cwd", "transcript_path", "notification_type", "prompt"];
+    struct Campos;
+    impl<'de> serde::de::Visitor<'de> for Campos {
+        type Value = serde_json::Map<String, serde_json::Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a entrada do hook")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+            let mut v = serde_json::Map::new();
+            while let Some(k) = m.next_key::<String>()? {
+                if CAMPOS.contains(&k.as_str()) {
+                    v.insert(k, m.next_value()?);
+                } else {
+                    m.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+            Ok(v)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(64 * 1024, entrada));
+    let v = serde::Deserializer::deserialize_map(&mut de, Campos).ok()?;
+    de.end().ok()?;
+    Some(serde_json::Value::Object(v))
 }
 
 #[cfg(test)]
@@ -205,6 +273,86 @@ mod testes {
         f.write_all(linha(3).as_bytes()).unwrap();
         let (evs, _) = ler_novos(&p, 0).unwrap();
         assert_eq!(evs.iter().map(|e| e.t).collect::<Vec<_>>(), [3]);
+    }
+
+    /// US 013.5 (revisão): o que chegou no meio espera a fila nova, se algo a segura por um instante.
+    #[test]
+    fn us0135_a_sobra_espera_a_fila_que_esta_presa() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("e.jsonl");
+        std::fs::write(&p, linha(1)).unwrap();
+        let lido = std::fs::metadata(&p).unwrap().len();
+        // o hook que já tinha a fila aberta escreve depois de ela sair do lugar, e algo ocupa o
+        // lugar da fila nova por um instante (uma pasta: não abre em sistema nenhum)
+        let mut hook = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        let q = p.clone();
+        let outro = std::thread::spawn(move || {
+            while q.exists() {
+                std::hint::spin_loop();
+            }
+            std::fs::create_dir(&q).unwrap();
+            hook.write_all(linha(2).as_bytes()).unwrap();
+            std::thread::sleep(ESPERA_DO_HOOK * 2);
+            std::fs::remove_dir(&q).unwrap();
+        });
+        let r = esvaziar_se_lida(&p, lido, 1);
+        outro.join().unwrap();
+        assert!(r.unwrap());
+        assert_eq!(ler_novos(&p, 0).unwrap().0.iter().map(|e| e.t).collect::<Vec<_>>(), [2]);
+    }
+
+    /// US 013.5: eventos que chegam sem parar enquanto a fila é esvaziada. Nenhum some (o corte de
+    /// antes levava o que chegava entre a conferência e o corte). Um hook só: no wine, onde os
+    /// testes também rodam, dois escritores ao mesmo tempo já perdem linhas sozinhos.
+    #[test]
+    fn us0135_esvaziar_nao_perde_o_evento_que_chega_na_hora() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("e.jsonl");
+        const EVENTOS: i64 = 20_000;
+        let hook = {
+            let p = p.clone();
+            std::thread::spawn(move || {
+                for t in 0..EVENTOS {
+                    // como o hook: abre para acrescentar, com outra tentativa, e escreve uma linha
+                    let mut f = loop {
+                        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                            break f;
+                        }
+                    };
+                    f.write_all(linha(t).as_bytes()).unwrap();
+                    // de vez em quando uma pausa, para a leitura alcançar o fim
+                    if t % 20 == 0 {
+                        std::thread::sleep(std::time::Duration::from_micros(300));
+                    }
+                }
+            })
+        };
+        let mut vistos = std::collections::BTreeSet::new();
+        let mut offset = 0;
+        let mut vezes = 0;
+        loop {
+            let acabou = hook.is_finished();
+            let (evs, novo) = ler_novos(&p, offset).unwrap();
+            vistos.extend(evs.iter().map(|e| e.t));
+            offset = novo;
+            if esvaziar_se_lida(&p, offset, 10).unwrap_or(false) {
+                offset = 0;
+                vezes += 1;
+            } else if acabou {
+                break;
+            }
+        }
+        assert!(vezes > 1, "esvaziou no meio");
+        assert_eq!(vistos.len() as i64, EVENTOS, "nenhum evento some ({vezes} vezes)");
+    }
+
+    #[test]
+    fn a_entrada_do_hook_so_guarda_os_campos_usados() {
+        let v = ler_entrada(&br#"{"session_id":"s","tool_response":{"a":[1,{"b":"segredo"}]},"cwd":"C:\\x","hook_event_name":"Stop"}"#[..]).unwrap();
+        assert_eq!(v, serde_json::json!({"session_id":"s","cwd":"C:\\x","hook_event_name":"Stop"}));
+        for ruim in ["", "lixo", "[1]", "{\"cwd\":\"x\"", "{} x"] {
+            assert_eq!(ler_entrada(ruim.as_bytes()), None, "{ruim:?}");
+        }
     }
 
     #[test]

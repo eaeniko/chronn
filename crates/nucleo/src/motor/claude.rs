@@ -13,6 +13,8 @@ enum Mover {
     DaquiParaFrente,
     /// Vem para o timer novo (todos, ou so os do dia de trabalho atual).
     DesdeInicio { so_hoje: bool },
+    /// Só os que nao tem timer nenhum (a resposta da pergunta "Em qual timer contar?"; N20).
+    SemTimer,
 }
 
 /// Por quanto tempo o dock avisa que uma regra de pasta (ou a heranca) ligou uma sessao sozinha.
@@ -176,6 +178,17 @@ impl Motor {
         self.fechar_se(fim, motivo, |t| {
             t.sessao_id.as_deref() == Some(sessao_id) && (!so_claude || t.origem == Origem::Claude)
         })
+    }
+
+    /// Poe no motor uma sessao que ja existia no banco (ao abrir o app, ou quando uma conversa antiga
+    /// volta a ter evento; N20). A ligada a um timer antes: a primeira mensagem dela nao e de sessao
+    /// nova (sem o aviso "Ligada a X pela pasta" de novo). A sem timer por decisao sua ("Nao contar"
+    /// ou desligada) tambem nao pergunta de novo.
+    pub fn lembrar(&mut self, s: Sessao) {
+        if s.timer_id.is_some() || s.ligacao == Some(Ligacao::Mao) {
+            self.perguntadas.insert(s.id.clone());
+        }
+        self.sessoes.insert(s.id.clone(), s);
     }
 
     pub fn evento(&mut self, ev: &EventoHook) -> Vec<Mudanca> {
@@ -471,6 +484,12 @@ impl Motor {
         self.ligar_com(sessao_id, timer_id, Mover::DesdeInicio { so_hoje: true }, agora, Ligacao::Mao)
     }
 
+    /// A resposta da pergunta "Em qual timer contar?": leva os trechos da conversa que estao sem
+    /// timer, de qualquer dia. O que ja esta num timer fica nele: pode ter sido lancado (N20).
+    pub(super) fn ligar_sessao_sem_timer(&mut self, sessao_id: &str, timer_id: i64, agora: Ms) -> Vec<Mudanca> {
+        self.ligar_com(sessao_id, timer_id, Mover::SemTimer, agora, Ligacao::Mao)
+    }
+
     fn ligar_com(&mut self, sessao_id: &str, timer_id: i64, mover: Mover, agora: Ms, como: Ligacao) -> Vec<Mudanca> {
         // nunca a um escondido (spec 004)
         if self.escondido(Some(timer_id)) {
@@ -488,6 +507,7 @@ impl Motor {
         // inicio do dia; sem nenhum dos dois, todos
         let desde = match mover {
             Mover::DesdeInicio { so_hoje } => Some([s.desligada_em, so_hoje.then_some(dia_ini)].into_iter().flatten().max()),
+            Mover::SemTimer => Some(s.desligada_em),
             Mover::DaquiParaFrente => None,
         };
         // ligada a mao: o aviso de ligada sozinha, se havia, sai, e a pergunta da conversa nova
@@ -508,6 +528,7 @@ impl Motor {
             }
             out.push(match limite {
                 Some(desde) => Mudanca::ReatribuirDesde { sessao_id: sessao_id.to_string(), timer_id, desde },
+                None if mover == Mover::SemTimer => Mudanca::ReatribuirSemTimer { sessao_id: sessao_id.to_string(), timer_id },
                 None => Mudanca::Reatribuir { sessao_id: sessao_id.to_string(), timer_id: Some(timer_id) },
             });
         } else {
@@ -978,7 +999,7 @@ mod testes {
         let v = m.evento(&ev("UserPromptSubmit", "s1", "D:\\x", h(9, 0)));
         let id = v.iter().find_map(|x| if let Mudanca::Pergunta(i, _) = x { Some(*i) } else { None }).unwrap();
         let r = m.responder(id, crate::modelo::Resposta::LigarA { timer_id: 3, criar_regra: true }, h(9, 2));
-        assert!(r.contains(&Mudanca::Reatribuir { sessao_id: "s1".into(), timer_id: Some(3) }));
+        assert!(r.contains(&Mudanca::ReatribuirSemTimer { sessao_id: "s1".into(), timer_id: 3 }));
         assert!(r.contains(&Mudanca::PerguntaResolvida(id)));
         assert!(m.perguntas.is_empty());
         let v = m.evento(&ev("UserPromptSubmit", "s2", "D:\\y", h(9, 3)));

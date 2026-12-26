@@ -229,7 +229,29 @@ function montarDialogo(
   // com o spinner; o soltar do finally o devolve no erro (no sucesso, o diálogo já saiu)
   let enviando = false;
   const secundario = form.querySelector('[data-cancelar]');
-  secundario?.addEventListener('click', () => !enviando && (aoCancelar ? aoCancelar() : fechar()));
+  secundario?.addEventListener('click', async () => {
+    if (enviando) return;
+    if (!aoCancelar) return fechar();
+    const fim = aoCancelar();
+    if (typeof fim?.then !== 'function') return;
+    // o "Pular" que espera o núcleo ocupa o diálogo como o envio: o Esc no meio o fecharia, e o passo
+    // seguinte abriria sozinho (D62)
+    const tinhaFoco = document.activeElement === secundario;
+    enviando = true;
+    secundario.disabled = true;
+    try {
+      await fim;
+    } catch (e) {
+      console.error('worktimer: diálogo', e);
+      mostrarErro(texto(e));
+    } finally {
+      enviando = false;
+      secundario.disabled = false;
+      // desligar o botão tira o foco dele; se o diálogo ficou (o núcleo recusou), o Enter repete a
+      // mesma escolha, e não a do botão principal
+      if (tinhaFoco && secundario.isConnected && (document.activeElement ?? document.body) === document.body) secundario.focus();
+    }
+  });
   fundo.addEventListener('mousedown', (ev) => {
     if (ev.target === fundo && !protegido && !enviando) fechar();
   });

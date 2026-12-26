@@ -188,6 +188,7 @@ impl Nucleo {
     /// onde vão; nulo, "Não contar mais").
     pub fn arquivar_timer(&mut self, id: i64, destino: Option<i64>, agora: Ms) -> Result<Vec<Mudanca>, String> {
         self.checar_banco()?;
+        self.repetir_pendentes()?;
         let mut t = self.timer_qualquer(id)?;
         if t.arquivado {
             return Err(ta("erro.ja_arquivado").into());
@@ -213,6 +214,7 @@ impl Nucleo {
     /// Arquiva o grupo (e com ele os timers), com o destino das conversas e das regras deles.
     pub fn arquivar_grupo(&mut self, id: i64, destino: Option<i64>, agora: Ms) -> Result<Vec<Mudanca>, String> {
         self.checar_banco()?;
+        self.repetir_pendentes()?;
         let mut g = self.grupo_qualquer(id)?;
         if g.arquivado {
             return Err(ta("erro.ja_arquivado").into());
@@ -335,6 +337,8 @@ impl Nucleo {
         agora: Ms,
     ) -> Result<Option<Apagado>, String> {
         self.checar_banco()?;
+        // as horas que ainda esperam para ser gravadas contam no "tem horas" (A21)
+        self.repetir_pendentes()?;
         let uso = self.uso(ids, None, agora)?;
         let com_horas = uso.total_ms > 0 || uso.rodando;
         if com_horas {
@@ -383,6 +387,7 @@ impl Nucleo {
         let g = self.grupo_qualquer(id)?;
         if !com_timers {
             self.checar_banco()?;
+            self.repetir_pendentes()?;
             let a = self.banco.apagar_so_o_grupo(id).map_err(texto)?;
             let m = self.reesconder(agora)?;
             self.aplicar(&m)?;

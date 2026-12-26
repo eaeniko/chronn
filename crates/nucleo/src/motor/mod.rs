@@ -252,6 +252,9 @@ impl Motor {
             if fechar.iter().any(|t| t.origem == Origem::Janela) {
                 self.programas.janela_fechou();
             }
+            if let Some(f) = fechar.iter().filter(|t| t.origem == Origem::Janela).map(|t| fim_janela.max(t.inicio)).max() {
+                self.programas.contou_ate(f);
+            }
         }
         out.extend(fechar.into_iter().map(|t| {
             let (f, m) = match t.origem {
@@ -649,7 +652,7 @@ impl Motor {
             }
             Pergunta::SessaoNova { sessao_id, .. } => {
                 if let Resposta::LigarA { timer_id, .. } = r {
-                    out.extend(self.ligar_sessao(&sessao_id, timer_id, true, agora));
+                    out.extend(self.ligar_sessao_sem_timer(&sessao_id, timer_id, agora));
                 } else if let Some(s) =
                     self.sessoes.get_mut(&sessao_id).filter(|s| s.timer_id.is_none() && s.ligacao != Some(Ligacao::Mao))
                 {

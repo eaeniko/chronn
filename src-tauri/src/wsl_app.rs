@@ -231,7 +231,8 @@ pub fn passo_com_limite<W: Wsl>(
                             }
                         }
                     }
-                    Err(e) => log_debug!("worktimer: erro aplicando a fila do WSL ({distro}): {e}"),
+                    // sem o nome da distro: ele pode ser qualquer coisa
+                    Err(e) => crate::avisos::problema(&format!("erro aplicando a fila do WSL: {e}")),
                 }
             }
             Ok(None) => {}
@@ -365,7 +366,7 @@ pub fn iniciar(app: AppHandle) {
                     }
                 }
                 Err(_) => {
-                    log_debug!("worktimer: pânico no laço do WSL; seguindo");
+                    crate::avisos::problema("pânico no laço do WSL; seguindo");
                     CONSULTA_WSL
                 }
             };
@@ -373,7 +374,7 @@ pub fn iniciar(app: AppHandle) {
         }
     });
     if let Err(e) = r {
-        log_debug!("worktimer: não consegui iniciar o laço do WSL: {e}");
+        crate::avisos::problema(&format!("não consegui iniciar o laço do WSL: {e}"));
     }
 }
 

@@ -2,12 +2,13 @@
 //! Estado do app: banco e motor atrás de um único `Mutex` no `tauri::State`.
 //! A lógica dos comandos mora aqui (sem Tauri) para ser testável.
 use nucleo::idioma::{ta, tfa};
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use chrono::{NaiveDate, NaiveDateTime};
-use nucleo::banco::Banco;
+use nucleo::banco::{recusa_definitiva, Banco};
 use nucleo::config::{
     ConfigApp, ConfigMotor, Ignorado, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
     INATIVIDADE_MAX_S, TEMPO_MAX_S, TEMPO_MIN_S,
@@ -59,6 +60,15 @@ pub struct Nucleo {
     pub banco: Banco,
     pub motor: Motor,
     pub fila_offset: u64,
+    /// O `hook.json` que não deu para gravar com a config de agora: o laço tenta de novo (A24).
+    pub hook_json_falta: Option<PathBuf>,
+    /// O `fila_offset` que está no banco: fica para trás enquanto há `pendentes` (A21).
+    pub fila_offset_gravado: u64,
+    /// As mudanças do motor que o banco ainda não aceitou (A21: outro programa segurando o arquivo,
+    /// o disco cheio), na ordem, um grupo por gravação. O motor já mudou e não pede de novo: elas
+    /// são repetidas antes das seguintes (`aplicar`). Só em memória: enquanto houver, o offset das
+    /// filas no banco não anda, e o app que fechar no meio relê os eventos ao abrir.
+    pub pendentes: RefCell<VecDeque<Vec<Mudanca>>>,
     pub fuso_min: i32,
     /// Dia local em que o fuso foi lido; ao virar o dia o fuso é relido.
     pub fuso_dia: NaiveDate,
@@ -94,6 +104,8 @@ pub struct Nucleo {
     /// Até onde a fila de cada distro do WSL foi lida (rodada 28; gravado no banco como o da fila
     /// do Windows, `fila_offset_wsl:<distro>`). Carregado na primeira leitura de cada uma.
     pub offsets_wsl: std::collections::BTreeMap<String, u64>,
+    /// O offset de cada distro que está no banco (como o `fila_offset_gravado`).
+    pub offsets_wsl_gravados: std::collections::BTreeMap<String, u64>,
     /// Quando a fila de cada distro trouxe evento por último e se ele foi o fim da sessão (0.6.1):
     /// a distro "quente" tem a fila lida a cada 2 s. Só em memória.
     pub wsl_ultimo_evento: std::collections::BTreeMap<String, (std::time::Instant, bool)>,
@@ -544,13 +556,7 @@ impl Nucleo {
                 s.estado = EstadoSessao::Parada;
                 mud.push(Mudanca::Sessao(s.clone()));
             }
-            // ligada a um timer antes de abrir: a primeira mensagem dela nao e de sessao nova (sem o
-            // aviso "Ligada a X pela pasta" de novo). A sem timer por decisao sua ("Nao contar" ou
-            // desligada) tambem nao pergunta de novo depois de reabrir.
-            if s.timer_id.is_some() || s.ligacao == Some(Ligacao::Mao) {
-                motor.perguntadas.insert(s.id.clone());
-            }
-            motor.sessoes.insert(s.id.clone(), s);
+            motor.lembrar(s);
         }
         let fila_offset = banco.valor("fila_offset").map_err(texto)?.and_then(|v| v.parse().ok()).unwrap_or(0);
         // a saida da conversa lida que esperava confirmacao quando o app fechou (troca suave)
@@ -578,6 +584,9 @@ impl Nucleo {
             banco,
             motor,
             fila_offset,
+            hook_json_falta: None,
+            fila_offset_gravado: fila_offset,
+            pendentes: RefCell::default(),
             fuso_min,
             fuso_dia,
             titulo_lido: HashMap::new(),
@@ -592,6 +601,7 @@ impl Nucleo {
             ultimo_backup: None,
             quebrado: None,
             offsets_wsl: std::collections::BTreeMap::new(),
+            offsets_wsl_gravados: std::collections::BTreeMap::new(),
             wsl_ultimo_evento: std::collections::BTreeMap::new(),
             wsl_sem_hooks: BTreeSet::new(),
             hooks: Default::default(),
@@ -636,6 +646,8 @@ impl Nucleo {
         abrir: &mut dyn FnMut(&Path) -> Result<Nucleo, String>,
     ) -> Result<(), String> {
         self.checar_banco()?;
+        // o que espera para ser gravado é deste banco: sem conseguir gravar, ele não sai (A21)
+        self.repetir_pendentes()?;
         dados::conferir_banco(novo)?;
         let anterior = com_sufixo(banco, ".anterior");
         // fecha a conexão com o arquivo (o SQLite passa o WAL para o banco)
@@ -645,7 +657,8 @@ impl Nucleo {
             Ok(()) => match std::fs::rename(novo, banco) {
                 Err(e) => tfa("erro.por_banco", &[&e.to_string()]),
                 Ok(()) => match abrir(banco) {
-                    Ok(n) => {
+                    Ok(mut n) => {
+                        n.hook_json_falta = self.hook_json_falta.take();
                         *self = n;
                         return Ok(());
                     }
@@ -668,7 +681,10 @@ impl Nucleo {
             let _ = mover_banco(&anterior, banco);
         }
         match abrir(banco) {
-            Ok(n) => *self = n,
+            Ok(mut n) => {
+                n.hook_json_falta = self.hook_json_falta.take();
+                *self = n;
+            }
             Err(e) => {
                 self.quebrado = Some(tfa("erro.de_antes_tambem", &[&erro, &e.to_string()]));
                 return Err(tfa("erro.de_antes_tambem", &[&erro, &e.to_string()]));
@@ -697,6 +713,8 @@ impl Nucleo {
     /// "Fazer backup agora" (Ajustes).
     pub fn backup_agora(&mut self, dir: &Path, agora: NaiveDateTime) -> Result<PathBuf, String> {
         self.checar_banco()?;
+        // o que espera entra na cópia, se der; sem conseguir, a cópia sai com o que há
+        let _ = self.repetir_pendentes();
         let p = dados::fazer_backup(&self.banco, dir, agora)?;
         self.ultimo_backup = Some(Some(agora));
         dados::rotacionar(dir, dados::MANTER_BACKUPS, &[]);
@@ -712,7 +730,8 @@ impl Nucleo {
     /// A leitura das filas continua de onde está (os eventos já contados não voltam a contar), e
     /// o "Iniciar com o Windows" fica como está agora (é o registro que manda), como a contagem
     /// (spec 037: a semana e a versão contadas, a resposta ao aviso, o "Contar esta cópia" e a
-    /// busca automática, que leva a contagem junto).
+    /// busca automática, que leva a contagem junto), as distros do WSL e os hooks ligados e o lugar
+    /// das janelas (A22).
     #[allow(clippy::too_many_arguments)]
     pub fn restaurar_backup(
         &mut self,
@@ -732,6 +751,7 @@ impl Nucleo {
             return Err(ta("erro.backup_sumiu").into());
         }
         self.checar_banco()?;
+        self.repetir_pendentes()?;
         let novo = banco.parent().unwrap_or(Path::new(".")).join("restaurando.db");
         let _ = apagar_banco(&novo);
         dados::copiar_backup(&origem, &novo)?;
@@ -747,6 +767,13 @@ impl Nucleo {
             let versao = dados::versao_do_esquema(&novo)?;
             let b = Banco::abrir(&novo).map_err(texto)?;
             b.gravar_valor("fila_offset", &self.fila_offset.to_string()).map_err(texto)?;
+            // e a das distros do WSL, também a das desligadas (US 013.5)
+            for (chave, offset) in self.banco.valores_com_prefixo(&chave_offset_wsl("")).map_err(texto)? {
+                b.gravar_valor(&chave, &offset).map_err(texto)?;
+            }
+            for (distro, offset) in &self.offsets_wsl {
+                b.gravar_valor(&chave_offset_wsl(distro), &offset.to_string()).map_err(texto)?;
+            }
             let mut cfg = b.config_app().map_err(texto)?;
             let atual = self.banco.config_app().map_err(texto)?;
             cfg.iniciar_com_windows = atual.iniciar_com_windows;
@@ -759,6 +786,19 @@ impl Nucleo {
             cfg.contagem_versao = atual.contagem_versao;
             cfg.contar_copia = atual.contar_copia;
             cfg.atualizar_auto = atual.atualizar_auto;
+            // onde o Claude Code está ligado e o lugar das janelas também são da máquina (A22): os
+            // hooks seguem instalados na distro, e sem ela na lista a fila dela não seria lida
+            cfg.wsl_distros = atual.wsl_distros;
+            cfg.hooks_windows_ligados = atual.hooks_windows_ligados;
+            cfg.hooks_religados_em = atual.hooks_religados_em;
+            cfg.hooks_religados_onde = atual.hooks_religados_onde;
+            (cfg.dock_x, cfg.dock_y, cfg.dock_w, cfg.dock_h) = (atual.dock_x, atual.dock_y, atual.dock_w, atual.dock_h);
+            (cfg.dock_larg, cfg.dock_alt) = (atual.dock_larg, atual.dock_alt);
+            (cfg.dock_larg_l, cfg.dock_alt_l) = (atual.dock_larg_l, atual.dock_alt_l);
+            cfg.dock_expandido = atual.dock_expandido;
+            (cfg.principal_x, cfg.principal_y) = (atual.principal_x, atual.principal_y);
+            (cfg.principal_w, cfg.principal_h) = (atual.principal_w, atual.principal_h);
+            cfg.principal_max = atual.principal_max;
             // o backup de antes da 0.7.0 não tem o "Nunca contar" nem o tempo da pergunta do
             // programa novo (spec 016): ficam os de agora, senão o restaurar os apagaria (revisão
             // final M3). Num backup da 0.7.0 em diante, vêm dele, como o resto
@@ -810,13 +850,68 @@ impl Nucleo {
         Ok(self.banco.valor(&chave_offset_wsl(distro)).map_err(texto)?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    /// Guarda até onde a fila da distro foi lida (em memória e no banco, se mudou).
+    /// Guarda até onde a fila da distro foi lida (em memória e no banco, se mudou; `gravar_offsets`).
     pub fn definir_offset_da_distro(&mut self, distro: &str, novo: u64) -> Result<(), String> {
-        let gravado = self.offset_da_distro(distro)?;
-        if novo != gravado || !self.offsets_wsl.contains_key(distro) {
-            self.banco.gravar_valor(&chave_offset_wsl(distro), &novo.to_string()).map_err(texto)?;
-        }
+        self.checar_banco()?;
         self.offsets_wsl.insert(distro.to_string(), novo);
+        self.gravar_offsets()
+    }
+
+    /// As sessões que o motor não tem na memória e o banco tem (as de antes dos dias carregados ao
+    /// abrir) voltam para o motor antes de um evento delas: sem isso, a conversa retomada nasceria de
+    /// novo pela regra de pasta e perderia o timer escolhido à mão (N20). Com erro, o evento não pode
+    /// entrar no motor.
+    pub fn lembrar_sessoes<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+        for id in ids {
+            if self.motor.sessoes.contains_key(id) {
+                continue;
+            }
+            if let Some(mut s) = self.banco.sessao(id).map_err(texto)? {
+                if s.estado == EstadoSessao::Trabalhando {
+                    s.estado = EstadoSessao::Parada;
+                }
+                self.motor.lembrar(s);
+            }
+        }
+        Ok(())
+    }
+
+    /// O mesmo para a conversa do app do Claude à vista na amostra (a do Chat, ou a do Code só lida,
+    /// que ainda não teve evento). Com erro, a amostra segue sem ela.
+    pub fn lembrar_chat(&mut self, a: &mut nucleo::motor::Amostra) {
+        use nucleo::motor::{sessao_do_chat, Conversa};
+        let lida = match &a.conversa {
+            Conversa::Chat { id, .. } => Some(sessao_do_chat(id)),
+            Conversa::Code { sessao, .. } if !sessao.is_empty() => Some(sessao.clone()),
+            _ => None,
+        };
+        let aberta = a.chat.as_ref().and_then(|c| c.aberta.as_ref()).map(|c| sessao_do_chat(&c.id));
+        if self.lembrar_sessoes(lida.iter().chain(&aberta).map(String::as_str)).is_err() {
+            a.chat = None;
+            if lida.is_some() {
+                // "não sei": como a consulta que não respondeu
+                a.conversa = Conversa::App(None);
+            }
+        }
+    }
+
+    /// Grava até onde cada fila foi lida (a do Windows e as das distros), só o que mudou. Com
+    /// mudanças esperando (`pendentes`), nada: os eventos delas ainda não estão no banco, e o app
+    /// que fechar agora precisa relê-los ao abrir (A21).
+    pub fn gravar_offsets(&mut self) -> Result<(), String> {
+        if self.tem_pendentes() {
+            return Ok(());
+        }
+        if self.fila_offset != self.fila_offset_gravado {
+            self.banco.gravar_valor("fila_offset", &self.fila_offset.to_string()).map_err(texto)?;
+            self.fila_offset_gravado = self.fila_offset;
+        }
+        for (distro, offset) in &self.offsets_wsl {
+            if self.offsets_wsl_gravados.get(distro) != Some(offset) {
+                self.banco.gravar_valor(&chave_offset_wsl(distro), &offset.to_string()).map_err(texto)?;
+                self.offsets_wsl_gravados.insert(distro.clone(), *offset);
+            }
+        }
         Ok(())
     }
 
@@ -833,12 +928,16 @@ impl Nucleo {
         if let Some(ultimo) = evs.last() {
             self.wsl_ultimo_evento.insert(distro.to_string(), (std::time::Instant::now(), ultimo.evento == "SessionEnd"));
         }
+        self.lembrar_sessoes(evs.iter().map(|e| e.sessao.as_str()))?;
         let mut mud = vec![];
         for ev in evs {
             mud.extend(self.motor.evento(&nucleo::wsl::evento_da_distro(distro, ev)));
         }
-        self.aplicar(&mud)?;
+        // os eventos já estão no motor: a leitura segue daqui mesmo com o banco preso (relidos, eles
+        // não abririam de novo o que faltou gravar); no banco, o offset só anda com tudo gravado
+        let gravou = self.aplicar(&mud);
         self.definir_offset_da_distro(distro, novo)?;
+        gravou?;
         Ok((!mud.is_empty(), pulados))
     }
 
@@ -893,6 +992,42 @@ impl Nucleo {
         gravar_hook_json(&cfg, hook_json)
     }
 
+    /// Grava o `hook.json` com a config que já está no banco e no motor. Se ele não aceita agora (um
+    /// antivírus o segura), a config vale do mesmo jeito, porque o motor também recusa as pastas
+    /// ignoradas, e o laço tenta de novo (A24).
+    pub fn atualizar_hook_json(&mut self, hook_json: &Path) {
+        self.hook_json_falta = match self.gravar_hook_json(hook_json) {
+            Ok(()) => None,
+            Err(e) => {
+                crate::avisos::problema(&format!("não gravei o hook.json: {e}"));
+                Some(hook_json.to_path_buf())
+            }
+        };
+    }
+
+    /// Ao abrir: o `hook.json` diferente da config (o app fechou antes de ele soltar) é regravado. O
+    /// hook ainda descartaria os eventos de uma pasta que saiu das ignoradas (A24).
+    pub fn conferir_hook_json(&mut self, hook_json: &Path) {
+        let Ok(cfg) = self.banco.config_app() else { return };
+        // sem o arquivo o hook não ignora nada, e o motor recusa as ignoradas
+        let lido = match std::fs::read(hook_json) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            // preso (um antivírus): não dá para saber, e gravar de novo não faz mal
+            r => r.unwrap_or_default(),
+        };
+        let certo = serde_json::json!(cfg.pastas_ignoradas);
+        if serde_json::from_slice::<serde_json::Value>(&lido).ok().is_none_or(|j| j["pastas_ignoradas"] != certo) {
+            self.atualizar_hook_json(hook_json);
+        }
+    }
+
+    /// O `hook.json` que ficou faltando, se há (o laço chama a cada ciclo).
+    pub fn repetir_hook_json(&mut self) {
+        if let Some(p) = self.hook_json_falta.take() {
+            self.atualizar_hook_json(&p);
+        }
+    }
+
     /// As sessões que esperam você mudaram desde o último ciclo? O "esperando você" do dock vence
     /// 1 h depois de a sessão terminar, sem evento nenhum: sem isto a tela só saberia no próximo.
     pub fn esperas_mudaram(&mut self, agora: Ms) -> bool {
@@ -936,12 +1071,91 @@ impl Nucleo {
         Ok(())
     }
 
+    /// Grava as mudanças do motor. O motor já mudou quando elas chegam aqui: se o banco não aceita
+    /// agora (outro programa segura o arquivo, o disco encheu), elas ficam em `pendentes` e são
+    /// repetidas, na ordem, antes das próximas (A21). O erro volta do mesmo jeito.
     pub fn aplicar(&self, mud: &[Mudanca]) -> Result<(), String> {
-        if mud.is_empty() {
+        if mud.is_empty() && !self.tem_pendentes() {
             return Ok(());
         }
         self.checar_banco()?;
-        self.banco.aplicar(mud).map_err(texto)
+        let esperava = self.tem_pendentes();
+        self.guardar_pendente(mud);
+        self.gravar_pendentes(!mud.is_empty())?;
+        // o que esperava entrou: a posição das filas vai junto. Senão, o app que fecha antes do
+        // próximo ciclo releria ao abrir eventos que já estão no banco
+        if esperava {
+            let _ = self.gravar_posicoes();
+        }
+        Ok(())
+    }
+
+    /// A última gravação antes de o app fechar (o "Sair" e a atualização): o que esperava, a posição
+    /// das filas e o tique de agora. Sem o tique, um trecho aberto que só entrou agora fecharia no
+    /// próprio início ao abrir de novo. Sem amostra há mais que o tempo de inatividade, o PC dormiu e
+    /// o laço ainda não viu: o tique é o da última amostra, para o sono não contar como trabalho.
+    pub fn gravar_ao_sair(&mut self, agora: Ms) -> Result<(), String> {
+        self.repetir_pendentes()?;
+        self.gravar_offsets()?;
+        let dormiu = self.motor.ultima_amostra.filter(|p| p.saturating_add(self.motor.cfg.inatividade_ms) < agora);
+        self.gravar_tique(dormiu.unwrap_or(agora))
+    }
+
+    /// `aplicar` no meio de um ciclo: depois do primeiro erro (`erro`), as mudanças seguintes só
+    /// entram na espera, sem outra tentativa (cada uma pode levar os 5 s do SQLite, com a trava).
+    pub fn aplicar_no_ciclo(&self, mud: &[Mudanca], erro: &mut Option<String>) {
+        if erro.is_some() {
+            self.guardar_pendente(mud);
+        } else if let Err(e) = self.aplicar(mud) {
+            *erro = Some(e);
+        }
+    }
+
+    /// Há mudanças do motor que o banco ainda não aceitou?
+    pub fn tem_pendentes(&self) -> bool {
+        !self.pendentes.borrow().is_empty()
+    }
+
+    /// A posição de todas as filas no banco, sem olhar se mudou (`gravar_offsets` olha).
+    fn gravar_posicoes(&self) -> Result<(), String> {
+        self.banco.gravar_valor("fila_offset", &self.fila_offset.to_string()).map_err(texto)?;
+        for (distro, offset) in &self.offsets_wsl {
+            self.banco.gravar_valor(&chave_offset_wsl(distro), &offset.to_string()).map_err(texto)?;
+        }
+        Ok(())
+    }
+
+    /// Tenta gravar o que ficou esperando. Chamado antes do que apaga, troca ou confere o banco.
+    pub fn repetir_pendentes(&self) -> Result<(), String> {
+        self.aplicar(&[])
+    }
+
+    fn guardar_pendente(&self, mud: &[Mudanca]) {
+        if !mud.is_empty() {
+            self.pendentes.borrow_mut().push_back(mud.to_vec());
+        }
+    }
+
+    /// Grava os `pendentes`, do mais velho ao mais novo, cada grupo na transação dele. Num erro que
+    /// pode passar, para e guarda o resto. O grupo que o banco recusa pelo conteúdo sai (repetido,
+    /// travaria os seguintes para sempre): o erro volta se ele é o de agora (`o_ultimo_e_de_agora`).
+    fn gravar_pendentes(&self, o_ultimo_e_de_agora: bool) -> Result<(), String> {
+        let mut pendentes = self.pendentes.borrow_mut();
+        while let Some(grupo) = pendentes.front() {
+            if let Err(e) = self.banco.aplicar(grupo) {
+                if !recusa_definitiva(&e) {
+                    return Err(texto(e));
+                }
+                pendentes.pop_front();
+                if pendentes.is_empty() && o_ultimo_e_de_agora {
+                    return Err(texto(e));
+                }
+                crate::avisar_no_log(&format!("uma gravação que esperava foi recusada pelo banco: {e}"));
+                continue;
+            }
+            pendentes.pop_front();
+        }
+        Ok(())
     }
 
     /// A conferência por minuto dos trechos abertos, banco × motor (spec 007; o laço chama). O par é
@@ -961,6 +1175,8 @@ impl Nucleo {
     /// Devolve o que fez e viu, só com números e a origem (`Conferido`).
     pub fn conferir_abertos(&mut self, agora: Ms) -> Result<Vec<Conferido>, String> {
         self.checar_banco()?;
+        // com gravações esperando, o banco está atrás do motor: nada a conferir (A21)
+        self.repetir_pendentes()?;
         let antes = self.conferido_em;
         let mut grupos: std::collections::BTreeMap<ParAberto, Vec<TrechoAberto>> = std::collections::BTreeMap::new();
         // em ordem de início (`abertos`): a última de cada par é a mais nova
@@ -1462,6 +1678,8 @@ impl Nucleo {
     /// numa transação só (revisão da rodada 20).
     pub fn editar_timer_com(&mut self, t: &Timer, agora: Ms, ocultas: Option<&[i64]>) -> Result<Vec<Mudanca>, String> {
         let t = &self.checar_editar_timer(t, ocultas)?;
+        // antes da atividade padrão nova: o que espera foi contado na de antes (A21)
+        self.repetir_pendentes()?;
         let antes = self.banco.atividades_ocultas().map_err(texto)?.remove(&t.id).unwrap_or_default();
         let ocultas: Vec<i64> =
             ocultas.map_or(antes, <[i64]>::to_vec).into_iter().filter(|a| *a != t.atividade_padrao_id).collect();
@@ -1782,15 +2000,16 @@ impl Nucleo {
             (true, Some(p)) => Some(self.regra_na_pasta_da_sessao(sessao_id, &cwd, p, timer_id)?),
             (true, None) => (!cwd.trim().is_empty()).then_some(cwd),
         };
+        // antes de ligar, como na resposta da pergunta (A21)
+        if let Some(p) = regra {
+            self.criar_regra(&p, timer_id)?;
+        }
         let mud = if desde_inicio && so_hoje {
             self.motor.ligar_sessao_hoje(sessao_id, timer_id, agora)
         } else {
             self.motor.ligar_sessao(sessao_id, timer_id, desde_inicio, agora)
         };
         self.aplicar(&mud)?;
-        if let Some(p) = regra {
-            self.criar_regra(&p, timer_id)?;
-        }
         Ok(vec![])
     }
 
@@ -1961,11 +2180,13 @@ impl Nucleo {
                 regra = (!cwd.trim().is_empty()).then_some((cwd, timer_id));
             }
         }
-        let mud = self.motor.responder(pergunta_id, r, agora);
-        self.aplicar(&mud)?;
+        // a regra entra antes da resposta: se o banco não aceita, nada mudou, a pergunta fica e dá
+        // para responder de novo (A21)
         if let Some((cwd, timer_id)) = regra {
             self.criar_regra(&cwd, timer_id)?;
         }
+        let mud = self.motor.responder(pergunta_id, r, agora);
+        self.aplicar(&mud)?;
         Ok(vec![])
     }
 
@@ -2087,11 +2308,12 @@ impl Nucleo {
         }
         .normalizada();
         self.banco.salvar_config_app(cfg).map_err(texto)?;
-        gravar_hook_json(cfg, hook_json)?;
         // o corte novo muda o dia do motor na hora, sem corte no passado (spec 007). O `cfg`
         // inteiro entra antes de aplicar: se o banco falhar, o motor não fica com metade da config
         let corte_mudou = cfg.corte_min != self.motor.cfg.corte_min;
         self.motor.cfg = ConfigMotor::de(cfg, self.fuso_min);
+        // depois do banco e do motor, e sem recusar o que já foi gravado (A24)
+        self.atualizar_hook_json(hook_json);
         if corte_mudou {
             let mud = self.motor.mudar_corte(cfg.corte_min, agora);
             self.aplicar(&mud)?;
@@ -4254,6 +4476,47 @@ pub(crate) mod testes {
         assert!(n.motor.evento(&ev(h(9, 1), "UserPromptSubmit", "s", "g:/pessoal/notas")).is_empty());
     }
 
+    /// A24: o `hook.json` preso ao salvar os Ajustes. O banco e o motor ficam com a mesma config, e o
+    /// arquivo é gravado no ciclo em que ele solta.
+    #[test]
+    fn a24_o_hook_json_preso_nao_deixa_a_config_pela_metade() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("hook.json");
+        // uma pasta no lugar do arquivo: a troca falha
+        std::fs::create_dir_all(p.join("x")).unwrap();
+        let mut n = nucleo(h(9, 0));
+        let cfg = ConfigApp { pastas_ignoradas: vec!["G:\\pessoal".into()], ..ConfigApp::default() };
+        let _ = n.salvar_config(&cfg, &p, h(9, 0));
+        assert_eq!(n.banco.config_app().unwrap().pastas_ignoradas, cfg.pastas_ignoradas);
+        assert_eq!(n.motor.cfg.pastas_ignoradas, cfg.pastas_ignoradas, "o motor também");
+        std::fs::remove_dir_all(&p).unwrap();
+        let e: Estado = Mutex::new(n);
+        let a = nucleo::motor::Amostra { t: h(9, 1), ..Default::default() };
+        crate::laco::ciclo(&e, &d.path().join("nada.jsonl"), a).unwrap();
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(j, serde_json::json!({"pastas_ignoradas": ["G:\\pessoal"]}));
+    }
+
+    /// A24 (revisão): o app fechou com o `hook.json` ainda preso. Ao abrir, o arquivo velho, que
+    /// faria o hook descartar os eventos da pasta tirada das ignoradas, é regravado.
+    #[test]
+    fn a24_ao_abrir_o_hook_json_velho_e_regravado() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("hook.json");
+        let mut n = nucleo(h(9, 0));
+        n.conferir_hook_json(&p);
+        assert!(!p.exists(), "sem o arquivo, nada a corrigir");
+        std::fs::write(&p, r#"{"pastas_ignoradas":["G:\\\\x"]}"#).unwrap();
+        n.conferir_hook_json(&p);
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(j, serde_json::json!({"pastas_ignoradas": []}));
+        // o arquivo que não abre para ler (uma pasta no lugar dele) fica para o laço
+        std::fs::remove_file(&p).unwrap();
+        std::fs::create_dir(&p).unwrap();
+        n.conferir_hook_json(&p);
+        assert!(n.hook_json_falta.is_some());
+    }
+
     #[test]
     fn salvar_config_recusa_tempo_abaixo_de_1_minuto() {
         let d = tempfile::tempdir().unwrap();
@@ -5526,6 +5789,44 @@ pub(crate) mod testes {
         assert!(!c.contar_copia, "a contagem desligada fica desligada");
         // nem religa a busca automática, que é o interruptor geral da busca e da contagem
         assert!(!c.atualizar_auto, "a busca automática desligada fica desligada");
+    }
+
+    /// A22 e US 013.5: restaurar um backup de antes de ligar o WSL não o desliga, não relê a fila das
+    /// distros e não muda o lugar das janelas. As preferências seguem vindo do backup.
+    #[test]
+    fn a22_restaurar_um_backup_mantem_o_wsl_ligado_e_o_lugar_das_janelas() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join(".worktimer");
+        let banco = fila::caminhos::banco_em(&base);
+        let dir = base.join("backups");
+        let mut n = nucleo_em(&base, h(9, 0));
+        n.guardar_dock(|c| c.tema = "claro".into()).unwrap();
+        let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+        n.guardar_dock(|c| {
+            c.tema = "escuro".into();
+            c.wsl_distros = vec!["Ubuntu".into()];
+            c.hooks_windows_ligados = true;
+            c.hooks_religados_em = Some(7);
+            c.hooks_religados_onde = Some("Ubuntu".into());
+            c.dock_x = Some(77);
+            c.dock_larg_l = Some(300.0);
+            c.dock_expandido = true;
+            c.principal_w = Some(900);
+            c.principal_max = true;
+        })
+        .unwrap();
+        n.definir_offset_da_distro("Ubuntu", 1234).unwrap();
+        // a distro desligada, lida noutra vez
+        n.banco.gravar_valor("fila_offset_wsl:Debian", "55").unwrap();
+        let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+        n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.wsl_distros.as_slice(), c.hooks_windows_ligados), (&["Ubuntu".to_string()][..], true));
+        assert_eq!((c.hooks_religados_em, c.hooks_religados_onde.as_deref()), (Some(7), Some("Ubuntu")));
+        assert_eq!((c.dock_x, c.dock_larg_l, c.dock_expandido), (Some(77), Some(300.0), true));
+        assert_eq!((c.principal_w, c.principal_max), (Some(900), true));
+        assert_eq!((n.offset_da_distro("Ubuntu").unwrap(), n.offset_da_distro("Debian").unwrap()), (1234, 55));
+        assert_eq!(c.tema, "claro", "a preferência vem do backup");
     }
 
     /// Spec 016: as regras de programa e de site e o "Nunca contar" voltam com o backup, como as

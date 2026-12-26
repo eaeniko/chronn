@@ -14,7 +14,7 @@ use sinais::conversa::{e_app_do_claude, ConversaLida, LeitorConversa, MemoriaDaB
 use sinais::JanelaInfo;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::estado_app::{agora_ms, eventos_aceitos, fuso_local, texto, trava, Conferido, Estado};
+use crate::estado_app::{agora_ms, eventos_aceitos, fuso_local, trava, Conferido, Estado};
 use crate::{bandeja, janelas};
 
 pub const INTERVALO: Duration = Duration::from_secs(5);
@@ -154,49 +154,67 @@ pub fn ciclo(estado: &Estado, fila: &Path, amostra: Amostra) -> Result<bool, Str
 /// caminho da fila dela pelo Windows; rodada 28), lidas logo depois da do Windows. Devolve se algo
 /// mudou. A trava é solta enquanto os títulos, os transcripts e as pastas das perguntas são lidos
 /// do disco.
-pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::path::PathBuf)], amostra: Amostra) -> Result<bool, String> {
+pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::path::PathBuf)], mut amostra: Amostra) -> Result<bool, String> {
     let agora = amostra.t;
     let mut mudou = false;
+    // a primeira gravação que falhou (A21): o ciclo segue até o fim (o motor precisa de todas as
+    // amostras, senão a falta delas parece o PC dormindo), as mudanças esperam no núcleo e o erro
+    // volta no fim
+    let mut erro: Option<String> = None;
 
     // 1. fila de eventos dos hooks
     let ler = {
         let mut n = trava(estado);
         // sem banco (a troca falhou de vez): nada é lido nem gravado
         n.checar_banco()?;
+        n.repetir_hook_json();
         // o relógio que voltou para trás (spec 007): antes das filas, para os eventos delas valerem
         let rel = n.motor.relogio(agora);
-        n.aplicar(&rel)?;
-        mudou |= !rel.is_empty();
-        // Arquivo recriado/encolhido: recomeça do início.
-        if std::fs::metadata(fila).map(|m| m.len()).unwrap_or(0) < n.fila_offset {
+        // aqui também entra no banco o que ficou esperando do ciclo ou do comando de antes
+        let esperava = n.tem_pendentes();
+        n.aplicar_no_ciclo(&rel, &mut erro);
+        mudou |= !rel.is_empty() || (esperava && erro.is_none());
+        // Arquivo recriado/encolhido (ou que não existe mais): recomeça do início. Com outro erro ao
+        // olhar (um antivírus, o disco), não: a fila seria relida do zero e contaria de novo (N22);
+        // ela fica para o próximo ciclo
+        let olhou = match std::fs::metadata(fila) {
+            Ok(m) => Ok(m.len()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(e.to_string()),
+        };
+        if olhou.as_ref().is_ok_and(|tamanho| *tamanho < n.fila_offset) {
             n.fila_offset = 0;
         }
-        match fila::ler_novos(fila, n.fila_offset) {
+        // o evento com o instante fora da faixa em volta de agora é pulado (spec 007): a linha foi
+        // lida, e o offset anda como sempre. A conversa que não está na memória vem do banco antes
+        // (N20); sem conseguir, os eventos ficam para o próximo ciclo
+        let lidos = olhou.and_then(|_| fila::ler_novos(fila, n.fila_offset).map_err(|e| e.to_string())).and_then(|(evs, novo)| {
+            let evs = eventos_aceitos(evs, agora);
+            n.lembrar_sessoes(evs.iter().map(|e| e.sessao.as_str()))?;
+            Ok((evs, novo))
+        });
+        match lidos {
             Ok((evs, novo)) => {
-                // o evento com o instante fora da faixa em volta de agora é pulado (spec 007): a
-                // linha foi lida, e o offset anda como sempre
-                let evs = eventos_aceitos(evs, agora);
                 let mut mud = vec![];
                 for ev in &evs {
                     mud.extend(n.motor.evento(ev));
                 }
-                n.aplicar(&mud)?;
-                // Fila lida inteira e grande demais: esvazia e recomeça do zero.
-                let novo = match fila::esvaziar_se_lida(fila, novo, fila::LIMITE_FILA) {
-                    Ok(true) => 0,
-                    Ok(false) => novo,
-                    Err(e) => {
-                        log_debug!("worktimer: erro esvaziando a fila: {e}");
-                        novo
+                n.aplicar_no_ciclo(&mud, &mut erro);
+                // os eventos já estão no motor: a leitura segue daqui, também com o banco preso
+                n.fila_offset = novo;
+                // Fila lida inteira e grande demais: esvazia e recomeça do zero. Com o banco preso,
+                // não: os eventos dela ainda podem ser precisos ao abrir de novo.
+                if erro.is_none() {
+                    match fila::esvaziar_se_lida(fila, novo, fila::LIMITE_FILA) {
+                        Ok(true) => n.fila_offset = 0,
+                        Ok(false) => {}
+                        Err(e) => crate::avisos::problema(&format!("erro esvaziando a fila: {e}")),
                     }
-                };
-                if novo != n.fila_offset {
-                    n.fila_offset = novo;
-                    n.banco.gravar_valor("fila_offset", &novo.to_string()).map_err(texto)?;
+                    erro = n.gravar_offsets().err();
                 }
                 mudou |= !mud.is_empty();
             }
-            Err(e) => log_debug!("worktimer: erro lendo a fila: {e}"),
+            Err(e) => crate::avisos::problema(&format!("erro lendo a fila: {e}")),
         }
         // as filas do WSL (rodada 28): a distro que parou no meio só não é lida, sem erro na tela
         for (distro, caminho) in filas_wsl {
@@ -257,9 +275,13 @@ pub fn ciclo_com_wsl(estado: &Estado, fila: &Path, filas_wsl: &[(String, std::pa
     // spec 016 (revisão final I1): a linha "agora" (o foco que não conta) e as etiquetas "pausado
     // até sair" e "encerrado hoje" mudam com o foco e com a trava que solta, sem `Mudanca`
     let foco_antes = (n.motor.agora_do_foco(), nucleo::snapshot::parado_no_foco_agora(&n.motor));
+    n.lembrar_chat(&mut amostra);
     mud.extend(n.motor.amostra(&amostra));
     mud.extend(n.motor.tique(agora));
-    n.aplicar(&mud)?;
+    n.aplicar_no_ciclo(&mud, &mut erro);
+    if let Some(e) = erro {
+        return Err(e);
+    }
     n.gravar_tique(agora)?;
     // "Zerar sozinho na virada" (ligado): o corte do dia zera os timers
     let zerou = n.zerar_na_virada(agora)?;
@@ -445,7 +467,7 @@ pub fn iniciar(app: AppHandle) {
                             r.map(|x| x || fechou)
                         }
                         Err(e) => {
-                            log_debug!("worktimer: conferência dos abertos: {e}");
+                            crate::avisos::problema(&format!("conferência dos abertos: {e}"));
                             r
                         }
                     }
@@ -470,7 +492,7 @@ pub fn iniciar(app: AppHandle) {
                 };
                 // backup a cada 6 h com o app aberto
                 if let Err(e) = trava(&estado).backup_se_devido(&backups, chrono::Local::now().naive_local(), false) {
-                    log_debug!("worktimer: erro no backup: {e}");
+                    crate::avisos::problema(&format!("erro no backup: {e}"));
                 }
                 r
             }));
@@ -478,8 +500,8 @@ pub fn iniciar(app: AppHandle) {
                 Ok(Ok(true)) => avisar(&app),
                 // o "Mostrar o dock agora" vence sem mudança nenhuma no núcleo
                 Ok(Ok(false)) => janelas::aplicar_dock(&app),
-                Ok(Err(e)) => log_debug!("worktimer: erro no laço: {e}"),
-                Err(_) => log_debug!("worktimer: pânico no laço; seguindo"),
+                Ok(Err(e)) => crate::avisos::problema(&format!("erro no laço: {e}")),
+                Err(_) => crate::avisos::problema("pânico no laço; seguindo"),
             }
             // a saúde do dock e o lugar da janela principal (specs 005 e 006), sem a trava
             let r = catch_unwind(AssertUnwindSafe(|| {
@@ -487,7 +509,7 @@ pub fn iniciar(app: AppHandle) {
                 janelas::guardar_principal_se_mexeu(&app);
             }));
             if r.is_err() {
-                log_debug!("worktimer: pânico ao cuidar do dock; seguindo");
+                crate::avisos::problema("pânico ao cuidar do dock; seguindo");
             }
             // a regra das 24 h da busca automática de atualização, conferida de hora em hora, sem a
             // trava (spec 008: quem só põe o PC para dormir nunca reabre o app)
@@ -495,14 +517,14 @@ pub fn iniciar(app: AppHandle) {
             if nucleo::atualizacao::hora_de_conferir(atualizacao_conferida, agora) {
                 atualizacao_conferida = agora;
                 if catch_unwind(AssertUnwindSafe(|| crate::atualizar::buscar_se_devida(&app))).is_err() {
-                    log_debug!("worktimer: pânico na busca automática de atualização; seguindo");
+                    crate::avisos::problema("pânico na busca automática de atualização; seguindo");
                 }
             }
             std::thread::sleep(INTERVALO);
         }
     });
     if let Err(e) = r {
-        log_debug!("worktimer: não consegui iniciar o laço: {e}");
+        crate::avisos::problema(&format!("não consegui iniciar o laço: {e}"));
     }
 }
 
@@ -644,6 +666,472 @@ mod testes {
         linha(&f, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "D:\\Novo"}));
         ciclo(&e, &f, am(h(9, 2), 0)).unwrap();
         assert_eq!(trava(&e).motor.perguntas.len(), 1);
+    }
+
+    /// Um núcleo com o banco num arquivo e, nele, o timer "Cliente A", com a regra de `D:\\Novo`, e o
+    /// "Cliente B".
+    fn estado_em(banco: &Path, agora: Ms) -> (Estado, i64, i64) {
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let mut n = Nucleo::abrir(Banco::abrir(banco).unwrap(), agora, F, dia).unwrap();
+        let a = n.banco.criar_timer(None, "Cliente A", "#a00").unwrap();
+        let b = n.banco.criar_timer(None, "Cliente B", "#0a0").unwrap();
+        n.criar_regra("D:\\Novo", a).unwrap();
+        (Mutex::new(n), a, b)
+    }
+    /// Outro programa com uma escrita aberta no banco: as do app falham ("database is locked")
+    /// até ele soltar (`drop`).
+    fn prender(banco: &Path) -> nucleo::rusqlite::Connection {
+        let c = nucleo::rusqlite::Connection::open(banco).unwrap();
+        c.execute_batch("BEGIN IMMEDIATE").unwrap();
+        c
+    }
+    /// Os ciclos de 30 em 30 s de `de` até `ate` (sem eles, o buraco pareceria o PC dormindo).
+    fn seguir(e: &Estado, f: &Path, de: Ms, ate: Ms) {
+        let mut t = de;
+        while t < ate {
+            ciclo(e, f, am(t, 0)).unwrap();
+            t += 30_000;
+        }
+    }
+    /// Os trechos do dia no banco: o timer, o início e o fim.
+    fn trechos(e: &Estado) -> Vec<(Option<i64>, Ms, Option<Ms>)> {
+        trava(e).banco.trechos_entre(h(0, 0), h(23, 59)).unwrap().iter().map(|t| (t.timer_id, t.inicio, t.fim)).collect()
+    }
+    fn msg(t: Ms, evento: &str) -> serde_json::Value {
+        serde_json::json!({"t": t, "evento": evento, "sessao": "t1", "cwd": "D:\\Novo"})
+    }
+
+    /// A21 (revisão): o banco preso solta e o app sai antes do próximo ciclo. Ao abrir, o turno que
+    /// só entrou no banco na saída conta até a saída, e não fecha no próprio início.
+    #[test]
+    fn a21_sair_logo_depois_de_o_banco_soltar_guarda_as_horas() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        ciclo(&e, &f, am(h(9, 0), 0)).unwrap();
+        let preso = prender(&banco);
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        assert!(ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).is_err());
+        drop(preso);
+        crate::atualizar::gravar_antes_de_instalar(&e, h(9, 8));
+        drop(e);
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let e: Estado = Mutex::new(Nucleo::abrir(Banco::abrir(&banco).unwrap(), h(9, 30), F, dia).unwrap());
+        ciclo(&e, &f, am(h(9, 30), 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), Some(h(9, 8)))], "e a mensagem não é relida");
+    }
+
+    /// A21 (revisão): o PC dorme com o ▶ ligado, acorda, e o app sai antes da primeira amostra. O
+    /// sono não vira hora.
+    #[test]
+    fn a21_sair_logo_depois_de_acordar_nao_conta_o_sono() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        ciclo(&e, &f, am(h(9, 0), 0)).unwrap();
+        {
+            let mut n = trava(&e);
+            let mud = n.motor.play(a, h(9, 0));
+            n.aplicar(&mud).unwrap();
+        }
+        seguir(&e, &f, h(9, 0) + 30_000, h(9, 5) + 1);
+        trava(&e).gravar_ao_sair(h(15, 0)).unwrap();
+        drop(e);
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let e: Estado = Mutex::new(Nucleo::abrir(Banco::abrir(&banco).unwrap(), h(15, 30), F, dia).unwrap());
+        ciclo(&e, &f, am(h(15, 30), 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(a), h(9, 0), Some(h(9, 5)))]);
+    }
+
+    /// A21 (revisão): quem grava o que esperava é um ⏸, e o app fecha antes do próximo ciclo. A
+    /// mensagem já contada não é relida ao abrir (reabriria o que você pausou).
+    #[test]
+    fn a21_a_posicao_da_fila_vai_junto_com_o_que_esperava() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        let preso = prender(&banco);
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        assert!(ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).is_err());
+        drop(preso);
+        {
+            let mut n = trava(&e);
+            let mud = n.motor.pausar(a, h(9, 5));
+            n.aplicar(&mud).unwrap();
+        }
+        drop(e);
+        linha(&f, msg(h(9, 7), "Stop"));
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let e: Estado = Mutex::new(Nucleo::abrir(Banco::abrir(&banco).unwrap(), h(9, 30), F, dia).unwrap());
+        ciclo(&e, &f, am(h(9, 30), 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), Some(h(9, 5)))]);
+    }
+
+    /// A21 (revisão): "Sempre que for na pasta" com o banco preso. A resposta não vale pela metade: a
+    /// pergunta fica e, respondida de novo, liga a conversa e cria a regra.
+    #[test]
+    fn a21_a_resposta_com_regra_e_o_banco_preso_nao_vale_pela_metade() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, _, b) = estado_em(&banco, h(9, 0));
+        linha(&f, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "E:\\Solta"}));
+        ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap();
+        let mut n = trava(&e);
+        let id = n.motor.perguntas[0].0;
+        let regra = |n: &Nucleo| n.motor.regras_pasta.iter().any(|r| r.timer_id == b);
+        let preso = prender(&banco);
+        assert!(n.responder(id, &format!("ligar:{b}:regra"), h(9, 2)).is_err());
+        drop(preso);
+        assert!(!regra(&n));
+        assert_eq!(n.motor.perguntas.len(), 1, "a pergunta fica");
+        n.responder(id, &format!("ligar:{b}:regra"), h(9, 3)).unwrap();
+        assert!(regra(&n) && n.motor.perguntas.is_empty());
+    }
+
+    /// N22: um erro passageiro ao olhar a fila não faz a fila ser relida do zero. (O caminho com um
+    /// nulo é a falha que dá para provocar igual em todo sistema; "não existe" é outro caso.)
+    #[test]
+    fn n22_um_erro_ao_olhar_a_fila_nao_a_rele_do_zero() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let e = estado(h(9, 0));
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap();
+        let lida = std::fs::metadata(&f).unwrap().len();
+        assert_eq!(trava(&e).fila_offset, lida);
+        let ruim = Path::new("fila\0ruim");
+        assert_ne!(std::fs::metadata(ruim).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        ciclo(&e, ruim, am(h(9, 1) + 10_000, 0)).unwrap();
+        assert_eq!(trava(&e).fila_offset, lida, "segue de onde estava");
+        // a fila apagada de verdade recomeça do início
+        std::fs::remove_file(&f).unwrap();
+        ciclo(&e, &f, am(h(9, 1) + 15_000, 0)).unwrap();
+        assert_eq!(trava(&e).fila_offset, 0);
+    }
+
+    /// O dia `n` dias antes, às 9:00.
+    fn dias_antes(n: i64) -> Ms {
+        h(9, 0) - n * 24 * 60 * nucleo::tempo::MIN
+    }
+    /// Um app aberto hoje com uma conversa (`t1`, na pasta `cwd`) parada há 10 dias: 30 min contados
+    /// em `no_timer` ("Cliente B" ou nada), com o timer e a ligação dados.
+    fn com_conversa_antiga(id: &str, cwd: &str, no_timer: bool, timer: bool, ligacao: Option<nucleo::modelo::Ligacao>) -> (Estado, i64, i64) {
+        let banco = Banco::abrir_memoria().unwrap();
+        let a = banco.criar_timer(None, "Cliente A", "#a00").unwrap();
+        let b = banco.criar_timer(None, "Cliente B", "#0a0").unwrap();
+        banco.criar_regra_pasta("D:\\Novo", a).unwrap();
+        let t = dias_antes(10);
+        let fim = t + 30 * nucleo::tempo::MIN;
+        let sessao = Some(id.to_string());
+        let de = no_timer.then_some(b);
+        banco
+            .aplicar(&[
+                nucleo::modelo::Mudanca::Sessao(nucleo::modelo::Sessao {
+                    id: id.into(),
+                    cwd: cwd.into(),
+                    nome: None,
+                    transcript: None,
+                    timer_id: timer.then_some(b),
+                    estado: nucleo::modelo::EstadoSessao::EsperandoVoce,
+                    ultimo_evento: fim,
+                    terminou_em: Some(fim),
+                    criada_em: t,
+                    ligacao,
+                    desligada_em: None,
+                    origem: None,
+                    conta: None,
+                }),
+                nucleo::modelo::Mudanca::Abriu { timer_id: de, sessao_id: sessao.clone(), origem: nucleo::modelo::Origem::Claude, inicio: t, atividade_id: 1 },
+                nucleo::modelo::Mudanca::Fechou { timer_id: de, sessao_id: sessao, origem: nucleo::modelo::Origem::Claude, fim, motivo: nucleo::modelo::MotivoFim::Terminou },
+            ])
+            .unwrap();
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        (Mutex::new(Nucleo::abrir(banco, h(9, 0), F, dia).unwrap()), a, b)
+    }
+    /// Todos os trechos do banco, os antigos também.
+    fn todos(e: &Estado) -> Vec<(Option<i64>, Ms, Option<Ms>)> {
+        trava(e).banco.trechos_entre(0, h(23, 59)).unwrap().iter().map(|t| (t.timer_id, t.inicio, t.fim)).collect()
+    }
+
+    /// N20: a conversa ligada à mão e parada há mais de 7 dias, retomada com o app reaberto, segue no
+    /// timer escolhido, e não no da regra da pasta.
+    #[test]
+    fn n20_a_conversa_retomada_depois_de_dias_segue_no_timer_escolhido() {
+        use nucleo::modelo::Ligacao;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let (e, _, b) = com_conversa_antiga("t1", "D:\\Novo", true, true, Some(Ligacao::Mao));
+        assert!(!trava(&e).motor.sessoes.contains_key("t1"), "fora da memória");
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        linha(&f, msg(h(9, 5), "Stop"));
+        ciclo(&e, &f, am(h(9, 5) + 5_000, 0)).unwrap();
+        let antigo = (Some(b), dias_antes(10), Some(dias_antes(10) + 30 * nucleo::tempo::MIN));
+        assert_eq!(todos(&e), [antigo, (Some(b), h(9, 1), Some(h(9, 5)))]);
+        let n = trava(&e);
+        assert!(n.motor.perguntas.is_empty(), "nada a perguntar: {:?}", n.motor.perguntas);
+        let s = n.banco.sessoes_desde(0).unwrap().remove(0);
+        assert_eq!((s.timer_id, s.ligacao, s.criada_em), (Some(b), Some(Ligacao::Mao), dias_antes(10)));
+    }
+
+    /// N20: o "Não contar" também vale para a conversa retomada depois de 7 dias.
+    #[test]
+    fn n20_o_nao_contar_vale_depois_de_dias() {
+        use nucleo::modelo::Ligacao;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let (e, _, _) = com_conversa_antiga("t1", "D:\\Novo", false, false, Some(Ligacao::Mao));
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap();
+        assert!(todos(&e).iter().all(|t| t.0.is_none()), "{:?}", todos(&e));
+        let n = trava(&e);
+        assert!(n.motor.perguntas.is_empty(), "{:?}", n.motor.perguntas);
+        assert_eq!(n.motor.sessoes["t1"].ligacao, Some(Ligacao::Mao));
+    }
+
+    /// N20: a resposta da pergunta leva só o que está sem timer. As horas antigas da conversa em
+    /// outro timer (que podem já ter sido lançadas) ficam nele, mesmo com a ligação já perdida.
+    #[test]
+    fn n20_a_resposta_nao_leva_horas_que_ja_tem_timer() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("eventos.jsonl");
+        let (e, a, b) = com_conversa_antiga("t1", "E:\\Solta", true, false, None);
+        linha(&f, serde_json::json!({"t": h(9, 1), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "E:\\Solta"}));
+        linha(&f, serde_json::json!({"t": h(9, 3), "evento": "Stop", "sessao": "t1", "cwd": "E:\\Solta"}));
+        linha(&f, serde_json::json!({"t": h(9, 4), "evento": "UserPromptSubmit", "sessao": "t1", "cwd": "E:\\Solta"}));
+        ciclo(&e, &f, am(h(9, 5), 0)).unwrap();
+        {
+            let mut n = trava(&e);
+            let id = n.motor.perguntas[0].0;
+            let mud = n.motor.responder(id, nucleo::modelo::Resposta::LigarA { timer_id: a, criar_regra: false }, h(9, 5));
+            n.aplicar(&mud).unwrap();
+        }
+        let antigo = (Some(b), dias_antes(10), Some(dias_antes(10) + 30 * nucleo::tempo::MIN));
+        assert_eq!(todos(&e), [antigo, (Some(a), h(9, 1), Some(h(9, 3))), (Some(a), h(9, 4), None)]);
+        assert!(trava(&e).conferir_abertos(h(9, 6)).unwrap().is_empty());
+    }
+
+    /// N20: o mesmo para a conversa do WSL e para a do Chat (sem hook, vista na janela).
+    #[test]
+    fn n20_a_conversa_antiga_do_wsl_e_a_do_chat() {
+        use nucleo::modelo::Ligacao;
+        let (e, _, b) = com_conversa_antiga("w1", "D:\\Novo", true, true, Some(Ligacao::Mao));
+        let ev = fila::EventoHook {
+            t: h(9, 1),
+            evento: "UserPromptSubmit".into(),
+            sessao: "w1".into(),
+            cwd: "/mnt/d/Novo".into(),
+            transcript: None,
+            notificacao: None,
+            origem: Some("cli".into()),
+            conta: None,
+            aviso_de_tarefa: false,
+        };
+        trava(&e).aplicar_fila_da_distro("Ubuntu", vec![ev], 10, h(9, 2)).unwrap();
+        assert_eq!(todos(&e)[1..], [(Some(b), h(9, 1), None)]);
+
+        let d = tempfile::tempdir().unwrap();
+        let (e, _, b) = com_conversa_antiga("chat:abc", "", true, true, Some(Ligacao::Mao));
+        let mut a = am(h(9, 1), 0);
+        a.processo = Some("claude".into());
+        a.em_foco = true;
+        a.conversa = nucleo::motor::Conversa::Chat { id: "abc".into(), titulo: "Receita".into() };
+        ciclo(&e, &d.path().join("nada.jsonl"), a).unwrap();
+        let n = trava(&e);
+        assert_eq!(n.motor.sessoes["chat:abc"].timer_id, Some(b));
+        assert_eq!(n.banco.sessoes_desde(0).unwrap()[0].timer_id, Some(b));
+    }
+
+    /// N20 (revisão): a conversa antiga do Code aberta para ler, antes de qualquer mensagem nova.
+    #[test]
+    fn n20_a_conversa_antiga_do_code_so_lida() {
+        use nucleo::modelo::Ligacao;
+        let d = tempfile::tempdir().unwrap();
+        let (e, _, b) = com_conversa_antiga("c1", "D:\\Novo", true, true, Some(Ligacao::Mao));
+        let mut a = am(h(9, 1), 0);
+        a.processo = Some("claude".into());
+        a.em_foco = true;
+        a.conversa = nucleo::motor::Conversa::Code { sessao: "c1".into(), titulo: "Relatório".into() };
+        ciclo(&e, &d.path().join("nada.jsonl"), a).unwrap();
+        assert_eq!(trava(&e).motor.sessoes.get("c1").map(|s| s.timer_id), Some(Some(b)));
+    }
+
+    /// N20 (revisão): o estado que esta versão não conhece não prende a fila.
+    #[test]
+    fn n20_um_estado_desconhecido_da_sessao_nao_prende_a_fila() {
+        use nucleo::modelo::Ligacao;
+        let d = tempfile::tempdir().unwrap();
+        let banco = d.path().join("w.db");
+        let (e, _, b) = estado_em(&banco, h(9, 0));
+        trava(&e).banco.aplicar(&[nucleo::modelo::Mudanca::Sessao(nucleo::modelo::Sessao {
+            id: "t1".into(), cwd: "D:\\Novo".into(), nome: None, transcript: None, timer_id: Some(b),
+            estado: nucleo::modelo::EstadoSessao::Parada, ultimo_evento: h(8, 0), terminou_em: None, criada_em: h(8, 0),
+            ligacao: Some(Ligacao::Mao), desligada_em: None, origem: None, conta: None,
+        })]).unwrap();
+        nucleo::rusqlite::Connection::open(&banco).unwrap().execute("UPDATE sessoes SET estado = 'novidade'", []).unwrap();
+        let f = d.path().join("eventos.jsonl");
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(b), h(9, 1), None)]);
+    }
+
+    /// A21: o banco preso no ciclo em que chega a mensagem. O motor já se acha contando e não pede a
+    /// abertura de novo: sem repetir a gravação, o turno inteiro some.
+    #[test]
+    fn a21_banco_preso_na_mensagem_nao_perde_o_turno() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        ciclo(&e, &f, am(h(9, 0), 0)).unwrap();
+        let preso = prender(&banco);
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        assert!(ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).is_err());
+        drop(preso);
+        assert!(ciclo(&e, &f, am(h(9, 1) + 10_000, 0)).unwrap(), "gravou: a tela é avisada");
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), None)]);
+        assert!(trava(&e).conferir_abertos(h(9, 2)).unwrap().is_empty(), "o banco e o motor concordam");
+        seguir(&e, &f, h(9, 2), h(9, 6));
+        linha(&f, msg(h(9, 6), "Stop"));
+        ciclo(&e, &f, am(h(9, 6) + 5_000, 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), Some(h(9, 6)))]);
+    }
+
+    /// A21: o turno que abre e fecha com o banco preso também entra; enquanto isso, a posição da
+    /// fila no banco não anda: o app que fecha no meio relê os eventos ao abrir.
+    #[test]
+    fn a21_o_turno_inteiro_com_o_banco_preso_e_o_app_que_fecha_no_meio() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        let preso = prender(&banco);
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        linha(&f, msg(h(9, 1) + 50_000, "Stop"));
+        assert!(ciclo(&e, &f, am(h(9, 2), 0)).is_err());
+        assert_eq!(trava(&e).banco.valor("fila_offset").unwrap(), None);
+        drop(preso);
+        // o app fechou sem gravar: outro abre o mesmo banco e lê a fila de onde o banco parou
+        drop(e);
+        let dia = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let e: Estado = Mutex::new(Nucleo::abrir(Banco::abrir(&banco).unwrap(), h(9, 3), F, dia).unwrap());
+        ciclo(&e, &f, am(h(9, 3), 0)).unwrap();
+        let feito = [(Some(a), h(9, 1), Some(h(9, 1) + 50_000))];
+        assert_eq!(trechos(&e), feito);
+        let tamanho = std::fs::metadata(&f).unwrap().len();
+        assert_eq!(trava(&e).banco.valor("fila_offset").unwrap(), Some(tamanho.to_string()));
+        ciclo(&e, &f, am(h(9, 4), 0)).unwrap();
+        assert_eq!(trechos(&e), feito, "nada em dobro");
+    }
+
+    /// A21: com o banco preso por muitos ciclos, o motor segue recebendo as amostras (a falta delas
+    /// pareceria o PC dormindo), e o ▶ à mão não é cortado.
+    #[test]
+    fn a21_o_banco_preso_nao_tira_as_amostras_do_motor() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, _, b) = estado_em(&banco, h(9, 0));
+        let preso = prender(&banco);
+        {
+            let mut n = trava(&e);
+            let mud = n.motor.play(b, h(9, 0));
+            assert!(n.aplicar(&mud).is_err());
+        }
+        assert!(ciclo(&e, &f, am(h(9, 0) + 5_000, 0)).is_err());
+        assert_eq!(trava(&e).motor.ultima_amostra, Some(h(9, 0) + 5_000));
+        drop(preso);
+        let mut t = h(9, 0) + 10_000;
+        while t < h(9, 2) {
+            ciclo(&e, &f, am(t, 0)).unwrap();
+            t += 5_000;
+        }
+        let mut n = trava(&e);
+        let mud = n.motor.pausar(b, h(10, 0));
+        n.aplicar(&mud).unwrap();
+        drop(n);
+        assert_eq!(trechos(&e), [(Some(b), h(9, 0), Some(h(10, 0)))]);
+    }
+
+    /// A21: ligar a conversa a outro timer com o banco preso dava erro, o motor trocava e as horas
+    /// ficavam no timer antigo.
+    #[test]
+    fn a21_trocar_de_timer_com_o_banco_preso_leva_as_horas() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, _, b) = estado_em(&banco, h(9, 0));
+        linha(&f, msg(h(9, 1), "UserPromptSubmit"));
+        ciclo(&e, &f, am(h(9, 1) + 5_000, 0)).unwrap();
+        let preso = prender(&banco);
+        assert!(trava(&e).ligar_sessao("t1", b, true, false, h(9, 2)).is_err());
+        drop(preso);
+        seguir(&e, &f, h(9, 2), h(9, 6));
+        linha(&f, msg(h(9, 6), "Stop"));
+        ciclo(&e, &f, am(h(9, 6) + 5_000, 0)).unwrap();
+        assert_eq!(trechos(&e), [(Some(b), h(9, 1), Some(h(9, 6)))]);
+    }
+
+    /// A21: o ▶ e o ⏸ à mão com o banco preso. O intervalo entra inteiro quando ele solta.
+    #[test]
+    fn a21_o_play_com_o_banco_preso() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco) = (d.path().join("eventos.jsonl"), d.path().join("w.db"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        ciclo(&e, &f, am(h(9, 0), 0)).unwrap();
+        let preso = prender(&banco);
+        {
+            let mut n = trava(&e);
+            let mud = n.motor.play(a, h(9, 1));
+            assert!(n.aplicar(&mud).is_err());
+        }
+        drop(preso);
+        seguir(&e, &f, h(9, 1) + 5_000, h(9, 6));
+        {
+            let mut n = trava(&e);
+            let mud = n.motor.pausar(a, h(9, 6));
+            n.aplicar(&mud).unwrap();
+        }
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), Some(h(9, 6)))]);
+    }
+
+    /// A21 na fila do WSL: a mesma perda; a posição da fila no banco só anda com tudo gravado.
+    #[test]
+    fn a21_banco_preso_na_fila_do_wsl() {
+        let d = tempfile::tempdir().unwrap();
+        let (f, banco, ubuntu) = (d.path().join("eventos.jsonl"), d.path().join("w.db"), d.path().join("ubuntu.jsonl"));
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        trava(&e).criar_regra(r"\\wsl.localhost\Ubuntu\home\u\proj", a).unwrap();
+        let w = |t: Ms, evento: &str| serde_json::json!({"t": t, "evento": evento, "sessao": "w1", "cwd": "/home/u/proj"});
+        linha(&ubuntu, w(h(9, 1), "UserPromptSubmit"));
+        let preso = prender(&banco);
+        assert!(trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu, h(9, 1) + 5_000).is_err());
+        drop(preso);
+        assert_eq!(trava(&e).banco.valor("fila_offset_wsl:Ubuntu").unwrap(), None);
+        // o laço do Windows grava o que esperava, e a posição junto
+        ciclo(&e, &f, am(h(9, 1) + 10_000, 0)).unwrap();
+        let tamanho = || std::fs::metadata(&ubuntu).unwrap().len().to_string();
+        assert_eq!(trava(&e).banco.valor("fila_offset_wsl:Ubuntu").unwrap(), Some(tamanho()));
+        seguir(&e, &f, h(9, 2), h(9, 6));
+        linha(&ubuntu, w(h(9, 6), "Stop"));
+        trava(&e).ler_fila_da_distro("Ubuntu", &ubuntu, h(9, 6) + 5_000).unwrap();
+        assert_eq!(trechos(&e), [(Some(a), h(9, 1), Some(h(9, 6)))]);
+        assert_eq!(trava(&e).banco.valor("fila_offset_wsl:Ubuntu").unwrap(), Some(tamanho()));
+    }
+
+    /// A21: a gravação que o banco recusa pelo conteúdo (um timer que não existe) não fica na
+    /// espera, senão travaria todas as seguintes.
+    #[test]
+    fn a21_a_gravacao_impossivel_nao_trava_as_seguintes() {
+        use nucleo::modelo::{Mudanca, Origem};
+        let d = tempfile::tempdir().unwrap();
+        let banco = d.path().join("w.db");
+        let (e, a, _) = estado_em(&banco, h(9, 0));
+        let abre = |t: i64| [Mudanca::Abriu { timer_id: Some(t), sessao_id: None, origem: Origem::Manual, inicio: h(9, 0), atividade_id: 1 }];
+        let n = trava(&e);
+        assert!(n.aplicar(&abre(999)).is_err());
+        // a impossível na espera, atrás do banco preso: sai, e a de agora entra
+        let preso = prender(&banco);
+        assert!(n.aplicar(&abre(999)).is_err());
+        drop(preso);
+        n.aplicar(&abre(a)).unwrap();
+        drop(n);
+        assert_eq!(trechos(&e), [(Some(a), h(9, 0), None)]);
     }
 
     /// N09 (spec 007): uma linha com o instante fora do intervalo dava pânico dentro da trava; o

@@ -32,7 +32,7 @@ pub fn le_o_site(processo: &str) -> bool {
 
 fn rotulo_valido(r: &str) -> bool {
     (1..=63).contains(&r.chars().count())
-        && r.chars().all(|c| c.is_alphanumeric() || c == '-')
+        && r.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
         && !r.starts_with('-')
         && !r.ends_with('-')
 }
@@ -58,7 +58,8 @@ pub fn dominio_de(texto: &str) -> Option<String> {
         }
         None => autoridade,
     };
-    let host = host.to_lowercase();
+    // o ponto final (`exemplo.com.`) é o mesmo endereço
+    let host = host.strip_suffix('.').unwrap_or(host).to_lowercase();
     if host.chars().count() > 253 || !host.split('.').all(rotulo_valido) {
         return None;
     }
@@ -136,6 +137,19 @@ mod testes {
         assert_eq!(dominio_de("http://exemplo.com#topo").as_deref(), Some("exemplo.com"));
         assert_eq!(dominio_de("exemplo.com?q=a b").as_deref(), Some("exemplo.com"));
         assert_eq!(dominio_de("  https://exemplo.com/  ").as_deref(), Some("exemplo.com"));
+    }
+
+    /// N24: o `_` no nome e o ponto final não escapam do "Nunca contar" nem da regra do site.
+    #[test]
+    fn n24_o_sublinhado_e_o_ponto_final_sao_do_site() {
+        assert_eq!(dominio_de("https://minha_loja.exemplo.com/x").as_deref(), Some("minha_loja.exemplo.com"));
+        assert_eq!(dominio_de("https://www.exemplo.com./x").as_deref(), Some("exemplo.com"));
+        let sites = vec!["exemplo.com".to_string()];
+        for t in ["https://minha_loja.exemplo.com/x", "exemplo.com."] {
+            assert!(ignorado(&[], &sites, "msedge", dominio_de(t).as_deref()), "{t}");
+        }
+        assert_eq!(dominio_de("exemplo.com.."), None);
+        assert_eq!(dominio_de("."), None);
     }
 
     #[test]

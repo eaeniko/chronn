@@ -61,9 +61,11 @@ fn antes_de_instalar(app: &AppHandle) {
 }
 
 /// O tique gravado com `agora` (`Nucleo::gravar_tique`); com erro, só o log (o instalador segue).
-fn gravar_antes_de_instalar(estado: &Estado, agora: Ms) {
-    if let Err(e) = estado_app::trava(estado).gravar_tique(agora) {
-        log_debug!("worktimer: atualização: não gravei o tique antes de instalar: {e}");
+pub(crate) fn gravar_antes_de_instalar(estado: &Estado, agora: Ms) {
+    let mut n = estado_app::trava(estado);
+    // antes, o que ficou esperando o banco (A21): só existe em memória
+    if let Err(e) = n.gravar_ao_sair(agora) {
+        crate::avisos::problema(&format!("atualização: não gravei o tique antes de instalar: {e}"));
     }
 }
 

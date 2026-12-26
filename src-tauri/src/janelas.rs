@@ -268,6 +268,12 @@ pub fn fechar_com(app: &AppHandle, modo: AoFechar) {
 /// Encerra o app (o "Sair" da bandeja e o "sair" do X).
 pub fn sair(app: &AppHandle) {
     guardar_lugar_principal(app);
+    // o que o banco não aceitou ainda (A21) só existe em memória: a última tentativa
+    if let Some(e) = app.try_state::<Estado>() {
+        if let Err(e) = trava(&e).gravar_ao_sair(crate::estado_app::agora_ms()) {
+            crate::avisar_no_log(&format!("ao sair, sobrou uma gravação que o banco não aceitou: {e}"));
+        }
+    }
     app.exit(0);
 }
 /// Argumento que o "Iniciar com o Windows" põe na linha de comando: abre só o dock e a bandeja
@@ -1931,8 +1937,6 @@ fn cursor() -> Option<(i32, i32)> {
 
 // ---- o log do dock (US 006.5) ----
 
-static LOG: Mutex<()> = Mutex::new(());
-
 fn hora_do_log() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -1944,16 +1948,7 @@ fn anotar(acao: &str, ret: Option<Ret>) {
 
 /// `~\.worktimer\dock.log`; passou de 256 KB, vira o `dock.log.1` (um só).
 fn escrever_no_log(linha: &str) {
-    use std::io::Write;
-    let _g = travar(&LOG);
-    let base = fila::caminhos::base();
-    let arquivo = base.join("dock.log");
-    if std::fs::metadata(&arquivo).is_ok_and(|m| m.len() > lugar::LOG_MAX_BYTES) {
-        let _ = std::fs::rename(&arquivo, base.join("dock.log.1"));
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&arquivo) {
-        let _ = writeln!(f, "{linha}");
-    }
+    crate::avisos::anexar(&fila::caminhos::base(), "dock.log", linha);
 }
 
 // ---- Win32 ----

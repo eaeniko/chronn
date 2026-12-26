@@ -767,6 +767,7 @@ body:has(> .dlg-fundo) :is(.kl.on .pt, .kc.on, .fi.run i, .kc.on .h i, .fm .why 
   font-size: var(--f-14); color: var(--tx);
 }
 .pergunta-topo[hidden] { display: none; }
+.pergunta-topo:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 /* spec 025 (US 025.7): a troca de visão (só ela) entra com fade de 120 ms, sem saída; a pergunta
    respondida sai com fade de 150 ms (visual: o clique e a pergunta seguinte já valeram). Só com
    movimento permitido. */

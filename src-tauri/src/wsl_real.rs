@@ -41,10 +41,16 @@ pub fn nomes_rodando(saida: &str, distros: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// O `wsl.exe` do sistema (nunca um da pasta do app ou da pasta atual).
+/// Um programa do Windows pelo caminho completo, a partir de `%SystemRoot%` (nunca um da pasta do app
+/// ou da pasta atual, onde o Windows procura primeiro).
+pub fn programa_do_windows(partes: &[&str]) -> std::path::PathBuf {
+    let sistema = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| r"C:\Windows".into());
+    partes.iter().fold(sistema, |p, x| p.join(x))
+}
+
+/// O `wsl.exe` do sistema.
 fn caminho_do_wsl() -> std::path::PathBuf {
-    let sistema = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
-    sistema.join("System32").join("wsl.exe")
+    programa_do_windows(&["System32", "wsl.exe"])
 }
 
 /// Roda o comando e espera no máximo `prazo`; passou, mata o processo e devolve nulo. A saída é

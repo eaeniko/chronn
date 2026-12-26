@@ -57,6 +57,18 @@ fn hook_grava_uma_linha_e_sai_com_zero() {
     assert!(!txt.contains("segredo"));
 }
 
+/// US 013.5: a resposta grande de uma ferramenta (uma imagem, um arquivo longo) não some.
+#[test]
+fn hook_grava_o_evento_com_uma_entrada_de_varios_mb() {
+    let d = tempfile::tempdir().unwrap();
+    let grande = "x".repeat(6_000_000);
+    let json = format!(r#"{{"session_id":"s1","tool_response":"{grande}","cwd":"C:\\x","hook_event_name":"PostToolUse"}}"#);
+    let s = roda(d.path(), json.as_bytes());
+    assert!(s.success(), "{}", s.erro);
+    let txt = std::fs::read_to_string(d.path().join("fila").join("eventos.jsonl")).unwrap();
+    assert!(txt.contains("PostToolUse") && txt.len() < 1000, "{} bytes", txt.len());
+}
+
 #[test]
 fn hook_manda_a_origem_que_herda_do_claude_code() {
     let d = tempfile::tempdir().unwrap();
