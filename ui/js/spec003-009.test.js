@@ -98,7 +98,7 @@ test('spec 003: o topo, os espaços, o Foco e o dock leem a escolha da config', 
   assert.match(fonte('painel.js'), /partesDoTotalDaAba\(snap, abaDoTopo\(snap, visao\), agora\)/);
   assert.match(fonte('painel.js'), /trocarTexto\(\$\('#total-sub'\), partes\.pequeno\)/);
   assert.match(fonte('../index.html'), /<b class="mono" id="total-dia">0min<\/b><em class="mono" id="total-sub"><\/em>/);
-  assert.match(fonte('foco.js'), /totalDoDia\(snap\.grupos\.flatMap/);
+  assert.match(fonte('foco.js'), /partesDoTotalDaAba\(snap, null, agora\)/);
   // spec 004: com o tempo de hoje dos arquivados\n  assert.match(fonte('dock.js'), /totaisDoDock\(todosTimers\(\), agora, undefined, escondidosDoDia\(snap\)\)\.ms/);
 });
 

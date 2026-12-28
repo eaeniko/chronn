@@ -3,6 +3,25 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.5] - 2026-12-28
+
+### Added
+- Playing with a gamepad counts as use: with a linked program in focus, the timer no longer pauses
+  because the mouse is still. Put the gamepad down and it pauses as usual.
+- Settings → Programs and sites → "Sites and programs that count even without the mouse or
+  keyboard", for videos, courses and games: with one of these in focus, the timer keeps going.
+  After 30 minutes, 1 hour or 2 hours without touching anything, it pauses, and the time up to
+  then stays counted.
+- Settings → Groups and rules → Spaces → "Counts in the total": turn it off for a space such as
+  "Leisure", and its time shows separately, outside the day's total.
+- The dock hides while a program is full screen on its monitor, and comes back when you leave. You
+  can turn this off in Settings → Dock.
+
+### Fixed
+- The dock no longer blinks every few seconds while Claude controls your screen. Claude minimizes the
+  windows you did not allow, and Chronn kept bringing the dock back. Now it waits up to a minute
+  between tries, and comes back soon after Claude is done.
+
 ## [0.7.4] - 2026-12-25
 
 ### Added

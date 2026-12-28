@@ -80,8 +80,9 @@ pub struct Motor {
     /// Nesta amostra voce acabou de sair do app, onde tinha entrado neste instante.
     pub saiu_do_app: Option<Ms>,
     pub ultima_amostra: Option<Ms>,
-    /// O último uso do PC que a última amostra mostrou (`t - ocioso_ms`; spec 007): o sono fecha os
-    /// manuais nele, e não na amostra. Só em memória.
+    /// O último uso que valia na última amostra (`t - ocioso_ms`; spec 007), ou a presença, se foi
+    /// depois (`ultimo_uso_que_vale`; spec 016): o sono fecha os manuais nele, e não na amostra. Só
+    /// em memória.
     pub ultimo_uso: Option<Ms>,
     /// Ausencia por inatividade em curso: instante em que comecou, timers manuais que estavam
     /// rodando e a atividade do play manual de cada um (o "Contar" reabre nela).

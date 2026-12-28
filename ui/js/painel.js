@@ -537,6 +537,8 @@ function desenharAgora() {
   el.dataset.html = html;
   el.innerHTML = html;
   el.hidden = !html;
+  // com a linha, o topo tem menos lugar para o "+ 1h 20min em Lazer" (spec 016, US 016.5)
+  ajustarFora();
   // o foco que estava no "Ligar" não cai no body
   if (tinhaFoco) (el.querySelector('button') ?? $('#bt-telas'))?.focus({ preventScroll: true });
 }
@@ -641,10 +643,12 @@ async function escolherAba(id) {
 /**
  * Sem lugar no cabeçalho (rodada 22; spec 025). Linha 2, em etapas, antes de quebrar: primeiro as
  * ações viram ícones (com o texto na dica); se ainda não couber, os totais dos espaços saem das
- * abas (o total fica na dica de cada uma); só então a linha quebra. A linha 1 não muda: o "+ Novo"
- * mantém o texto sempre (o "Lançar o dia", que encolhia antes, saiu na spec 011).
+ * abas (o total fica na dica de cada uma); só então a linha quebra. Na linha 1, o "+ Novo" mantém o
+ * texto sempre (o "Lançar o dia", que encolhia antes, saiu na spec 011), e quem encolhe é o
+ * "+ 1h 20min em Lazer" (`ajustarFora`).
  */
 function ajustarCabecalho() {
+  ajustarFora();
   const top = $('.top');
   const telas = $('.top-l2 .telas');
   const acoes = $('.top-l2 .acoes');
@@ -655,6 +659,17 @@ function ajustarCabecalho() {
   if (quebrou()) top.classList.add('sem-totais');
 }
 window.addEventListener('resize', ajustarCabecalho);
+
+/**
+ * O tempo dos espaços fora do total, no topo (US 016.5): sai quando nem o tempo dele cabe (o texto
+ * quebrou para a linha escondida), e a data e o real encostam na direita. Ele segue na dica.
+ */
+function ajustarFora() {
+  const fora = $('#total-fora');
+  if (!fora || fora.hidden) return;
+  fora.classList.remove('sem-lugar');
+  if (fora.firstElementChild.offsetTop > fora.offsetTop + 4) fora.classList.add('sem-lugar');
+}
 
 /**
  * O Painel (spec 025, US 025.2): a coluna da esquerda em duas partes, a lista, que rola sozinha, e
@@ -718,10 +733,20 @@ function andar() {
   // o topo: o número grande e, pequeno ao lado, o real ou o que ele é (spec 003); o Foco, inteiro
   trocarTexto($('#total-dia'), partes.grande);
   trocarTexto($('#total-sub'), partes.pequeno);
+  // e o tempo dos espaços fora do total (spec 016, US 016.5), que encolhe até o começo do nome
+  const fora = $('#total-fora');
+  const foraTexto = partes.fora.texto ? `· ${partes.fora.texto}` : '';
+  if (fora.textContent !== foraTexto) {
+    const outraLargura = fora.textContent.length !== foraTexto.length;
+    fora.hidden = !foraTexto;
+    fora.firstElementChild.textContent = foraTexto;
+    fora.style.setProperty('--ate', `${partes.fora.minimo}ch`);
+    if (outraLargura) ajustarFora();
+  }
   // revisão da parte A1: o real fica ao lado da data, depois do "· " dele; os rótulos ganham o mesmo
   // separador pelo CSS
   $('#total-sub').classList.toggle('rotulo', [TEXTOS.rotuloReal, TEXTOS.rotuloALancar].includes(partes.pequeno));
-  for (const el of [$('#total-dia'), $('#total-sub')]) trocarTitulo(el, dicaTotal);
+  for (const el of [$('#total-dia'), $('#total-sub'), fora]) trocarTitulo(el, dicaTotal);
   for (const el of document.querySelectorAll('[data-total-dia]')) {
     trocarTexto(el, partes.texto);
     trocarTitulo(el, dicaTotal);
@@ -1454,7 +1479,7 @@ const dicas = criarFila({
  * na fila não entram de novo, e "Mostrar as dicas de novo" vale na hora (revisão).
  */
 function verDicas(s) {
-  for (const id of gatilhos(s)) if (!DICAS[id].soNoDock) dicas.oferecer(id);
+  for (const id of gatilhos(s, abaDoTopo(s, visao))) if (!DICAS[id].soNoDock) dicas.oferecer(id);
 }
 // A janela principal ocupada (o tour, um diálogo) avisa o núcleo, que segura as dicas das duas
 // janelas, e a dica à vista fecha (sem contar como vista: volta depois).

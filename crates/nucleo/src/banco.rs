@@ -78,7 +78,17 @@ const COLUNAS_V5: [(&str, &str); 3] =
 pub const CHAVE_ENCERRADOS: &str = "encerrados";
 
 /// Versão do esquema que este código conhece.
-pub const VERSAO_ESQUEMA: i64 = 14;
+pub const VERSAO_ESQUEMA: i64 = 15;
+
+/// A versão 15 (spec 016, US 016.5): `espacos.fora_do_total`, o espaço sem o "Soma no total". Zero em
+/// todos os de antes (somam). Rodar de novo não muda nada; um app da versão 14 abre o banco (a coluna
+/// fica de fora do que ele grava).
+fn migrar_v15(conn: &Connection) -> Result<()> {
+    if !tem_coluna(conn, "espacos", "fora_do_total")? {
+        conn.execute_batch("ALTER TABLE espacos ADD COLUMN fora_do_total INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    conn.execute_batch("PRAGMA user_version = 15;")
+}
 
 /// A versão 14 (spec 039, US 039.5): `timers.sigla`, a sigla escrita pela pessoa para o dock
 /// recolhido com "Siglas". Nula em todos os timers de antes (ficam com as iniciais do nome). Rodar de
@@ -441,6 +451,7 @@ impl Banco {
             migrar_v12(&tx)?;
             migrar_v13(&tx)?;
             migrar_v14(&tx)?;
+            migrar_v15(&tx)?;
             tx.commit()?;
         }
         marcar_application_id(&conn)?;
@@ -667,9 +678,16 @@ impl Banco {
 
     /// Todos os espaços (os arquivados também), por `ordem`, `id`.
     pub fn espacos(&self) -> Result<Vec<Espaco>> {
-        let mut st = self.conn.prepare("SELECT id, nome, cor, ordem, arquivado FROM espacos ORDER BY ordem, id")?;
+        let mut st = self.conn.prepare("SELECT id, nome, cor, ordem, arquivado, fora_do_total FROM espacos ORDER BY ordem, id")?;
         let v = st.query_map([], |r| {
-            Ok(Espaco { id: r.get(0)?, nome: r.get(1)?, cor: r.get(2)?, ordem: r.get(3)?, arquivado: r.get(4)? })
+            Ok(Espaco {
+                id: r.get(0)?,
+                nome: r.get(1)?,
+                cor: r.get(2)?,
+                ordem: r.get(3)?,
+                arquivado: r.get(4)?,
+                fora_do_total: r.get(5)?,
+            })
         })?;
         v.collect()
     }
@@ -686,8 +704,8 @@ impl Banco {
     pub fn editar_espaco(&self, e: &Espaco) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
-            "UPDATE espacos SET nome=?1, cor=?2, ordem=?3, arquivado=?4 WHERE id=?5",
-            params![e.nome, e.cor, e.ordem, e.arquivado, e.id],
+            "UPDATE espacos SET nome=?1, cor=?2, ordem=?3, arquivado=?4, fora_do_total=?5 WHERE id=?6",
+            params![e.nome, e.cor, e.ordem, e.arquivado, e.fora_do_total, e.id],
         )?;
         // arquivado: as contas do Claude dele ficam sem espaço (a pergunta volta; revisão M3)
         if e.arquivado {
@@ -2297,7 +2315,7 @@ mod testes {
         // rodada 20: o banco novo nasce com o espaço "Geral"
         assert_eq!(
             b.espacos().unwrap(),
-            [Espaco { id: ESPACO_PRIMEIRO, nome: "Geral".into(), cor: COR_ESPACO_PRIMEIRO.into(), ordem: 0, arquivado: false }]
+            [Espaco { id: ESPACO_PRIMEIRO, nome: "Geral".into(), cor: COR_ESPACO_PRIMEIRO.into(), ordem: 0, arquivado: false, fora_do_total: false }]
         );
         assert_eq!(b.espacos_dos_timers().unwrap()[&t], ESPACO_PRIMEIRO);
     }
@@ -3311,6 +3329,50 @@ mod testes {
         assert_eq!(b.encerrados().unwrap(), None);
     }
 
+    // ---- spec 016, rodada 2: o espaço fora do total (esquema v15) ----
+
+    #[test]
+    fn migra_v14_para_v15_com_todos_os_espacos_somando() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("w.db");
+        let antes = {
+            // um banco da versão 14, sem a coluna, com dois espaços e um timer
+            let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+            b.criar_espaco("Lazer", "#222").unwrap();
+            b.criar_timer(None, "Site novo", "#111").unwrap();
+            let antes = (b.espacos().unwrap(), b.timers().unwrap());
+            b.conn.execute_batch("ALTER TABLE espacos DROP COLUMN fora_do_total; PRAGMA user_version = 14;").unwrap();
+            assert!(!tem_coluna(&b.conn, "espacos", "fora_do_total").unwrap());
+            antes
+        };
+        for _ in 0..2 {
+            // a 2ª abertura não muda nada
+            let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
+            let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!((v, VERSAO_ESQUEMA), (15, 15));
+            assert_eq!((b.espacos().unwrap(), b.timers().unwrap()), antes);
+            assert!(b.espacos().unwrap().iter().all(|e| !e.fora_do_total));
+        }
+    }
+
+    #[test]
+    fn o_fora_do_total_vai_e_volta_so_no_espaco_dele() {
+        let b = Banco::abrir_memoria().unwrap();
+        let lazer = b.criar_espaco("Lazer", "#222").unwrap();
+        let fora = || b.espacos().unwrap().iter().filter(|e| e.fora_do_total).map(|e| e.id).collect::<Vec<_>>();
+        assert!(fora().is_empty(), "o espaço novo soma");
+        let mut e = b.espacos().unwrap().into_iter().find(|e| e.id == lazer).unwrap();
+        e.fora_do_total = true;
+        b.editar_espaco(&e).unwrap();
+        assert_eq!(fora(), [lazer]);
+        e.fora_do_total = false;
+        b.editar_espaco(&e).unwrap();
+        assert!(fora().is_empty());
+        // o pedido de uma página de antes, sem o campo, soma
+        let velho: Espaco = serde_json::from_str(r##"{"id":1,"nome":"Geral","cor":"#111","ordem":0,"arquivado":false}"##).unwrap();
+        assert!(!velho.fora_do_total);
+    }
+
     // ---- spec 039: a sigla do timer (esquema v14) ----
 
     #[test]
@@ -3335,7 +3397,7 @@ mod testes {
             // a 2ª abertura não muda nada
             let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
             let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!((v, VERSAO_ESQUEMA), (14, 14));
+            assert_eq!(v, VERSAO_ESQUEMA);
             let depois = b.timers_com(true).unwrap();
             assert_eq!(depois, antes, "nenhum timer muda");
             assert!(depois.iter().all(|t| t.sigla.is_none()), "todos com a sigla sozinha");

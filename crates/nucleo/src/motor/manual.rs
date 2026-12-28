@@ -57,6 +57,9 @@ pub struct Amostra {
     /// Com o Chronn em foco, a janela de fora debaixo do mouse (a janela em uso), se é outra. Só a
     /// linha "agora" olha para ela: nunca conta. Só em memória.
     pub sob_mouse: Option<Foco>,
+    /// Há quanto tempo o controle de videogame foi usado (spec 016, US 016.3); `None`: nenhum uso
+    /// visto, ou ninguém olha os controles agora (`Motor::quer_controle`). Só em memória.
+    pub controle_ms: Option<Ms>,
 }
 
 impl Motor {
@@ -570,7 +573,10 @@ impl Motor {
         let anterior = self.ultima_amostra;
         self.ultima_amostra = Some(a.t);
         let inat = self.cfg.inatividade_ms;
-        let ultimo_uso = a.t - a.ocioso_ms;
+        // o mouse e o teclado, ou a presença (spec 016, rodada 2: o controle e o vídeo sem mouse).
+        // A leitura do Claude, mais abaixo, segue só com o `a.ocioso_ms`
+        let ultimo_uso = self.ultimo_uso_que_vale(a, anterior);
+        let ocioso_ms = a.t - ultimo_uso;
         // o ultimo uso da amostra anterior: o sono fecha nele (spec 007)
         let uso_anterior = self.ultimo_uso.replace(ultimo_uso);
 
@@ -593,7 +599,7 @@ impl Motor {
             }
         }
         // Inatividade comum.
-        if a.ocioso_ms >= inat {
+        if ocioso_ms >= inat {
             if self.ausencia.is_none() && !a.reuniao_ativa {
                 out.extend(self.fechar_armados_fora(ultimo_uso));
                 out.extend(self.pausar_manuais_por_inatividade(ultimo_uso, None));
@@ -618,8 +624,12 @@ impl Motor {
         let play = self.play_armado_na_amostra(&leitura, conclusiva, saida, a.t);
         out.extend(leitura);
         out.extend(play);
-        // o programa ou o site em foco (spec 016), depois da leitura, que vence
-        out.extend(self.programa_na_amostra(a));
+        // o programa ou o site em foco (spec 016), depois da leitura, que vence, com o uso que vale
+        if ocioso_ms == a.ocioso_ms {
+            out.extend(self.programa_na_amostra(a));
+        } else {
+            out.extend(self.programa_na_amostra(&Amostra { ocioso_ms, ..a.clone() }));
+        }
         // a sessão lida nesta amostra (0.6.1): o lembrete dela conta desde aqui
         if let Some(id) = self.lendo_agora().map(str::to_string) {
             self.lida_em.insert(id, a.t);

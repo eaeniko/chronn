@@ -478,6 +478,8 @@ pub enum Barra {
     /// O valor da barra, lido sem o foco do teclado nela (`None`: vazio, ou a página não é um
     /// site, como a nova guia ou `edge://`).
     Valor(Option<String>),
+    /// A barra está lá, sem nada escrito.
+    Vazia,
     /// A barra tem o foco do teclado (a pessoa digitando): nada foi lido.
     ComFoco,
     /// A janela não tem barra de endereço (o app instalado do navegador, as DevTools soltas).
@@ -506,6 +508,10 @@ pub fn site_da_barra(lida: Option<Barra>, hwnd: isize, ultimo: &mut Option<(isiz
             *ultimo = Some((hwnd, d.clone()));
             d
         }
+        Some(Barra::Vazia) => {
+            *ultimo = Some((hwnd, None));
+            None
+        }
         Some(Barra::SemBarra) => {
             if ultimo.as_ref().is_some_and(|(h, _)| *h == hwnd) {
                 *ultimo = None;
@@ -528,8 +534,13 @@ pub struct MemoriaDaBarra {
 }
 
 impl MemoriaDaBarra {
-    /// O site da janela em foco (`site_da_barra`).
-    pub fn em_foco(&mut self, j: &JanelaInfo, lida: Option<Barra>) -> Option<String> {
+    /// O site da janela em foco (`site_da_barra`). `tela_cheia`: a janela cobre o monitor. No vídeo em
+    /// tela cheia o navegador esconde a barra: se ela sumir (ou vier vazia), segue valendo o último
+    /// domínio lido na mesma janela (spec 016, rodada 2). No Edge de 26/12 ela seguiu legível no F11: uma
+    /// página que não é site (um PDF do disco, uma página do navegador) tem o texto dela e solta o domínio.
+    pub fn em_foco(&mut self, j: &JanelaInfo, lida: Option<Barra>, tela_cheia: bool) -> Option<String> {
+        let sumiu = matches!(lida, Some(Barra::SemBarra | Barra::Vazia));
+        let lida = if tela_cheia && sumiu { None } else { lida };
         match lida {
             Some(Barra::ComFoco) => self.digitando = Some((j.hwnd, j.titulo.clone())),
             Some(_) if self.digitando.as_ref().is_some_and(|(h, _)| *h == j.hwnd) => self.digitando = None,
@@ -831,7 +842,10 @@ impl LeitorConversa<Barra> {
             let mut ler = fabrica();
             move |hwnd: isize, _: bool| {
                 ler(hwnd).map(|b| match b {
-                    Barra::Valor(endereco) => Barra::Valor(endereco.as_deref().and_then(para_dominio)),
+                    Barra::Valor(endereco) => match endereco.as_deref().map(str::trim) {
+                        None | Some("") => Barra::Vazia,
+                        Some(e) => Barra::Valor(para_dominio(e)),
+                    },
                     outra => outra,
                 })
             }
@@ -1046,20 +1060,44 @@ mod tests {
         let nao_ler = || -> Option<Barra> { panic!("leu a barra com a pessoa digitando") };
         let mut m = MemoriaDaBarra::default();
         let a = janela(1, "Página A");
-        assert_eq!(m.em_foco(&a, valor("exemplo.com")).as_deref(), Some("exemplo.com"));
+        assert_eq!(m.em_foco(&a, valor("exemplo.com"), false).as_deref(), Some("exemplo.com"));
         // lida de fora: vale para a linha, e o foco segue com o dele
         assert_eq!(m.de_fora(&a, || valor("node.js")).as_deref(), Some("node.js"));
         assert_eq!(m.de_fora(&janela(2, "Outra"), || valor("outro.com")).as_deref(), Some("outro.com"));
-        assert_eq!(m.em_foco(&a, Some(Barra::ComFoco)).as_deref(), Some("exemplo.com"));
+        assert_eq!(m.em_foco(&a, Some(Barra::ComFoco), false).as_deref(), Some("exemplo.com"));
         // digitando ao clicar no dock: não lê, também depois de passar por outra janela e com atraso
         assert_eq!(m.de_fora(&a, nao_ler).as_deref(), Some("exemplo.com"));
-        m.em_foco(&janela(2, "Outra"), valor("outro.com"));
-        m.em_foco(&a, None);
+        m.em_foco(&janela(2, "Outra"), valor("outro.com"), false);
+        m.em_foco(&a, None, false);
         assert_eq!(m.de_fora(&a, nao_ler), None, "o último domínio já é de outra janela");
         // o Enter abriu outra página (o título mudou), ou a barra foi lida sem o cursor: lê
         assert_eq!(m.de_fora(&janela(1, "Página B"), || valor("depois.com")).as_deref(), Some("depois.com"));
-        m.em_foco(&a, valor("exemplo.com"));
+        m.em_foco(&a, valor("exemplo.com"), false);
         assert_eq!(m.de_fora(&a, || valor("exemplo.com")).as_deref(), Some("exemplo.com"));
+    }
+
+    /// Spec 016, rodada 2: em tela cheia, a barra que some não apaga o site; fora dela, sim.
+    #[test]
+    fn o_video_em_tela_cheia_segue_com_o_site() {
+        let j = JanelaInfo { processo: "msedge".into(), titulo: "Aula 1".into(), classe: String::new(), pid: 1, hwnd: 1, em_foco: true };
+        let valor = |d: &str| Some(Barra::Valor(Some(d.to_string())));
+        let mut m = MemoriaDaBarra::default();
+        assert_eq!(m.em_foco(&j, Some(Barra::SemBarra), true), None, "nada lido antes");
+        assert_eq!(m.em_foco(&j, valor("exemplo.com"), false).as_deref(), Some("exemplo.com"));
+        for lida in [Some(Barra::SemBarra), Some(Barra::Vazia), None] {
+            assert_eq!(m.em_foco(&j, lida, true).as_deref(), Some("exemplo.com"));
+        }
+        // lida em tela cheia (o F11), vale a lida; outra janela não herda
+        assert_eq!(m.em_foco(&j, valor("outro.com"), true).as_deref(), Some("outro.com"));
+        assert_eq!(m.em_foco(&JanelaInfo { hwnd: 2, ..j.clone() }, Some(Barra::SemBarra), true), None);
+        // uma página que não é site (um PDF do disco) solta o domínio, também em tela cheia (revisão)
+        let mut pdf = MemoriaDaBarra::default();
+        assert_eq!(pdf.em_foco(&j, valor("exemplo.com"), true).as_deref(), Some("exemplo.com"));
+        assert_eq!(pdf.em_foco(&j, Some(Barra::Valor(None)), true), None);
+        assert_eq!(pdf.em_foco(&j, Some(Barra::Vazia), true), None);
+        // fora da tela cheia, a janela sem barra fica sem site
+        assert_eq!(m.em_foco(&j, Some(Barra::SemBarra), false), None);
+        assert_eq!(m.em_foco(&j, Some(Barra::SemBarra), true), None);
     }
 
     #[test]
@@ -1081,6 +1119,7 @@ mod tests {
         assert_eq!(site_da_barra(valor("exemplo.com"), 1, &mut ultimo).as_deref(), Some("exemplo.com"));
         // a página que não é site (a nova guia, `edge://`): sem site, e a barra com o foco segue sem
         assert_eq!(site_da_barra(Some(Barra::Valor(None)), 1, &mut ultimo), None);
+        assert_eq!(site_da_barra(Some(Barra::Vazia), 1, &mut ultimo), None);
         assert_eq!(site_da_barra(Some(Barra::ComFoco), 1, &mut ultimo), None);
         // a janela sem barra: sem site, e o que foi lido nela antes não volta
         assert_eq!(site_da_barra(valor("youtube.com"), 3, &mut ultimo).as_deref(), Some("youtube.com"));

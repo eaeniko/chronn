@@ -614,15 +614,15 @@ test('spec 016: as listas dos Ajustes, "Blender → Trabalho" e o "Nunca contar"
   assert.match(regra('.pg-tn'), /min-width: 0;[\s\S]*overflow: hidden;[\s\S]*text-overflow: ellipsis;/);
   assert.match(regra('.pg-arq'), /flex-shrink: 0;/);
   assert.equal([...ligados.matchAll(/data-aj="pg-tirar-regra" data-id="\d+"/g)].length, 4);
-  const nunca = h.slice(h.indexOf('Nunca contar'));
+  const nunca = h.slice(h.indexOf('Nunca contar'), h.indexOf('Sites e programas que contam mesmo'));
   assert.match(nunca, /Windows Explorer <small>explorer\.exe<\/small>/);
   assert.match(nunca, /exemplo\.com <small>site<\/small>/);
-  assert.equal([...nunca.matchAll(/data-aj="pg-tirar-nunca"/g)].length, 2);
-  assert.match(nunca, /data-aj="pg-nunca-programas" aria-expanded="false">\+ Programa aberto…<\/button>/);
-  assert.match(nunca, /data-aj="pg-nunca-site" aria-expanded="false">\+ Site…<\/button>/);
+  assert.equal([...nunca.matchAll(/data-aj="pg-tirar" data-lista="nunca"/g)].length, 2);
+  assert.match(nunca, /data-aj="pg-programas" data-lista="nunca" aria-expanded="false">\+ Programa aberto…<\/button>/);
+  assert.match(nunca, /data-aj="pg-site" data-lista="nunca" aria-expanded="false">\+ Site…<\/button>/);
   // vazias
   const vazio = ajustes.htmlProgramasESites({ ...SNAP_AJUSTES.config, programas_ignorados: [], sites_ignorados: [] }, [], SNAP_AJUSTES);
-  assert.equal([...vazio.matchAll(/Nenhum programa ou site\./g)].length, 2);
+  assert.equal([...vazio.matchAll(/Nenhum programa ou site\./g)].length, 3, 'com a do vídeo sem mouse (rodada 2)');
 });
 
 // ---- os textos nos dois idiomas ----

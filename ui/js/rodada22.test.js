@@ -34,7 +34,7 @@ test('rodada 22: a linha 1 na ordem: nome, "+ Novo", ? e ⚙; o total por últim
 
 test('rodada 22: a área da hora tem só a data e o total', () => {
   const day = L1.slice(L1.indexOf('<div class="day">'));
-  assert.equal(day.trim(), '<div class="day"><small id="data"></small><b class="mono" id="total-dia">0min</b><em class="mono" id="total-sub"></em></div>\n    </div>'.trim());
+  assert.equal(day.trim(), '<div class="day"><small id="data"></small><b class="mono" id="total-dia">0min</b><em class="mono" id="total-sub"></em><span class="fora mono" id="total-fora" hidden><span></span></span></div>\n    </div>'.trim());
   // depois do espaço que empurra, só o total
   const depois = L1.slice(L1.indexOf('<div class="sp"></div>') + '<div class="sp"></div>'.length);
   assert.doesNotMatch(depois, /<button/);
@@ -42,7 +42,7 @@ test('rodada 22: a área da hora tem só a data e o total', () => {
   // o --f-28), e a data e o real numa linha só embaixo dele (revisão da parte A1; o
   // spec025.test.js confere a grade)
   assert.match(CSS, /\.day b \{[^}]*font-size: var\(--f-total\);/, 'spec 025: o total grande do mockup');
-  assert.match(CSS, /\.day \{ display: grid; grid-template-columns: 1fr auto;/);
+  assert.match(CSS, /\.day \{ display: grid; grid-template-columns: 1fr auto minmax\(0, auto\);/);
 });
 
 test('rodada 22: o "+ Novo" é o principal (preenchido, 36 px, ícone + texto)', () => {

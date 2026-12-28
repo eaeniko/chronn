@@ -52,6 +52,9 @@ pub const GRUPO_NOME_MAX: usize = 60;
 /// contar" e o tempo da pergunta do programa novo: o restaurar de um backup de antes mantém os de
 /// agora (revisão final M3).
 const ESQUEMA_DOS_PROGRAMAS: i64 = 13;
+/// O esquema da 0.7.5 (spec 016, rodada 2), em que entraram a lista do vídeo sem mouse, o teto dela e
+/// o "Esconder o dock em tela cheia": o mesmo cuidado ao restaurar um backup de antes.
+const ESQUEMA_DO_VIDEO: i64 = 15;
 
 /// Tamanho e data de modificação do transcript: se não mudaram, o título também não.
 type Assinatura = (u64, Option<std::time::SystemTime>);
@@ -497,6 +500,15 @@ fn resposta_de(valor: &str) -> Result<Resposta, String> {
     }
 }
 
+/// O nome que uma lista dos Ajustes mostra para a chave: o dado ou, sem ele, o do `.exe` ou o domínio.
+fn nome_na_lista(tipo: TipoJanela, valor: &str, nome: Option<&str>) -> String {
+    match nome.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None if tipo == TipoJanela::Programa => crate::programas::nome_do_exe(valor),
+        None => valor.to_string(),
+    }
+}
+
 /// A chave de uma regra de janela ou do "Nunca contar" (spec 016): o executável sem `.exe`
 /// (`chave_de_programa`) ou o domínio (`dominio_de`). O que não serve é recusado com o erro na
 /// língua da pessoa (sem repetir o que veio: pode ser um endereço inteiro).
@@ -824,6 +836,12 @@ impl Nucleo {
                 cfg.programas_perguntados = atual.programas_perguntados;
                 cfg.sites_ignorados = atual.sites_ignorados;
                 cfg.perguntar_programa_s = atual.perguntar_programa_s;
+            }
+            if versao < ESQUEMA_DO_VIDEO {
+                cfg.programas_video = atual.programas_video;
+                cfg.sites_video = atual.sites_video;
+                cfg.video_teto_min = atual.video_teto_min;
+                cfg.dock_some_tela_cheia = atual.dock_some_tela_cheia;
             }
             b.salvar_config_app(&cfg).map_err(texto)
         };
@@ -1993,22 +2011,34 @@ impl Nucleo {
     pub fn nunca_contar(&mut self, tipo: &str, valor: &str, nome: Option<&str>, nunca: bool) -> Result<(), String> {
         self.checar_banco()?;
         let (tipo, valor) = chave_de_janela(tipo, valor)?;
-        let nome = nunca.then(|| match nome.map(str::trim).filter(|n| !n.is_empty()) {
-            Some(n) => n.to_string(),
-            None if tipo == TipoJanela::Programa => crate::programas::nome_do_exe(&valor),
-            None => valor.clone(),
-        });
-        self.mudar_nunca_contar(tipo, &valor, nome)
+        self.mudar_nunca_contar(tipo, &valor, nunca.then(|| nome_na_lista(tipo, &valor, nome)))
     }
 
-    /// Põe a chave no "Nunca contar" com o `nome` (a que já está fica onde está, com o nome novo) ou,
-    /// sem nome, a tira. Grava e refaz a config do motor só se a lista mudou.
+    /// "Sites e programas que contam mesmo sem mexer no mouse ou no teclado" (spec 016, US 016.6): põe a chave normalizada na
+    /// lista (`contar`) ou a tira dela, como o `nunca_contar`.
+    pub fn contar_sem_mouse(&mut self, tipo: &str, valor: &str, nome: Option<&str>, contar: bool) -> Result<(), String> {
+        self.checar_banco()?;
+        let (tipo, valor) = chave_de_janela(tipo, valor)?;
+        let nome = contar.then(|| nome_na_lista(tipo, &valor, nome));
+        self.mudar_lista(&valor, nome, |c| match tipo {
+            TipoJanela::Programa => &mut c.programas_video,
+            TipoJanela::Site => &mut c.sites_video,
+        })
+    }
+
+    /// Põe a chave no "Nunca contar" com o `nome` ou, sem nome, a tira (`mudar_lista`).
     fn mudar_nunca_contar(&mut self, tipo: TipoJanela, valor: &str, nome: Option<String>) -> Result<(), String> {
+        self.mudar_lista(valor, nome, |c| match tipo {
+            TipoJanela::Programa => &mut c.programas_ignorados,
+            TipoJanela::Site => &mut c.sites_ignorados,
+        })
+    }
+
+    /// Põe a chave numa lista de programas ou de sites da config com o `nome` (a que já está fica onde
+    /// está, com o nome novo) ou, sem nome, a tira. Grava e refaz a config do motor só se a lista mudou.
+    fn mudar_lista(&mut self, valor: &str, nome: Option<String>, qual: impl FnOnce(&mut ConfigApp) -> &mut Vec<Ignorado>) -> Result<(), String> {
         let mut cfg = self.banco.config_app().map_err(texto)?;
-        let lista = match tipo {
-            TipoJanela::Programa => &mut cfg.programas_ignorados,
-            TipoJanela::Site => &mut cfg.sites_ignorados,
-        };
+        let lista = qual(&mut cfg);
         let antes = lista.clone();
         match (nome, lista.iter_mut().find(|i| i.valor == valor)) {
             (Some(nome), Some(i)) => i.nome = nome,
@@ -2363,6 +2393,9 @@ impl Nucleo {
             // só a resposta à pergunta do programa novo muda isto
             programas_perguntados: atual.programas_perguntados.clone(),
             sites_ignorados: atual.sites_ignorados.clone(),
+            // a lista do vídeo sem mouse: só o comando `contar_sem_mouse` (o teto vem da página)
+            programas_video: atual.programas_video.clone(),
+            sites_video: atual.sites_video.clone(),
             ..cfg.clone()
         }
         .normalizada();
@@ -2857,6 +2890,31 @@ pub(crate) mod testes {
         assert_eq!(c.sites_ignorados.len(), 1, "o outro fica");
         assert!(n.motor.cfg.programas_ignorados.is_empty());
         assert_eq!(n.motor.cfg.sites_ignorados, ["youtube.com"]);
+    }
+
+    /// Spec 016, US 016.6: a lista do vídeo põe e tira como a do "Nunca contar", sem mexer nela; o
+    /// salvar dos Ajustes mantém a lista e leva o teto.
+    #[test]
+    fn contar_sem_mouse_poe_e_tira_da_lista_do_video() {
+        let mut n = nucleo(h(9, 0));
+        n.contar_sem_mouse("programa", r"C:\Programas\VLC\vlc.exe", Some("VLC"), true).unwrap();
+        n.contar_sem_mouse("site", "https://www.exemplo.com/curso/1", None, true).unwrap();
+        n.contar_sem_mouse("site", "exemplo.com", None, true).unwrap();
+        let ig = |v: &str, x: &str| Ignorado { valor: v.into(), nome: x.into() };
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.programas_video, c.sites_video), (vec![ig("vlc", "VLC")], vec![ig("exemplo.com", "exemplo.com")]));
+        assert!(c.programas_ignorados.is_empty() && c.sites_ignorados.is_empty());
+        assert_eq!((n.motor.cfg.programas_video.clone(), n.motor.cfg.sites_video.clone()), (vec!["vlc".to_string()], vec!["exemplo.com".to_string()]));
+        erro_e(n.contar_sem_mouse("site", "buscar algo", None, true), "erro.site_invalido");
+        // a página salva os Ajustes sem as listas: elas ficam, e o teto entra
+        let d = tempfile::tempdir().unwrap();
+        n.salvar_config(&ConfigApp { video_teto_min: 30, ..ConfigApp::default() }, &d.path().join("hook.json"), h(9, 0)).unwrap();
+        let c = n.banco.config_app().unwrap();
+        assert_eq!((c.programas_video.len(), c.sites_video.len(), c.video_teto_min), (1, 1, 30));
+        assert_eq!((n.motor.cfg.programas_video.len(), n.motor.cfg.video_teto_ms), (1, 30 * 60_000));
+        n.contar_sem_mouse("site", "exemplo.com", None, false).unwrap();
+        assert!(n.banco.config_app().unwrap().sites_video.is_empty());
+        assert!(n.motor.cfg.sites_video.is_empty());
     }
 
     #[test]
@@ -5974,6 +6032,42 @@ pub(crate) mod testes {
         let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
         n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
         assert_eq!(n.banco.timers().unwrap()[0].sigla.as_deref(), Some("WEB"));
+    }
+
+    /// Spec 016, rodada 2: um backup da 0.7.4 (esquema 14) não tem a lista do vídeo, o teto nem o
+    /// "Esconder o dock em tela cheia": os de agora ficam. Um da 0.7.5 traz os dele.
+    #[test]
+    fn restaurar_um_backup_de_antes_da_0_7_5_mantem_a_lista_do_video() {
+        for velho in [true, false] {
+            let d = tempfile::tempdir().unwrap();
+            let base = d.path().join(".worktimer");
+            let banco = fila::caminhos::banco_em(&base);
+            let dir = base.join("backups");
+            let mut n = nucleo_em(&base, h(9, 0));
+            n.banco.criar_timer(None, "Trabalho", "#a00").unwrap();
+            n.guardar_dock(|_| {}).unwrap();
+            let bk = n.backup_agora(&dir, local(17, 9, 0)).unwrap();
+            if velho {
+                let c = nucleo::rusqlite::Connection::open(&bk).unwrap();
+                let app: String = c.query_row("SELECT valor FROM config WHERE chave = 'app'", [], |r| r.get(0)).unwrap();
+                let mut app: serde_json::Value = serde_json::from_str(&app).unwrap();
+                for campo in ["programas_video", "sites_video", "video_teto_min", "dock_some_tela_cheia"] {
+                    assert!(app.as_object_mut().unwrap().remove(campo).is_some(), "{campo}");
+                }
+                c.execute("UPDATE config SET valor = ?1 WHERE chave = 'app'", [app.to_string()]).unwrap();
+                c.execute_batch("ALTER TABLE espacos DROP COLUMN fora_do_total; PRAGMA user_version = 14;").unwrap();
+            }
+            n.contar_sem_mouse("site", "exemplo.com", None, true).unwrap();
+            n.contar_sem_mouse("programa", "vlc", None, true).unwrap();
+            n.guardar_dock(|c| (c.video_teto_min, c.dock_some_tela_cheia) = (120, false)).unwrap();
+            let nome = bk.file_name().unwrap().to_string_lossy().into_owned();
+            n.restaurar_backup(&dir, &nome, &banco, local(17, 10, 0), h(10, 0), F, dia()).unwrap();
+            let c = n.banco.config_app().unwrap();
+            let tem = (c.programas_video.len(), c.sites_video.len(), c.video_teto_min, c.dock_some_tela_cheia);
+            assert_eq!(tem, if velho { (1, 1, 120, false) } else { (0, 0, 60, true) }, "velho: {velho}");
+            assert_eq!(n.motor.cfg.video_teto_ms, c.video_teto_min as i64 * 60_000, "e o motor também");
+            assert!(n.banco.espacos().unwrap().iter().all(|e| !e.fora_do_total));
+        }
     }
 
     /// Revisão final M3 (spec 016): um backup de antes da 0.7.0 (esquema 12) não tem o "Nunca

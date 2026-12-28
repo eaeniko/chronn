@@ -213,6 +213,10 @@ pub struct Espaco {
     pub cor: String,
     pub ordem: i64,
     pub arquivado: bool,
+    /// Sem o "Soma no total" (spec 016, US 016.5): o tempo dele fica fora do total de "Todos", do
+    /// Foco e do dock. O total do próprio espaço não muda.
+    #[serde(default)]
+    pub fora_do_total: bool,
 }
 
 /// O tipo de hora de um trecho (Trabalho, Reunião, Estudo...): cada trecho contado tem uma. A

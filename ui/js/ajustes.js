@@ -21,7 +21,7 @@ import {
 import { linhas, minutosDeSegundos, segundosDeMinutos, tamanho, abreviarCaminho, dataDoBackup, quandoDaFalha, ultimaVezDosHooks, maxDoDock, tamanhoDoDock, formaDoDock, mostraDoDock } from './formato.js';
 import { NOME_APP, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma, IDIOMAS, IDIOMA_SISTEMA, resolverIdioma } from './textos.js';
-import { podeApagarEspaco, textoAoApagar } from './espacos.js';
+import { podeApagarEspaco, textoAoApagar, espacosAtivos, espacosDeFora, mudarSomaNoTotal } from './espacos.js';
 import { htmlArquivados, cliqueNosArquivados, arquivarGrupo } from './arquivados.js';
 import { htmlAtualizacao, textoDaVersao, linhaDaVerificacao, textoDaUltima, abrirAtualizar } from './atualizacao.js';
 import { icone, ICONE_DO_ESTADO } from './icones.js';
@@ -566,15 +566,28 @@ export function redesenharBloco(b, novo) {
 
 /**
  * Troca o HTML do bloco `b` sem desfazer o que a pessoa fez nos "Saiba mais" dele (`data-mais`):
- * os abertos continuam abertos, e o foco que estava num resumo volta para o mesmo resumo.
+ * os abertos continuam abertos, e o foco que estava num resumo volta para o mesmo resumo. O foco num
+ * campo ou num botão volta para o mesmo, se ele ainda existe (o `seletorDoFoco`).
  */
 export function trocarHtml(b, novo) {
   const abertos = new Set([...b.querySelectorAll('details[data-mais][open]')].map((d) => d.dataset.mais));
   const ativo = b.ownerDocument?.activeElement;
-  const focado = ativo?.matches?.('details[data-mais] > summary') && b.contains(ativo) ? ativo.parentElement.dataset.mais : null;
+  const focado = ativo?.matches && b.contains(ativo) ? seletorDoFoco(ativo) : null;
   b.innerHTML = novo;
   for (const d of b.querySelectorAll('details[data-mais]')) if (abertos.has(d.dataset.mais)) d.open = true;
-  if (focado) b.querySelector(`details[data-mais="${focado}"] > summary`)?.focus();
+  if (focado) b.querySelector(focado)?.focus();
+}
+
+/** O seletor que acha o elemento `el` de novo depois de o bloco ser refeito; nulo se nada o identifica. */
+export function seletorDoFoco(el) {
+  if (el.matches('details[data-mais] > summary')) return `details[data-mais="${el.parentElement.dataset.mais}"] > summary`;
+  const marcas = ['name', 'data-aj', 'data-id', 'data-lista', 'data-tipo', 'data-valor']
+    .map((a) => [a, el.getAttribute(a)])
+    .filter(([, v]) => v !== null);
+  if (!marcas.some(([a]) => a === 'name' || a === 'data-aj')) return null;
+  // as opções de um grupo (rádio) têm o mesmo nome: o valor separa uma da outra
+  if (el.type === 'radio') marcas.push(['value', el.value]);
+  return marcas.map(([a, v]) => `[${a}="${CSS.escape(v)}"]`).join('');
 }
 
 /** "21/11 14:05" (ou "Nov 21 14:05"): quando a conta foi vista por último. */
@@ -777,11 +790,20 @@ export const ESPACO_NOME_MAX = 24;
 /**
  * Ajustes → Grupos e regras: a lista dos espaços (rodada 20), com a cor, o nome (muda ao sair do
  * campo), subir e descer, Arquivar e Apagar. O último que sobra não arquiva nem apaga; um espaço
- * com grupos ou timers não apaga (mova os grupos antes). Os arquivados ficam no fim, apagados.
+ * com grupos ou timers não apaga (mova os grupos antes). Os arquivados ficam no fim, apagados. Com
+ * dois ou mais, cada um tem a caixa "Soma no total" (spec 016, US 016.5); o último que soma não sai.
  */
 export function htmlEspacos(snap) {
   const todos = [...(snap.espacos ?? [])].sort((a, b) => Number(a.arquivado) - Number(b.arquivado) || a.ordem - b.ordem || a.id - b.id);
   const ativos = todos.filter((e) => !e.arquivado);
+  const fora = espacosDeFora(snap);
+  const somam = ativos.filter((e) => !fora.has(e.id));
+  const soma = (e) => {
+    if (e.arquivado || ativos.length < 2) return '';
+    const sim = !fora.has(e.id);
+    const trava = sim && somam.length === 1;
+    return `<label class="chk soma"${trava ? ` title="${esc(TEXTOS.ultimoQueSoma)}"` : ''}><input type="checkbox" name="esp_soma" data-id="${e.id}" aria-label="${esc(`${TEXTOS.somaNoTotal}: ${e.nome}`)}"${sim ? ' checked' : ''}${trava ? ' disabled' : ''}><span>${esc(TEXTOS.somaNoTotal)}</span></label>`;
+  };
   const item = (e, i) => {
     const grupos = snap.grupos.filter((g) => (g.espaco_id ?? 1) === e.id);
     const nGrupos = grupos.filter((g) => g.id !== null).length;
@@ -800,9 +822,9 @@ export function htmlEspacos(snap) {
     // o mesmo que o núcleo decide (revisão da rodada 20): sem nada à vista e nunca o último
     const ap = podeApagarEspaco(snap, e);
     const apagar = `<button type="button" class="bt mini" data-aj="apagar-espaco" data-id="${e.id}"${desab(!ap.pode, ap.dica)}>${esc(TEXTOS.apagar)}</button>`;
-    return `<li class="aj-at aj-esp${e.arquivado ? ' arq' : ''}"><input type="color" name="esp_cor" data-id="${e.id}" value="${esc(corDoSeletor(e.cor))}" aria-label="${esc(TEXTOS.corDe(e.nome))}"><input type="text" class="aj-at-nome" name="esp_nome" data-id="${e.id}" value="${esc(e.nome)}" maxlength="${ESPACO_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDoEspaco}"${e.arquivado ? ' disabled' : ''}>${uso}${ordem}${arquivar}${apagar}</li>`;
+    return `<li class="aj-at aj-esp${e.arquivado ? ' arq' : ''}"><input type="color" name="esp_cor" data-id="${e.id}" value="${esc(corDoSeletor(e.cor))}" aria-label="${esc(TEXTOS.corDe(e.nome))}"><input type="text" class="aj-at-nome" name="esp_nome" data-id="${e.id}" value="${esc(e.nome)}" maxlength="${ESPACO_NOME_MAX}" autocomplete="off" aria-label="${TEXTOS.nomeDoEspaco}"${e.arquivado ? ' disabled' : ''}>${uso}${soma(e)}<span class="aj-esp-bts">${ordem}${arquivar}${apagar}</span></li>`;
   };
-  return `<h4>${esc(TEXTOS.espacosTitulo)}</h4><p class="aj-dica">${esc(TEXTOS.espacosDica)}</p><ul class="aj-lista" data-lista="espacos">${todos
+  return `<h4>${esc(TEXTOS.espacosTitulo)}</h4><p class="aj-dica">${esc(TEXTOS.espacosDica)}</p>${ativos.length < 2 ? '' : `<p class="aj-dica">${esc(TEXTOS.somaNoTotalDica)}</p>`}<ul class="aj-lista" data-lista="espacos">${todos
     .map((e) => item(e, ativos.indexOf(e)))
     .join('')}</ul>
 <button type="button" class="bt" data-aj="novo-espaco">${esc(TEXTOS.acrescentarEspaco)}</button>`;
@@ -886,6 +908,7 @@ ${campoDockMax(c.dock_max)}
 ${campoDockBotoes(c.dock_botoes)}
 ${caixa('dock_situacao', TEXTOS.dockSituacao, TEXTOS.dockSituacaoDica, c.dock_situacao, '', TEXTOS.dockSituacaoDicaMais)}
 ${caixa('dock_encerrar', TEXTOS.dockEncerrar, TEXTOS.dockEncerrarDica, c.dock_encerrar !== false)}
+${caixa('dock_some_tela_cheia', TEXTOS.dockTelaCheia, TEXTOS.dockTelaCheiaDica, c.dock_some_tela_cheia !== false, '', TEXTOS.dockTelaCheiaDicaMais)}
 ${campoDockEspaco(c.dock_espaco)}`,
   )}
   ${secao('espera', TEXTOS.secoes.espera, campoEspera(c), TEXTOS.esperaSecaoDica, TEXTOS.esperaSecaoDicaMais)}
@@ -972,15 +995,35 @@ export const campoPerguntarPrograma = (atual) => `<div class="campo"><span id="a
   .map(([v, r]) => radio('perguntar_programa_s', v, r, atual ?? 60))
   .join('')}</div></div>`;
 
-/** O que a lista dos programas abertos diz no "Nunca contar": o que já está nele, desabilitado. */
-const marcaDoNuncaContar = (c) => (p) =>
-  (c?.programas_ignorados ?? []).some((i) => i.valor === p.processo) ? { desabilitado: true, marca: TEXTOS.jaNuncaConta } : { desabilitado: false, marca: '' };
+/** "Sem mexer em nada, pausar depois de": 30 min, 1 h (o padrão) ou 2 h (spec 016, US 016.6). */
+export const campoTetoDoVideo = (atual) => `<div class="campo"><span id="aj-video-teto">${TEXTOS.videoTetoRotulo}</span>
+<div class="seg" role="radiogroup" aria-labelledby="aj-video-teto">${[
+  [30, `30 ${TEXTOS.min}`],
+  [60, '1 h'],
+  [120, '2 h'],
+]
+  .map(([v, r]) => radio('video_teto_min', v, r, atual ?? 60))
+  .join('')}</div><small>${TEXTOS.videoTetoDica}</small></div>`;
 
 /**
- * As duas listas da seção "Programas e sites": "Ligados a timers" (`regras`, do `regras_janela`),
- * cada uma "Blender → Trabalho" com o ponto do timer (o arquivado, com "(arquivado)") e "Tirar"; e
- * "Nunca contar" (os programas e os sites da config), com "Tirar", "+ Programa aberto…" e "+ Site…"
- * (`estado`: o painel aberto; `programas`: os abertos, para os ícones e a lista).
+ * As listas de programas e sites que moram na config: o "Nunca contar" e o vídeo sem mouse (US
+ * 016.6). Os campos dela, o comando que põe e tira (`liga`: o nome do sim ou não dele) e os textos.
+ */
+const LISTAS = {
+  nunca: { programas: 'programas_ignorados', sites: 'sites_ignorados', comando: 'nunca_contar', liga: 'nunca', ja: 'jaNuncaConta', saiu: 'saiuDoNuncaContar' },
+  video: { programas: 'programas_video', sites: 'sites_video', comando: 'contar_sem_mouse', liga: 'contar', ja: 'jaNaLista', saiu: 'saiuDoVideo' },
+};
+
+/** O que a lista dos programas abertos diz em cada uma (`qual`): o que já está nela, desabilitado. */
+const marcaDaLista = (c, qual) => (p) =>
+  (c?.[LISTAS[qual].programas] ?? []).some((i) => i.valor === p.processo) ? { desabilitado: true, marca: TEXTOS[LISTAS[qual].ja] } : { desabilitado: false, marca: '' };
+
+/**
+ * As listas da seção "Programas e sites": "Ligados a timers" (`regras`, do `regras_janela`), cada uma
+ * "Blender → Trabalho" com o ponto do timer (o arquivado, com "(arquivado)") e "Tirar"; e as duas da
+ * config, o "Nunca contar" e o vídeo sem mouse, com "Tirar", "+ Programa aberto…" e "+ Site…"
+ * (`estado`: o painel aberto e de qual lista ele é, `lista`; `programas`: os abertos, para os ícones e
+ * a lista).
  */
 export function htmlListasDeProgramas(c, regras, snap, estado = {}, programas = []) {
   const timers = (snap?.grupos ?? []).flatMap((g) => g.timers);
@@ -993,24 +1036,31 @@ export function htmlListasDeProgramas(c, regras, snap, estado = {}, programas = 
     // o nome do timer corta com reticências; o "(arquivado)" fica sempre
     return linha(r.tipo, r.valor, r.nome, `<span class="pg-para"><span aria-hidden="true">→</span>${ponto}<span class="pg-tn">${esc(r.timer_nome)}</span>${arq}</span>`, `data-aj="pg-tirar-regra" data-id="${r.id}"`);
   });
-  const nunca = [...(c?.programas_ignorados ?? []).map((i) => ['programa', i]), ...(c?.sites_ignorados ?? []).map((i) => ['site', i])].map(([tipo, i]) =>
-    linha(tipo, i.valor, i.nome, '', `data-aj="pg-tirar-nunca" data-tipo="${tipo}" data-valor="${esc(i.valor)}" data-nome="${esc(i.nome)}"`),
-  );
+  const daConfig = (qual) =>
+    [...(c?.[LISTAS[qual].programas] ?? []).map((i) => ['programa', i]), ...(c?.[LISTAS[qual].sites] ?? []).map((i) => ['site', i])].map(([tipo, i]) =>
+      linha(tipo, i.valor, i.nome, '', `data-aj="pg-tirar" data-lista="${qual}" data-tipo="${tipo}" data-valor="${esc(i.valor)}" data-nome="${esc(i.nome)}"`),
+    );
+  const escolher = (qual, botao) =>
+    escolhedorDePrograma((n) => `data-aj="pg-${n}" data-lista="${qual}"`, (estado?.lista ?? 'nunca') === qual ? estado : {}, programas, marcaDaLista(c, qual), botao);
   const lista = (v) => (v.length ? `<ul class="pt-lista pg-lista">${v.join('')}</ul>` : `<p class="pt-vazio">${TEXTOS.nenhumPrograma}</p>`);
-  return `<div class="campo"><span>${TEXTOS.ligadosATimers}</span>${lista(ligados)}</div>
-<div class="campo"><span>${TEXTOS.nuncaContar}</span>${lista(nunca)}${escolhedorDePrograma((n) => `data-aj="pg-nunca-${n}"`, estado, programas, marcaDoNuncaContar(c), TEXTOS.naoContarBt)}</div>`;
+  // um grupo com nome por lista: os botões são iguais, e o leitor de tela diz de qual lista eles são
+  const campo = (id, titulo) => `<div class="campo" role="group" aria-labelledby="pg-l-${id}"><span id="pg-l-${id}">${titulo}</span>`;
+  return `${campo('ligados', TEXTOS.ligadosATimers)}${lista(ligados)}</div>
+${campo('nunca', TEXTOS.nuncaContar)}${lista(daConfig('nunca'))}${escolher('nunca', TEXTOS.naoContarBt)}</div>
+${campo('video', TEXTOS.videoSemMouse)}<small>${TEXTOS.videoSemMouseDica}</small>${lista(daConfig('video'))}${escolher('video', TEXTOS.acrescentar)}</div>`;
 }
 
 /**
- * A seção "Programas e sites" (spec 016): o tempo da pergunta, as duas listas e a frase fixa (onde o
+ * A seção "Programas e sites" (spec 016): o tempo da pergunta, as listas, o teto do vídeo e a frase fixa (onde o
  * site é lido, as janelas InPrivate e o que o app guarda; revisão final I2).
  */
 export const htmlProgramasESites = (c, regras, snap, estado = {}, programas = []) => `${campoPerguntarPrograma(c?.perguntar_programa_s)}
 <div class="pg-bloco" data-bloco="programas">${htmlListasDeProgramas(c, regras, snap, estado, programas)}</div>
+${campoTetoDoVideo(c?.video_teto_min)}
 <p class="aj-dica pg-anonimas">${TEXTOS.fraseDosSites(NOME_APP)}</p>`;
 
-/** O painel aberto do "Nunca contar" e os programas abertos (os ícones das listas). */
-const pg = { aberto: null, busca: '', site: '', sites: [], erro: '' };
+/** O painel aberto (de qual lista: o "Nunca contar" ou o vídeo) e os programas abertos (os ícones das listas). */
+const pg = { lista: 'nunca', aberto: null, busca: '', site: '', sites: [], erro: '' };
 let programasAbertos = [];
 
 /**
@@ -1028,31 +1078,34 @@ function desenharProgramas(forcar = false, focar = false) {
     b.innerHTML = novo;
     desenhados.set(b, novo);
   } else if (!redesenharBloco(b, novo)) return;
-  const itens = (q) => itensDeProgramasAbertos(programasAbertos, marcaDoNuncaContar(lerSnap()?.config), q);
-  ligarEscolhedor(b, pg, { itens, aoSite: (v) => naoContar({ tipo: 'site', valor: v, nome: null }), aoFechar: () => fecharEFocar(), focar });
+  const itens = (q) => itensDeProgramasAbertos(programasAbertos, marcaDaLista(lerSnap()?.config, pg.lista), q);
+  ligarEscolhedor(b, pg, { itens, aoSite: (v) => porNaLista({ tipo: 'site', valor: v, nome: null }), aoFechar: () => fecharEFocar(), focar });
 }
 
-/** Fecha o painel do "Nunca contar". */
+/** Fecha o painel. */
 const fecharPainel = () => Object.assign(pg, { aberto: null, busca: '', site: '', erro: '' });
 
 /** Fecha o painel (o Esc, o "Cancelar") e devolve o foco ao botão que o abriu. */
 function fecharEFocar() {
-  const qual = pg.aberto;
+  const { aberto, lista } = pg;
   fecharPainel();
   desenharProgramas(true);
-  raiz?.querySelector(`[data-aj="${qual === 'site' ? 'pg-nunca-site' : 'pg-nunca-programas'}"]`)?.focus();
+  raiz?.querySelector(`[data-aj="${aberto === 'site' ? 'pg-site' : 'pg-programas'}"][data-lista="${lista}"]`)?.focus();
 }
 
-/** Põe no "Nunca contar" (o site digitado vazio ou inválido: o erro junto do campo). */
-async function naoContar(prog) {
+/** Põe (`sim`) ou tira o programa ou o site (`prog`) de uma das `LISTAS`. */
+const mudarNaLista = (qual, prog, sim) => chamar(LISTAS[qual].comando, { ...prog, [LISTAS[qual].liga]: sim });
+
+/** Põe na lista do painel aberto (o site digitado vazio ou inválido: o erro junto do campo). */
+async function porNaLista(prog) {
   if (!prog.valor.trim()) {
     pg.erro = TEXTOS.digaOSite;
     return desenharProgramas(true, true);
   }
   try {
-    await chamar('nunca_contar', { tipo: prog.tipo, valor: prog.valor.trim(), nome: prog.nome, nunca: true });
+    await mudarNaLista(pg.lista, { tipo: prog.tipo, valor: prog.valor.trim(), nome: prog.nome }, true);
   } catch (e) {
-    console.error('worktimer: nunca_contar', e);
+    console.error(`worktimer: ${LISTAS[pg.lista].comando}`, e);
     if (prog.tipo !== 'site') return faixa(textoDoErro(e));
     pg.site = prog.valor;
     pg.erro = textoDoErro(e);
@@ -1079,10 +1132,10 @@ async function aoClicarEmProgramas(ev) {
   try {
     if (d.i !== undefined) {
       const p = programasAbertos[Number(d.i)];
-      if (p) await naoContar({ tipo: 'programa', valor: p.processo, nome: p.nome });
+      if (p) await porNaLista({ tipo: 'programa', valor: p.processo, nome: p.nome });
       return;
     }
-    if (d.site !== undefined) return await naoContar({ tipo: 'site', valor: d.site, nome: null });
+    if (d.site !== undefined) return await porNaLista({ tipo: 'site', valor: d.site, nome: null });
     switch (d.aj) {
       case 'pg-tirar-regra': {
         const r = (dados.regrasJanela ?? []).find((x) => x.id === Number(d.id));
@@ -1095,16 +1148,17 @@ async function aoClicarEmProgramas(ev) {
         }, 10_000);
         return;
       }
-      case 'pg-tirar-nunca': {
+      case 'pg-tirar': {
         const prog = { tipo: d.tipo, valor: d.valor, nome: d.nome };
-        await chamar('nunca_contar', { ...prog, nunca: false });
-        faixa(TEXTOS.saiuDoNuncaContar(prog.nome || prog.valor), TEXTOS.desfazer, () => chamar('nunca_contar', { ...prog, nunca: true }), 10_000);
+        const qual = d.lista;
+        await mudarNaLista(qual, prog, false);
+        faixa(TEXTOS[LISTAS[qual].saiu](prog.nome || prog.valor), TEXTOS.desfazer, () => mudarNaLista(qual, prog, true), 10_000);
         return;
       }
-      case 'pg-nunca-programas':
-      case 'pg-nunca-site': {
-        const qual = d.aj === 'pg-nunca-site' ? 'site' : 'programa';
-        if (pg.aberto === qual) {
+      case 'pg-programas':
+      case 'pg-site': {
+        const qual = d.aj === 'pg-site' ? 'site' : 'programa';
+        if (pg.aberto === qual && pg.lista === d.lista) {
           fecharPainel();
           return desenharProgramas(true);
         }
@@ -1112,11 +1166,12 @@ async function aoClicarEmProgramas(ev) {
         if (qual === 'programa') programasAbertos = await chamar('programas_abertos');
         else pg.sites = await chamar('sites_recentes');
         pg.aberto = qual;
+        pg.lista = d.lista;
         return desenharProgramas(true, true);
       }
-      case 'pg-nunca-site-ok':
-        return await naoContar({ tipo: 'site', valor: raiz.querySelector('[data-bloco="programas"] [name="pg-site"]')?.value ?? '', nome: null });
-      case 'pg-nunca-fechar':
+      case 'pg-site-ok':
+        return await porNaLista({ tipo: 'site', valor: raiz.querySelector('[data-bloco="programas"] [name="pg-site"]')?.value ?? '', nome: null });
+      case 'pg-fechar':
         return fecharEFocar();
     }
   } catch (e) {
@@ -1336,12 +1391,15 @@ async function salvarAtividade(a, mudar) {
 }
 
 /** O espaço como o núcleo grava (`editar_espaco`). */
-const espacoParaSalvar = (e) => ({ id: e.id, nome: e.nome, cor: e.cor, ordem: e.ordem, arquivado: Boolean(e.arquivado) });
+export const espacoParaSalvar = (e) => ({ id: e.id, nome: e.nome, cor: e.cor, ordem: e.ordem, arquivado: Boolean(e.arquivado), fora_do_total: Boolean(e.fora_do_total) });
 
 /** Grava o espaço mudado; a recusa do núcleo vai para a faixa. */
-async function salvarEspaco(e, mudar) {
+const salvarEspaco = (e, mudar) => salvarEspacos([[e, mudar]]);
+
+/** Grava os espaços mudados (`[[espaco, mudar]]`), um depois do outro. */
+async function salvarEspacos(mudancas) {
   try {
-    await chamar('editar_espaco', { espaco: { ...espacoParaSalvar(e), ...mudar } });
+    for (const [e, mudar] of mudancas) await chamar('editar_espaco', { espaco: { ...espacoParaSalvar(e), ...mudar } });
     mostrarSalvo();
   } catch (erro) {
     faixa(textoDoErro(erro));
@@ -1542,6 +1600,9 @@ async function aoMudar(ev) {
     }
     return salvarEspaco(e, nome === 'esp_nome' ? { nome: v } : { cor: v });
   }
+  if (nome === 'esp_soma') {
+    return salvarEspacos(mudarSomaNoTotal(lerSnap(), Number(el.dataset.id), el.checked).map((m) => [m.espaco, { fora_do_total: m.fora_do_total }]));
+  }
   if (nome === 'at_nome' || nome === 'at_cor') {
     const a = (lerSnap()?.atividades ?? []).find((x) => x.id === Number(el.dataset.id));
     if (!a) return;
@@ -1567,7 +1628,7 @@ async function aoMudar(ev) {
     const v = Number(el.value);
     return salvar((c) => (c[nome] = v));
   }
-  if (nome === 'arredondamento_min' || nome === 'perguntar_programa_s') {
+  if (nome === 'arredondamento_min' || nome === 'perguntar_programa_s' || nome === 'video_teto_min') {
     const v = Number(el.value);
     return salvar((c) => (c[nome] = v));
   }
@@ -1581,7 +1642,7 @@ async function aoMudar(ev) {
     const v = el.checked;
     return salvar((c) => (c.religar_hooks = v));
   }
-  if (nome === 'dock_situacao' || nome === 'dock_encerrar' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'contar_copia' || nome === 'varios_play' || nome === 'parar_play_claude') {
+  if (nome === 'dock_situacao' || nome === 'dock_encerrar' || nome === 'dock_some_tela_cheia' || nome === 'zerar_na_virada' || nome === 'painel_linha' || nome === 'atualizar_auto' || nome === 'contar_copia' || nome === 'varios_play' || nome === 'parar_play_claude') {
     const v = el.checked;
     // spec 037: sem a busca automática, a contagem não sai: a caixa dela fica apagada na hora
     if (nome === 'atualizar_auto') {
@@ -1944,14 +2005,16 @@ export function atualizarAjustes(snap) {
     ['pausado_dock_min', c.pausado_dock_min ?? 10],
     ['arredondamento_min', c.arredondamento_min],
     ['perguntar_programa_s', c.perguntar_programa_s ?? 60],
+    ['video_teto_min', c.video_teto_min ?? 60],
   ]) {
     const r = raiz.querySelector(`input[name="${nome}"][value="${valor}"]`);
     if (r && !r.checked) r.checked = true;
   }
-  for (const nome of ['dock_situacao', 'dock_encerrar', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude', 'religar_hooks']) {
+  for (const nome of ['dock_situacao', 'dock_encerrar', 'dock_some_tela_cheia', 'modo_dev', 'zerar_na_virada', 'painel_linha', 'varios_play', 'parar_play_claude', 'religar_hooks']) {
     const cx = raiz.querySelector(`input[name="${nome}"]`);
-    // o ■ no dock (spec 030) é ligado por padrão
-    if (cx && cx !== document.activeElement) cx.checked = nome === 'dock_encerrar' ? c.dock_encerrar !== false : Boolean(c[nome]);
+    // o ■ no dock (spec 030) e o dock que some na tela cheia (spec 016) são ligados por padrão
+    const porPadrao = nome === 'dock_encerrar' || nome === 'dock_some_tela_cheia';
+    if (cx && cx !== document.activeElement) cx.checked = porPadrao ? c[nome] !== false : Boolean(c[nome]);
   }
   // a busca de atualização (rodada 25): ligada por padrão, e a data da última busca
   const auto = raiz.querySelector('input[name="atualizar_auto"]');

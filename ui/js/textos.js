@@ -45,6 +45,11 @@ const PT = {
   nenhumTimerEm: (espaco) => `Nenhum timer em ${espaco}`,
   /** A primeira linha da dica do total do dock numa aba de espaço: o escopo. */
   soOEspaco: (espaco) => `Só ${espaco}`,
+  /** Spec 016, US 016.5: o espaço sem o "Soma no total" (a dica da aba dele). */
+  soOEspacoDeFora: (espaco) => `Só ${espaco} (fora do total)`,
+  /** O tempo dos espaços de fora, ao lado do total: "+ 1h 20min em Lazer"; de mais de um, "+ 2h 00min fora do total". */
+  maisNoEspaco: (t, espaco) => `+ ${t} em ${espaco}`,
+  maisForaDoTotal: (t) => `+ ${t} fora do total`,
   /** O cabeçalho da faixa com os timers usados por último, no topo da lista do dock expandido. */
   recentes: 'Recentes',
   // ---- o espaço no dock recolhido (spec 040) ----
@@ -163,6 +168,10 @@ const PT = {
   // ---- Ajustes → Grupos e regras: os espaços ----
   espacosTitulo: 'Espaços',
   espacosDica: 'Um espaço junta grupos, como Trabalho e Pessoal. Com dois ou mais, o Painel, os Cartões e a Linha do tempo ganham abas.',
+  /** Spec 016, US 016.5: a caixa de cada espaço, com dois ou mais. */
+  somaNoTotal: 'Soma no total',
+  somaNoTotalDica: 'Sem “Soma no total”, o tempo do espaço aparece à parte e fica fora do total do dia. Pelo menos um espaço soma.',
+  ultimoQueSoma: 'Pelo menos um espaço precisa somar no total',
   acrescentarEspaco: '+ Espaço',
   arquivar: 'Arquivar',
   desarquivar: 'Desarquivar',
@@ -609,6 +618,10 @@ const PT = {
   dockSituacao: 'Mostrar o que cada timer está fazendo no dock',
   dockSituacaoDica: 'Claude trabalhando, você lendo (ou escrevendo na sessão) ou esperando você.',
   dockSituacaoDicaMais: 'Uma sessão que terminou aparece como lembrete, mesmo com o timer parado, pelo tempo de "Esperando você".',
+  /** Spec 016, US 016.4. */
+  dockTelaCheia: 'Esconder o dock em tela cheia',
+  dockTelaCheiaDica: 'Com um jogo ou um vídeo em tela cheia no monitor dele, o dock some e volta na saída.',
+  dockTelaCheiaDicaMais: 'Uma pergunta que nasce nessa hora espera a saída. Com o jogo em outro monitor, o dock continua à vista.',
   // ---- Ajustes → Dock: a forma do recolhido e o que ele mostra (spec 039) ----
   dockFormaRotulo: 'Forma do dock recolhido',
   dockFormaOps: [
@@ -1031,6 +1044,13 @@ const PT = {
   nuncaPerguntar: 'Nunca perguntar',
   ligadosATimers: 'Ligados a timers',
   nuncaContar: 'Nunca contar',
+  /** A lista do vídeo sem mouse (spec 016, US 016.6) e o teto dela. */
+  videoSemMouse: 'Sites e programas que contam mesmo sem mexer no mouse ou no teclado',
+  videoSemMouseDica: 'Para vídeo, curso e jogo: com um destes em foco, o timer segue contando pelo tempo escolhido abaixo, também o que você ligou no ▶.',
+  jaNaLista: 'já está na lista',
+  saiuDoVideo: (nome) => `${nome} não conta mais sem mexer no mouse ou no teclado.`,
+  videoTetoRotulo: 'Sem mexer em nada, pausar depois de',
+  videoTetoDica: 'O tempo até a pausa fica contado. Mexer no mouse, no teclado ou no controle recomeça a conta.',
   /** A frase fixa dos Ajustes (revisão final I2): na 0.7.0, só o Edge lê o site. */
   fraseDosSites: (app) =>
     `Por enquanto, o ${app} lê o site só no Microsoft Edge, e as janelas InPrivate dele nunca contam nem aparecem. Nos outros navegadores, ele conta o navegador inteiro, como um programa. O ${app} guarda só o programa ou o site que você escolhe e o nome dos programas sobre os quais já perguntou, nunca o título nem o endereço da página.`,
@@ -1194,6 +1214,9 @@ const EN = {
   rodandoEm: (k, espaco) => `${k} in ${espaco}`,
   nenhumTimerEm: (espaco) => `No timers in ${espaco}`,
   soOEspaco: (espaco) => `Only ${espaco}`,
+  soOEspacoDeFora: (espaco) => `Only ${espaco} (not in the total)`,
+  maisNoEspaco: (t, espaco) => `+ ${t} in ${espaco}`,
+  maisForaDoTotal: (t) => `+ ${t} not in the total`,
   recentes: 'Recent',
   // ---- the space in the collapsed dock (spec 040) ----
   espacoDoDockRotulo: 'Dock space',
@@ -1300,6 +1323,9 @@ const EN = {
   // ---- Settings → Groups and rules: spaces ----
   espacosTitulo: 'Spaces',
   espacosDica: 'A space gathers groups, like Work and Personal. With two or more, the Dashboard, Cards and Timeline get tabs.',
+  somaNoTotal: 'Counts in the total',
+  somaNoTotalDica: 'Without “Counts in the total”, the space’s time shows separately, outside the day’s total. At least one space counts.',
+  ultimoQueSoma: 'At least one space must count in the total',
   acrescentarEspaco: '+ Space',
   arquivar: 'Archive',
   desarquivar: 'Unarchive',
@@ -1717,6 +1743,9 @@ const EN = {
   dockSituacao: 'Show what each timer is doing on the dock',
   dockSituacaoDica: 'Claude working, you reading (or writing in the session) or waiting for you.',
   dockSituacaoDicaMais: 'A session that finished shows as a reminder, even with the timer stopped, for the “Waiting for you” time.',
+  dockTelaCheia: 'Hide the dock in full screen',
+  dockTelaCheiaDica: 'With a full-screen game or video on its monitor, the dock hides and comes back when you leave.',
+  dockTelaCheiaDicaMais: 'A question that comes up meanwhile waits until you leave. With the game on another monitor, the dock stays in view.',
   // ---- Settings → Dock: the collapsed shape and what it shows (spec 039) ----
   dockFormaRotulo: 'Collapsed dock shape',
   dockFormaOps: [
@@ -2130,6 +2159,12 @@ const EN = {
   nuncaPerguntar: 'Never ask',
   ligadosATimers: 'Linked to timers',
   nuncaContar: 'Never count',
+  videoSemMouse: 'Sites and programs that count even without the mouse or keyboard',
+  videoSemMouseDica: 'For videos, courses and games: with one of these in focus, the timer keeps counting for the time chosen below, even one you started with ▶.',
+  jaNaLista: 'already in the list',
+  saiuDoVideo: (nome) => `${nome} no longer counts without the mouse or keyboard.`,
+  videoTetoRotulo: 'With nothing touched, pause after',
+  videoTetoDica: 'The time until the pause stays counted. Using the mouse, keyboard or gamepad starts the count again.',
   fraseDosSites: (app) =>
     `For now, ${app} reads the site only in Microsoft Edge, and its InPrivate windows never count or show up. In other browsers, it counts the whole browser, like a program. ${app} keeps only the program or site you choose and the names of the programs it already asked about, never the page title or address.`,
   dicaSitesSoNoEdge: 'For now, sites only work in Microsoft Edge.',

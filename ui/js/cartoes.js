@@ -24,7 +24,7 @@ import {
   botaoMenuTimer,
   etiquetaSituacao,
 } from './componentes.js';
-import { gruposDaAba, secoesDaAba, espacoPorId } from './espacos.js';
+import { timersDoTotal, gruposDaAba, secoesDaAba, espacoPorId } from './espacos.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
@@ -95,7 +95,7 @@ function barraDoDia(timers, agora) {
 
 /**
  * A visão Cartões da aba `aba` (rodada 20: nulo é "Todos"; com abas, "Todos" põe o nome de cada
- * espaço acima dos grupos dele). A barra do dia é a da aba. As abas ficam no cabeçalho (rodada 21).
+ * espaço acima dos grupos dele). A barra do dia é a do total da aba (sem os espaços de fora). As abas ficam no cabeçalho (rodada 21).
  */
 export function visaoCartoes(snap, agora, fechados, selecionado, aba = null) {
   const grupos = gruposDaAba(snap, aba);
@@ -103,7 +103,7 @@ export function visaoCartoes(snap, agora, fechados, selecionado, aba = null) {
     secaoGrupo(g, agora, !fechados.has(chaveGrupo(g)), (t) => cartaoGrande(t, g, agora, t.id === selecionado));
   const corpo = grupos.length ? secoesDaAba(snap, aba, desenhar, agora) : semTimerNenhum(aba === null ? null : espacoPorId(snap, aba));
   return `<div class="kv" data-rolagem="cartoes">
-  ${grupos.length ? barraDoDia(grupos.flatMap((g) => g.timers), agora) : ''}
+  ${grupos.length ? barraDoDia(timersDoTotal(snap, aba), agora) : ''}
   ${corpo}
 </div>`;
 }

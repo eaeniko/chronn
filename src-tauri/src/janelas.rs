@@ -3,7 +3,7 @@
 //! As contas de posição são funções puras (pixels físicos), testadas sem Tauri.
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nucleo::config::{
     fator_do_dock, ConfigApp, AO_FECHAR_BANDEJA, AO_FECHAR_SAIR, AO_MINIMIZAR_BANDEJA, AO_MINIMIZAR_BARRA, AO_MINIMIZAR_DOCK,
@@ -767,12 +767,16 @@ pub enum PedidoDock {
     MostrarAgora { desde: u64, mouse_em_cima: bool, clicou_fora: bool },
 }
 
-/// O dock aparece? Com pergunta pendente, sempre, nos dois modos (nada se perde; revisão da
-/// rodada 12, I1: também com o dock escondido pela bandeja, que volta a se esconder quando não
-/// sobra pergunta). Sem pergunta: "Sempre à vista", sim, menos escondido pela bandeja; "Só quando
-/// houver uma pergunta", só pelo "Mostrar o dock agora" ainda valendo (sem clique fora, e com o
-/// mouse em cima ou há menos de 30 s).
-pub fn dock_visivel(modo: ModoDock, perguntas: usize, pedido: PedidoDock, agora: u64) -> bool {
+/// O dock aparece? Com um programa em tela cheia em foco no monitor dele (`na_frente`; spec 016,
+/// US 016.4), nunca: a pergunta pendente espera a saída. Fora disso, com pergunta pendente, sempre,
+/// nos dois modos (nada se perde; revisão da rodada 12, I1: também com o dock escondido pela
+/// bandeja, que volta a se esconder quando não sobra pergunta). Sem pergunta: "Sempre à vista", sim,
+/// menos escondido pela bandeja; "Só quando houver uma pergunta", só pelo "Mostrar o dock agora"
+/// ainda valendo (sem clique fora, e com o mouse em cima ou há menos de 30 s).
+pub fn dock_visivel(modo: ModoDock, perguntas: usize, pedido: PedidoDock, agora: u64, na_frente: bool) -> bool {
+    if na_frente {
+        return false;
+    }
     match modo {
         ModoDock::Sempre => perguntas > 0 || pedido != PedidoDock::Escondido,
         ModoDock::SoPerguntas => {
@@ -793,42 +797,66 @@ fn pedido_dock() -> std::sync::MutexGuard<'static, PedidoDock> {
     PEDIDO_DOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// O modo do dock e as perguntas pendentes agora (sem núcleo: sempre à vista, sem perguntas).
-/// Chamar sem a trava do núcleo.
-fn modo_e_perguntas(app: &AppHandle) -> (ModoDock, usize) {
-    match app.try_state::<Estado>() {
-        Some(e) => {
-            let n = trava(&e);
-            let modo = n.banco.config_app().map(|c| ModoDock::de(&c.dock_modo)).unwrap_or(ModoDock::Sempre);
-            (modo, n.motor.perguntas.len())
-        }
-        None => (ModoDock::Sempre, 0),
+/// O que a config e o núcleo dizem do dock agora.
+#[derive(Clone, Copy, Debug)]
+struct Situacao {
+    modo: ModoDock,
+    /// As perguntas pendentes.
+    perguntas: usize,
+    /// "Esconder o dock em tela cheia" (`ConfigApp::dock_some_tela_cheia`).
+    some_na_tela_cheia: bool,
+}
+
+/// A situação do dock (sem núcleo: sempre à vista, sem perguntas). Chamar sem a trava do núcleo.
+fn situacao(app: &AppHandle) -> Situacao {
+    let sem = Situacao { modo: ModoDock::Sempre, perguntas: 0, some_na_tela_cheia: true };
+    let Some(e) = app.try_state::<Estado>() else { return sem };
+    let n = trava(&e);
+    let perguntas = n.motor.perguntas.len();
+    n.banco.config_app().map_or(Situacao { perguntas, ..sem }, |c| Situacao {
+        modo: ModoDock::de(&c.dock_modo),
+        perguntas,
+        some_na_tela_cheia: c.dock_some_tela_cheia,
+    })
+}
+
+/// Há um programa em tela cheia em foco no monitor do dock.
+fn tela_cheia_na_frente(d: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Ok(h) = d.hwnd() {
+        return crate::programas::tela_cheia_no_monitor_de(h.0 as isize);
     }
+    let _ = d;
+    false
 }
 
 /// Mostra ou esconde o dock conforme `dock_visivel` (a cada mudança de estado, a cada ciclo do
-/// laço e a cada pedido da bandeja). Ao aparecer sozinho, não pede o foco. Chamar sem a trava do
-/// núcleo.
+/// laço, a cada pedido da bandeja e a cada troca da janela em foco). Ao aparecer sozinho, não pede o
+/// foco. Chamar sem a trava do núcleo.
 pub fn aplicar_dock(app: &AppHandle) {
-    let (modo, perguntas) = modo_e_perguntas(app);
+    let Situacao { modo, perguntas, some_na_tela_cheia } = situacao(app);
     let agora = agora_ms();
+    let d = dock(app);
+    let na_frente = some_na_tela_cheia && d.as_ref().is_some_and(tela_cheia_na_frente);
     let quer = {
         let mut p = pedido_dock();
-        let quer = dock_visivel(modo, perguntas, *p, agora);
+        let quer = dock_visivel(modo, perguntas, *p, agora, na_frente);
         // o "Mostrar o dock agora" que venceu sai (uma pergunta depois não o revive)
-        if matches!(*p, PedidoDock::MostrarAgora { .. }) && !dock_visivel(modo, 0, *p, agora) {
+        if matches!(*p, PedidoDock::MostrarAgora { .. }) && !dock_visivel(modo, 0, *p, agora, false) {
             *p = PedidoDock::Nenhum;
         }
         quer
     };
-    let Some(d) = dock(app) else { return };
+    let Some(d) = d else { return };
     if d.is_visible().unwrap_or(false) != quer {
-        if quer {
-            mostrar_sem_ativar(&d);
-        } else {
+        if !quer {
             let _ = d.hide();
             // o aviso do dock não fica sozinho na tela
             esconder_aviso(app);
+        } else if !(some_na_tela_cheia && tela_cheia_na_frente(&d)) {
+            // olhado de novo na hora de mostrar: o laço e o gancho da troca de janela chegam aqui de
+            // threads diferentes, e o jogo pode ter vindo para a frente no meio (revisão)
+            mostrar_sem_ativar(&d);
         }
     }
     bandeja::atualizar_item_dock(app, modo == ModoDock::SoPerguntas);
@@ -860,7 +888,7 @@ fn mostrar_sem_ativar(d: &WebviewWindow) {
 /// "Mostrar o dock agora", até o próximo clique fora ou 30 s sem o mouse em cima; aí o dock pega o
 /// foco (foi pedido), para o clique fora valer.
 pub fn item_dock(app: &AppHandle) {
-    let (modo, _) = modo_e_perguntas(app);
+    let modo = situacao(app).modo;
     match modo {
         ModoDock::Sempre => {
             let visivel = dock(app).is_some_and(|d| d.is_visible().unwrap_or(false));
@@ -880,7 +908,7 @@ pub fn item_dock(app: &AppHandle) {
 /// O minimizar "Dock": mostra o dock se ele está "Sempre à vista" (tira o escondido pela
 /// bandeja); no modo escondido, nada (só minimiza).
 pub fn mostrar_dock(app: &AppHandle) {
-    let (modo, _) = modo_e_perguntas(app);
+    let modo = situacao(app).modo;
     if modo == ModoDock::Sempre {
         *pedido_dock() = PedidoDock::Nenhum;
         aplicar_dock(app);
@@ -1000,6 +1028,8 @@ static ULTIMO_DO_WINDOWS: AtomicBool = AtomicBool::new(false);
 static VOLTA_DO_WINDOWS: AtomicBool = AtomicBool::new(false);
 /// O freio das voltas depois de movimentos do Windows (spec 030).
 static FREIO: Mutex<lugar::Freio> = Mutex::new(lugar::Freio::novo());
+/// O dock minimizado várias vezes por outro programa (o Claude no controle da tela, 26/12).
+static INSISTENCIA: Mutex<lugar::Insistencia> = Mutex::new(lugar::Insistencia::nova());
 /// A página do dock mede de novo no próximo ciclo (depois de o dock voltar do minimizado: o tamanho
 /// pedido enquanto ele estava minimizado se perdeu; re-revisão, R4).
 static MEDIR_DEPOIS: AtomicBool = AtomicBool::new(false);
@@ -1177,6 +1207,7 @@ fn botao_apertado() -> bool {
 fn a_pessoa_escolheu() -> bool {
     ULTIMO_DO_WINDOWS.store(false, Ordering::SeqCst);
     travar(&FREIO).a_pessoa_arrastou();
+    *travar(&INSISTENCIA) = lugar::Insistencia::nova();
     VOLTA_DO_WINDOWS.swap(false, Ordering::SeqCst)
 }
 
@@ -1567,6 +1598,14 @@ pub fn dock_respondeu() {
     }
 }
 
+/// Alguma sessão do Claude está trabalhando. Chamar sem a trava do núcleo.
+#[cfg(windows)]
+fn claude_trabalhando(app: &AppHandle) -> bool {
+    use nucleo::modelo::EstadoSessao;
+    app.try_state::<Estado>()
+        .is_some_and(|e| trava(&e).motor.sessoes.values().any(|s| s.estado == EstadoSessao::Trabalhando))
+}
+
 /// O dock está minimizado? E oculto (outra área de trabalho, `DWMWA_CLOAKED`)?
 fn minimizado_e_oculto(d: &WebviewWindow) -> (bool, bool) {
     #[cfg(windows)]
@@ -1658,7 +1697,8 @@ fn marcar_fora(fora: bool) {
 }
 
 /// A cada ciclo do laço (5 s), sem a trava do núcleo: com o dock que deve estar à vista,
-/// - restaura o minimizado e traz o oculto para a área de trabalho de agora (US 006.2);
+/// - restaura o minimizado (com calma, se outro programa insiste: `lugar::Insistencia`) e traz o
+///   oculto para a área de trabalho de agora (US 006.2);
 /// - com a troca dos monitores ou o PC acordando, volta para a escolha (US 006.4); depois de um
 ///   movimento do Windows também, com o freio (spec 030);
 /// - reafirma o "sempre por cima" (US 006.1);
@@ -1692,15 +1732,25 @@ pub fn cuidar_do_dock(app: &AppHandle) {
     if visivel && !minimizado && MEDIR_DEPOIS.swap(false, Ordering::SeqCst) {
         pedir_medida(app);
     }
+    if !minimizado {
+        travar(&INSISTENCIA).a_vista();
+    }
     if visivel {
         #[cfg(windows)]
         if let Ok(h) = d.hwnd() {
             let h = h.0 as isize;
             if minimizado {
-                APP_MEXEU.store(monotonico(), Ordering::SeqCst);
-                win::restaurar_sem_ativar(h);
-                MEDIR_DEPOIS.store(true, Ordering::SeqCst);
-                anotar("restaurado (estava minimizado)", None);
+                let claude = claude_trabalhando(app);
+                match travar(&INSISTENCIA).minimizado(monotonico(), claude) {
+                    lugar::DoMinimizado::Restaurar => {
+                        APP_MEXEU.store(monotonico(), Ordering::SeqCst);
+                        win::restaurar_sem_ativar(h);
+                        MEDIR_DEPOIS.store(true, Ordering::SeqCst);
+                        anotar("restaurado (estava minimizado)", None);
+                    }
+                    lugar::DoMinimizado::Espera { anotar: true } => anotar("minimizado de novo por outro programa: espera", None),
+                    lugar::DoMinimizado::Espera { anotar: false } => {}
+                }
             }
             if oculto {
                 match win::trazer_para_a_area_de_agora(h) {
@@ -1822,24 +1872,58 @@ pub fn cuidar_do_dock(app: &AppHandle) {
     }
 }
 
-/// A janela em primeiro plano trocou (o gancho do Windows, na thread principal): com o dock à
-/// vista e encostado na faixa da barra, ele volta por cima dela (US 006.1). De novo um pouco
-/// depois: a barra às vezes sobe depois do evento.
+/// Quanto depois da última troca da janela em primeiro plano o dock é conferido de novo.
+const DEPOIS_DA_TROCA: Duration = Duration::from_millis(400);
+
+/// A última troca da janela em primeiro plano.
+static ULTIMA_TROCA: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A conferência de depois da troca já está marcada (`trocou_o_primeiro_plano`).
+static CONFERE_DEPOIS: AtomicBool = AtomicBool::new(false);
+
+/// Quanto falta, em `agora`, para a conferência da troca feita em `troca`.
+fn falta_para_conferir(troca: Option<Instant>, agora: Instant) -> Duration {
+    troca.map_or(Duration::ZERO, |t| DEPOIS_DA_TROCA.saturating_sub(agora.saturating_duration_since(t)))
+}
+
+/// A janela em primeiro plano trocou (o gancho do Windows, na thread principal; numa janela do
+/// Chronn, o evento dela): com um programa em tela cheia no monitor dele, o dock some, e volta na
+/// saída (spec 016, US 016.4); à vista e encostado na faixa da barra, ele volta por cima dela (US
+/// 006.1). De novo 400 ms depois da última troca: a barra às vezes sobe depois do evento, e o jogo e o
+/// vídeo só cobrem o monitor depois de abrir.
 pub fn trocou_o_primeiro_plano(app: &AppHandle) {
-    let Some(d) = dock(app) else { return };
-    if !d.is_visible().unwrap_or(false) {
+    *travar(&ULTIMA_TROCA) = Some(Instant::now());
+    conferir_depois_da_troca(app);
+    if CONFERE_DEPOIS.swap(true, Ordering::SeqCst) {
         return;
     }
-    let Some(r) = ret_de(&d) else { return };
-    if !lugar::na_faixa_da_barra(r, &monitores(app)) {
-        return;
-    }
-    reafirmar_por_cima(app);
     let app = app.clone();
-    let _ = std::thread::Builder::new().name("worktimer-por-cima".into()).spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
-        reafirmar_por_cima(&app);
+    let r = std::thread::Builder::new().name("worktimer-por-cima".into()).spawn(move || {
+        let falta = || falta_para_conferir(*travar(&ULTIMA_TROCA), Instant::now());
+        loop {
+            // uma troca durante a espera recomeça a conta
+            while !falta().is_zero() {
+                std::thread::sleep(falta());
+            }
+            CONFERE_DEPOIS.store(false, Ordering::SeqCst);
+            // uma troca bem agora viu a marca ainda ligada e contou com esta thread
+            if falta().is_zero() || CONFERE_DEPOIS.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        }
+        conferir_depois_da_troca(&app);
     });
+    if r.is_err() {
+        CONFERE_DEPOIS.store(false, Ordering::SeqCst);
+    }
+}
+
+fn conferir_depois_da_troca(app: &AppHandle) {
+    aplicar_dock(app);
+    let Some(d) = dock(app).filter(|d| d.is_visible().unwrap_or(false)) else { return };
+    if ret_de(&d).is_some_and(|r| lugar::na_faixa_da_barra(r, &monitores(app))) {
+        reafirmar_por_cima(app);
+    }
 }
 
 /// Liga o gancho da troca de primeiro plano (no setup, na thread principal).
@@ -1863,7 +1947,7 @@ pub fn ultima_janela_de_fora() -> Option<isize> {
 /// principal), na posição padrão, restaurado, na área de trabalho de agora, por cima de tudo e com
 /// a página recarregada (cobre a pintura em branco). Esse lugar vira a escolha.
 pub fn trazer_dock(app: &AppHandle) {
-    let (modo, _) = modo_e_perguntas(app);
+    let modo = situacao(app).modo;
     *pedido_dock() = match modo {
         ModoDock::Sempre => PedidoDock::Nenhum,
         ModoDock::SoPerguntas => PedidoDock::MostrarAgora { desde: agora_ms(), mouse_em_cima: false, clicou_fora: false },
@@ -2225,6 +2309,19 @@ mod testes {
     use super::*;
     use crate::APP_NOME;
 
+    /// A conferência de depois da troca espera 400 ms da última troca, e não da primeira (revisão).
+    #[test]
+    fn a_conferencia_conta_da_ultima_troca() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(falta_para_conferir(Some(t), t), ms(400));
+        assert_eq!(falta_para_conferir(Some(t), t + ms(350)), ms(50));
+        assert_eq!(falta_para_conferir(Some(t + ms(350)), t + ms(400)), ms(350), "o jogo que veio aos 350 ms");
+        assert!(falta_para_conferir(Some(t), t + ms(400)).is_zero() && falta_para_conferir(None, t).is_zero());
+        // o gancho pula as janelas do próprio Chronn: a principal avisa pelo evento dela
+        assert!(include_str!("main.rs").contains("WindowEvent::Focused(true) => janelas::trocou_o_primeiro_plano(app),"));
+    }
+
     #[test]
     fn pedido_de_ligar_leva_o_programa_sem_sessao() {
         // spec 016: o "Ligar" da linha "agora" (sem sessão) e o "+ Novo timer…" da pergunta
@@ -2318,27 +2415,33 @@ mod testes {
         let t0 = 1_000_000;
         let agora_mostra = |desde, mouse, fora| PedidoDock::MostrarAgora { desde, mouse_em_cima: mouse, clicou_fora: fora };
         // sempre à vista: aparece, a não ser escondido pela bandeja
-        assert!(dock_visivel(Sempre, 0, PedidoDock::Nenhum, t0));
-        assert!(!dock_visivel(Sempre, 0, PedidoDock::Escondido, t0));
-        assert!(dock_visivel(Sempre, 2, PedidoDock::Escondido, t0), "escondido pela bandeja: a pergunta mostra");
-        assert!(dock_visivel(Sempre, 0, agora_mostra(0, false, true), t0), "pedido do outro modo: vale o normal");
+        assert!(dock_visivel(Sempre, 0, PedidoDock::Nenhum, t0, false));
+        assert!(!dock_visivel(Sempre, 0, PedidoDock::Escondido, t0, false));
+        assert!(dock_visivel(Sempre, 2, PedidoDock::Escondido, t0, false), "escondido pela bandeja: a pergunta mostra");
+        assert!(dock_visivel(Sempre, 0, agora_mostra(0, false, true), t0, false), "pedido do outro modo: vale o normal");
         // só com pergunta: escondido sem pergunta, à vista com uma
-        assert!(!dock_visivel(SoPerguntas, 0, PedidoDock::Nenhum, t0));
-        assert!(dock_visivel(SoPerguntas, 1, PedidoDock::Nenhum, t0));
-        assert!(!dock_visivel(SoPerguntas, 0, PedidoDock::Escondido, t0));
-        assert!(dock_visivel(SoPerguntas, 1, PedidoDock::Escondido, t0), "a pergunta nunca se perde");
+        assert!(!dock_visivel(SoPerguntas, 0, PedidoDock::Nenhum, t0, false));
+        assert!(dock_visivel(SoPerguntas, 1, PedidoDock::Nenhum, t0, false));
+        assert!(!dock_visivel(SoPerguntas, 0, PedidoDock::Escondido, t0, false));
+        assert!(dock_visivel(SoPerguntas, 1, PedidoDock::Escondido, t0, false), "a pergunta nunca se perde");
         // "Mostrar o dock agora": 30 s sem o mouse em cima, ou até o clique fora
-        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 + 29_999));
-        assert!(!dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 + 30_000));
-        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, true, false), t0 + 120_000), "com o mouse em cima, fica");
-        assert!(!dock_visivel(SoPerguntas, 0, agora_mostra(t0, true, true), t0 + 1), "clicou fora");
-        assert!(dock_visivel(SoPerguntas, 1, agora_mostra(t0, false, true), t0 + 1), "clicou fora com pergunta: fica");
+        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 + 29_999, false));
+        assert!(!dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 + 30_000, false));
+        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, true, false), t0 + 120_000, false), "com o mouse em cima, fica");
+        assert!(!dock_visivel(SoPerguntas, 0, agora_mostra(t0, true, true), t0 + 1, false), "clicou fora");
+        assert!(dock_visivel(SoPerguntas, 1, agora_mostra(t0, false, true), t0 + 1, false), "clicou fora com pergunta: fica");
         // relógio que voltou: não quebra
-        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 - 5));
+        assert!(dock_visivel(SoPerguntas, 0, agora_mostra(t0, false, false), t0 - 5, false));
         // o valor da config
         assert_eq!(ModoDock::de("perguntas"), SoPerguntas);
         assert_eq!(ModoDock::de("sempre"), Sempre);
         assert_eq!(ModoDock::de("outro"), Sempre);
+        // spec 016, US 016.4: com um programa em tela cheia no monitor do dock, nada o mostra
+        for modo in [Sempre, SoPerguntas] {
+            for pedido in [PedidoDock::Nenhum, PedidoDock::Escondido, agora_mostra(t0, true, false)] {
+                assert!(!dock_visivel(modo, 1, pedido, t0, true), "{modo:?} {pedido:?}: a pergunta espera a saída");
+            }
+        }
     }
 
     const TELA: Ret = Ret { x: 0, y: 0, w: 1920, h: 1040 };

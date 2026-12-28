@@ -78,6 +78,7 @@ pub fn amostra_de(
         foco: None,
         foco_de_fora: None,
         sob_mouse: None,
+        controle_ms: None,
     }
 }
 
@@ -101,7 +102,7 @@ pub fn foco_de(
     }
     let anonima = janela_anonima(&j.processo, &j.titulo);
     let site = if le_o_site(&j.processo) && !anonima { ler_site(&j) } else { None };
-    Some(Foco { nome: nome(&j), tela_cheia: tela_cheia(&j), site, anonima, janela: j.hwnd, neutra: false, processo: j.processo })
+    Some(Foco { nome: nome(&j), tela_cheia: tela_cheia(&j), site, anonima, janela: j.hwnd, neutra: false, processo: j.processo, coberta: false })
 }
 
 /// As janelas de fora que a linha "agora" olha com o Chronn em foco (spec 016,
@@ -339,6 +340,8 @@ pub fn iniciar(app: AppHandle) {
         // o último domínio lido na barra, com a janela (só em memória): com a pessoa digitando na
         // barra, ou a consulta sem resposta no prazo, o site segue o de antes (revisão final M2)
         let mut memoria_da_barra = MemoriaDaBarra::default();
+        // spec 016, rodada 2: o controle de videogame, olhado só com um programa ligado à frente
+        let mut controle = sinais::controle::LeitorDoControle::novo();
         // spec 034: o id da sessão do Claude Code pelo id da página (os metadados do app)
         let mut sessoes_do_app = nucleo::sessoes_do_app::SessoesDoApp::do_usuario();
         let fila = fila::caminhos::fila();
@@ -412,10 +415,17 @@ pub fn iniciar(app: AppHandle) {
                     )
                 };
                 let foco = sinais::dona_no_navegador(foco, e_navegador, sinais::win::janela_de_programa);
-                a.foco = ler(foco, &mut |j| memoria_da_barra.em_foco(j, barra.ler(j.hwnd, true, LIMITE_CONSULTA)));
+                a.foco = ler(foco, &mut |j| {
+                    let tela_cheia = crate::programas::tela_cheia(j.hwnd, &j.classe);
+                    memoria_da_barra.em_foco(j, barra.ler(j.hwnd, true, LIMITE_CONSULTA), tela_cheia)
+                });
                 ler_as_de_fora(&estado, &mut a, de_fora, |j| {
                     ler(j, &mut |j| memoria_da_barra.de_fora(j, || barra.ler(j.hwnd, true, LIMITE_CONSULTA)))
                 });
+                // o vídeo atrás do Chronn só vale à vista (spec 016, rodada 2)
+                if let (Some(chronn), Some(f)) = (&a.foco, &mut a.foco_de_fora) {
+                    f.coberta = crate::programas::coberta(f.janela, chronn.janela);
+                }
                 if barra.atrasadas != atrasadas_barra {
                     log_debug!("worktimer: a leitura da barra de endereço passou de 300 ms ({} vezes até agora)", barra.atrasadas);
                 }
@@ -438,8 +448,10 @@ pub fn iniciar(app: AppHandle) {
                 if chat.atrasadas != atrasadas {
                     log_debug!("worktimer: os sinais do Chat passaram de 300 ms ({} vezes até agora)", chat.atrasadas);
                 }
+                a.controle_ms = controle.ha_quanto_ms();
                 let a_diag = a.clone();
                 let r = ciclo_com_wsl(&estado, &fila, &[], a);
+                controle.pedir(trava(&estado).motor.quer_controle());
                 let diag = diagnosticar(&estado, &a_diag, lentas, &arquivo_diag);
                 let r = r.map(|x| x || diag);
                 let copiar = || {
@@ -498,7 +510,8 @@ pub fn iniciar(app: AppHandle) {
             }));
             match r {
                 Ok(Ok(true)) => avisar(&app),
-                // o "Mostrar o dock agora" vence sem mudança nenhuma no núcleo
+                // o "Mostrar o dock agora" vence sem mudança nenhuma no núcleo, e a tela cheia do
+                // F11 entra e sai sem trocar de janela
                 Ok(Ok(false)) => janelas::aplicar_dock(&app),
                 Ok(Err(e)) => crate::avisos::problema(&format!("erro no laço: {e}")),
                 Err(_) => crate::avisos::problema("pânico no laço; seguindo"),
@@ -1382,7 +1395,7 @@ mod testes {
     fn foco_de_fora_do_navegador_nao_le_a_barra() {
         let c = Chamadas::novas();
         let f = c.foco(janela_titulo("blender", "cena.blend - Blender", 8), 7).expect("o foco");
-        assert_eq!(f, Foco { processo: "blender".into(), nome: "Nome de blender".into(), janela: 42, neutra: false, site: None, anonima: false, tela_cheia: true });
+        assert_eq!(f, Foco { processo: "blender".into(), nome: "Nome de blender".into(), janela: 42, neutra: false, site: None, anonima: false, tela_cheia: true, coberta: false });
         assert_eq!(c.contagem(), (1, 1, 0));
     }
 
@@ -1390,7 +1403,7 @@ mod testes {
     fn foco_de_navegador_le_o_dominio() {
         let c = Chamadas::novas();
         let f = c.foco(janela_titulo("msedge", "Um vídeo - YouTube - Microsoft Edge", 8), 7).expect("o foco");
-        assert_eq!(f, Foco { processo: "msedge".into(), nome: "Nome de msedge".into(), janela: 42, neutra: false, site: Some("youtube.com".into()), anonima: false, tela_cheia: true });
+        assert_eq!(f, Foco { processo: "msedge".into(), nome: "Nome de msedge".into(), janela: 42, neutra: false, site: Some("youtube.com".into()), anonima: false, tela_cheia: true, coberta: false });
         assert_eq!(c.contagem(), (1, 1, 1));
         // o título não entra no foco: o mesmo foco com outro título
         let c = Chamadas::novas();

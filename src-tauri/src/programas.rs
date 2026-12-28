@@ -103,13 +103,56 @@ pub fn tela_cheia(hwnd: isize, classe: &str) -> bool {
     if NUNCA_TELA_CHEIA.contains(&classe) {
         return false;
     }
-    let maximizada = win::maximizada(hwnd);
+    let maximizada = win::maximizada_com_moldura(hwnd);
     win::retangulos(hwnd).is_some_and(|(janela, monitor)| tela_cheia_de(classe, maximizada, janela, monitor))
 }
 
 #[cfg(not(windows))]
 pub fn tela_cheia(_hwnd: isize, _classe: &str) -> bool {
     false
+}
+
+/// A janela em foco é de outro programa, está em tela cheia (`tela_cheia`) e no mesmo monitor da
+/// janela `minha` (spec 016, US 016.4: o dock some no jogo e no vídeo em tela cheia).
+#[cfg(windows)]
+pub fn tela_cheia_no_monitor_de(minha: isize) -> bool {
+    sinais::win::janela_em_foco().is_some_and(|j| {
+        j.pid != std::process::id()
+            && !so_de_passagem(&j.classe, &j.processo, win::de_ferramenta(j.hwnd))
+            && tela_cheia(j.hwnd, &j.classe)
+            && win::mesmo_monitor(j.hwnd, minha)
+    })
+}
+
+/// Cobre a tela, mas não é um programa em uso: as janelas do Windows, o bloqueio, as paletas e o
+/// recorte de tela (sem isto, o dock sumiria da captura).
+pub fn so_de_passagem(classe: &str, processo: &str, de_ferramenta: bool) -> bool {
+    de_ferramenta || do_shell(classe) || ["lockapp", "logonui", "snippingtool", "screenclippinghost"].contains(&processo)
+}
+
+#[cfg(not(windows))]
+pub fn tela_cheia_no_monitor_de(_minha: isize) -> bool {
+    false
+}
+
+/// A janela `a` está quase toda (90% ou mais) atrás da `na_frente`.
+#[cfg(windows)]
+pub fn coberta(a: isize, na_frente: isize) -> bool {
+    let ret = |h| win::retangulos(h).map(|(janela, _)| janela);
+    ret(a).zip(ret(na_frente)).is_some_and(|(a, f)| quase_toda_dentro(a, f))
+}
+
+#[cfg(not(windows))]
+pub fn coberta(_a: isize, _na_frente: isize) -> bool {
+    false
+}
+
+/// 90% ou mais da área de `a` está dentro de `b` (`(esquerda, topo, direita, baixo)`). A folga é a
+/// barra de tarefas: uma janela maximizada em cima de outra em tela cheia não vai até embaixo.
+pub fn quase_toda_dentro(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    let area = |(x1, y1, x2, y2): (i32, i32, i32, i32)| i64::from((x2 - x1).max(0)) * i64::from((y2 - y1).max(0));
+    let comum = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
+    area(a) > 0 && area(comum) * 10 >= area(a) * 9
 }
 
 /// O valor guardado da chave, ou o achado agora (fora da trava: o ícone leva alguns ms), que fica
@@ -176,7 +219,7 @@ mod win {
     use windows::Win32::UI::Shell::ExtractIconExW;
     use windows::Win32::UI::WindowsAndMessaging::{
         DestroyIcon, EnumWindows, GetIconInfo, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-        IsWindowVisible, IsZoomed, GWL_EXSTYLE, GW_OWNER, HICON, ICONINFO, WS_EX_TOOLWINDOW,
+        IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HICON, ICONINFO, WS_CAPTION, WS_EX_TOOLWINDOW, WS_THICKFRAME,
     };
 
     use super::{descricao_de, rgba_do_icone, traducoes_de, JanelaDeTopo, MAX_LADO_DO_ICONE};
@@ -216,10 +259,28 @@ mod win {
         }
     }
 
-    /// A janela está maximizada.
-    pub fn maximizada(hwnd: isize) -> bool {
+    /// A janela está maximizada, como uma janela comum. O navegador que vai para a tela cheia a partir
+    /// de maximizado segue "maximizado" para o Windows, só que sem a barra de título e sem a borda
+    /// (medido no Edge em 26/12): esse é tela cheia.
+    pub fn maximizada_com_moldura(hwnd: isize) -> bool {
+        let h = HWND(hwnd as *mut c_void);
+        // SAFETY: só leituras; um HWND que sumiu dá `false`
+        let (maximizada, estilo) = unsafe { (IsZoomed(h).as_bool(), GetWindowLongPtrW(h, GWL_STYLE) as u32) };
+        maximizada && estilo & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0
+    }
+
+    /// Uma janela de ferramenta (`WS_EX_TOOLWINDOW`: paletas, sobreposições).
+    pub fn de_ferramenta(hwnd: isize) -> bool {
         // SAFETY: só leitura; um HWND que sumiu dá `false`
-        unsafe { IsZoomed(HWND(hwnd as *mut c_void)) }.as_bool()
+        unsafe { GetWindowLongPtrW(HWND(hwnd as *mut c_void), GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 }
+    }
+
+    /// As duas janelas estão no mesmo monitor (o que tem a maior parte de cada uma; vale também para
+    /// a janela escondida).
+    pub fn mesmo_monitor(a: isize, b: isize) -> bool {
+        // SAFETY: só leituras; um HWND que sumiu cai no monitor mais perto do nada
+        let m = |h: isize| unsafe { MonitorFromWindow(HWND(h as *mut c_void), MONITOR_DEFAULTTONEAREST) };
+        m(a) == m(b)
     }
 
     /// O retângulo da janela e o do monitor em que ela está, `(esquerda, topo, direita, baixo)`.
@@ -398,9 +459,9 @@ pub fn cobre_o_monitor(janela: (i32, i32, i32, i32), monitor: (i32, i32, i32, i3
 }
 
 /// A tela cheia pela classe e pelos retângulos: a área de trabalho e a barra de tarefas nunca, e a
-/// janela maximizada (`IsZoomed`) também não. Com a barra de tarefas escondida, ou num monitor sem
-/// ela, a maximizada passa uns 8 px do monitor de cada lado; o jogo em tela cheia e a janela sem
-/// borda não ficam maximizados (e o Chromium restaura a janela antes do F11).
+/// janela maximizada comum também não (`maximizada_com_moldura`). Com a barra de tarefas escondida, ou
+/// num monitor sem ela, a maximizada passa uns 8 px do monitor de cada lado; o jogo em tela cheia e a
+/// janela sem borda não ficam maximizados, e o navegador em tela cheia perde a moldura.
 pub fn tela_cheia_de(classe: &str, maximizada: bool, janela: (i32, i32, i32, i32), monitor: (i32, i32, i32, i32)) -> bool {
     !maximizada && !NUNCA_TELA_CHEIA.contains(&classe) && cobre_o_monitor(janela, monitor)
 }
@@ -467,6 +528,18 @@ mod testes {
         JanelaDeTopo { caminho: caminho.into(), pid, visivel: true, ..Default::default() }
     }
 
+    /// O vídeo atrás da janela do Chronn: coberto quando quase nada dele aparece.
+    #[test]
+    fn coberta_com_quase_tudo_atras() {
+        let video = (0, 0, 1920, 1080);
+        assert!(quase_toda_dentro(video, (-8, -8, 1928, 1048)), "o Chronn maximizado em cima da tela cheia");
+        assert!(quase_toda_dentro((100, 100, 900, 700), (0, 0, 1000, 800)));
+        assert!(!quase_toda_dentro(video, (300, 200, 1480, 960)), "a janela no meio do vídeo");
+        assert!(!quase_toda_dentro(video, (1500, 20, 1900, 80)), "o dock");
+        assert!(!quase_toda_dentro(video, (1920, 0, 3840, 1080)), "outro monitor");
+        assert!(!quase_toda_dentro((5, 5, 5, 5), (0, 0, 10, 10)), "uma janela sem tamanho");
+    }
+
     #[test]
     fn escolher_programas_um_por_exe_sem_o_chronn_e_sem_janela_de_ferramenta() {
         let proprio = 99;
@@ -525,6 +598,17 @@ mod testes {
         let segundo = (-2560, 0, 0, 1440);
         assert!(cobre_o_monitor(segundo, segundo));
         assert!(!cobre_o_monitor(monitor, segundo), "noutro monitor");
+    }
+
+    /// Spec 016, US 016.4: o recorte de tela, o bloqueio e as sobreposições não escondem o dock.
+    #[test]
+    fn o_que_so_passa_pela_tela_nao_esconde_o_dock() {
+        assert!(!so_de_passagem("UnityWndClass", "jogo", false));
+        assert!(!so_de_passagem("Chrome_WidgetWin_1", "msedge", false));
+        assert!(so_de_passagem("Progman", "explorer", false));
+        assert!(so_de_passagem("ApplicationFrameWindow", "snippingtool", false));
+        assert!(so_de_passagem("Windows.UI.Core.CoreWindow", "lockapp", false));
+        assert!(so_de_passagem("Qualquer", "sobreposicao", true));
     }
 
     #[test]

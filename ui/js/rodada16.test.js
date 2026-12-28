@@ -255,7 +255,7 @@ test('revisão da rodada 16: "Mostrar as dicas de novo" vale na hora, sem recome
   const dock = fonte('dock.js');
   assert.doesNotMatch(painel, /dicasOferecidas/);
   assert.doesNotMatch(dock, /const oferecidas/);
-  assert.match(painel, /for \(const id of gatilhos\(s\)\) if \(!DICAS\[id\]\.soNoDock\) dicas\.oferecer\(id\);/);
+  assert.match(painel, /for \(const id of gatilhos\(s, abaDoTopo\(s, visao\)\)\) if \(!DICAS\[id\]\.soNoDock\) dicas\.oferecer\(id\);/);
 });
 
 test('rodada 16: os gatilhos das dicas pelo estado', async () => {

@@ -338,8 +338,8 @@ test('spec 025 (US 025.1): a linha 1 mais baixa, e o total do dia grande, com a 
   // a data e o real ("Quarta, 16 dez · 4h 23min real"); sem o real, só a data. A linha de baixo
   // nunca fica vazia, e a altura não pula ao trocar de aba. O HTML segue o de hoje (a data, o
   // total, o real), e a grade põe cada um no lugar
-  assert.match(L1, /<div class="day"><small id="data"><\/small><b class="mono" id="total-dia">0min<\/b><em class="mono" id="total-sub"><\/em><\/div>/);
-  assert.match(regra('app.css', '.day'), /display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1rem; align-items: baseline;/);
+  assert.match(L1, /<div class="day"><small id="data"><\/small><b class="mono" id="total-dia">0min<\/b><em class="mono" id="total-sub"><\/em><span class="fora mono" id="total-fora" hidden><span><\/span><\/span><\/div>/);
+  assert.match(regra('app.css', '.day'), /display: grid; grid-template-columns: 1fr auto minmax\(0, auto\); grid-template-rows: auto 1rem; align-items: baseline;/);
   assert.match(regra('app.css', '.day b'), /grid-row: 1; grid-column: 1 \/ -1; justify-self: end;/);
   assert.match(regra('app.css', '.day small'), /grid-row: 2; grid-column: 1; justify-self: end;[^}]*font-size: var\(--f-12\);/);
   assert.match(regra('app.css', '.day em'), /grid-row: 2; grid-column: 2; margin-left: \.3125rem;[^}]*font-size: var\(--f-12\);/);
@@ -769,6 +769,7 @@ const AJUDAS_DE_HOJE = {
   zerarNaViradaDica: ['No corte do dia, todos os timers voltam a 0:00. Desligado, cada timer só volta a 0:00 pelo ↺ Zerar (ou pelo "Zerar todos", no topo). O total do dia e o relatório seguem por dia de qualquer jeito.', 'At the day cutoff, every timer goes back to 0:00. Off, each timer only goes back to 0:00 with ↺ Reset (or “Reset all”, at the top). The day total and the report go by day either way.'],
   variosPlayDica: ['Desligado (o padrão), o ▶ num timer pausa o ▶ dos outros, para nenhum ▶ esquecido contar em dobro. O Claude e a sua leitura seguem contando em cada timer.', 'Off (the default), ▶ on one timer pauses the ▶ on the others, so a forgotten ▶ never counts twice. Claude and your reading keep counting on each timer.'],
   playParaComClaudeDica: ['Só no timer da sessão, e não na reunião. Desligado (o padrão), o ▶ é seu: para no ⏸, no ■ ou depois do tempo sem mouse e teclado.', 'Only on the session’s timer, and not for meetings. Off (the default), the ▶ is yours: it stops with ⏸, ■ or after the time without mouse and keyboard.'],
+  dockTelaCheiaDica: ['Com um jogo ou um vídeo em tela cheia no monitor dele, o dock some e volta na saída. Uma pergunta que nasce nessa hora espera a saída. Com o jogo em outro monitor, o dock continua à vista.', 'With a full-screen game or video on its monitor, the dock hides and comes back when you leave. A question that comes up meanwhile waits until you leave. With the game on another monitor, the dock stays in view.'],
   religarHooksDica: ['Quando outro programa tirar os hooks do Chronn do settings.json do Windows ou de uma distro ligada, o Chronn os liga de novo em alguns segundos e avisa no dock.', 'When another program removes Chronn’s hooks from the settings.json in Windows or in a connected distro, Chronn puts them back within a few seconds and tells you in the dock.'],
   atualizarAutoDica: ['Uma vez por dia, ao abrir o app. A busca e a contagem abaixo são o único uso da internet do Chronn.', 'Once a day, when the app opens. This check and the count below are the only things Chronn uses the internet for.'],
   contarCopiaDica: ['Uma vez por semana e a cada versão nova, o Chronn baixa do GitHub um arquivo vazio. O número de downloads diz quantas cópias estão em uso; nada identifica você nem esta cópia. Só com a busca automática ligada.', 'Once a week and on each new version, Chronn downloads an empty file from GitHub. The download count tells how many copies are in use; nothing identifies you or this copy. Only with automatic update checks on.'],
@@ -826,9 +827,9 @@ const ajudasAVista = (h) =>
     .filter(Boolean);
 
 test('spec 025 (D26): cada ajuda longa vira duas chaves (a frase e o resto) e cada curta fica inteira, nos dois idiomas, sem perder palavra', () => {
-  // as longas são estas 14 (as de mais de 140 letras em pt)
+  // as longas são estas 15 (as de mais de 140 letras em pt)
   assert.deepEqual(Object.keys(AJUDAS_DE_HOJE).filter(ehLonga).sort(), [
-    'ajudaDica', 'atividadesSecaoDica', 'contarCopiaDica', 'conversaNovaDica', 'dockEspacoDica', 'dockModoDica', 'dockSituacaoDica',
+    'ajudaDica', 'atividadesSecaoDica', 'contarCopiaDica', 'conversaNovaDica', 'dockEspacoDica', 'dockModoDica', 'dockSituacaoDica', 'dockTelaCheiaDica',
     'esperaSecaoDica', 'leituraAppDica', 'religarHooksDica', 'totalTopoDica', 'variosPlayDica', 'wslAjuda', 'zerarNaViradaDica',
   ]);
   for (const [i, [id, d]] of [['pt-BR', DICIONARIOS['pt-BR']], ['en', DICIONARIOS.en]].entries()) {

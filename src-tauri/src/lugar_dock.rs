@@ -478,9 +478,115 @@ impl Freio {
     }
 }
 
+/// Minimizado de novo em menos que isto depois de voltar: outro programa insiste.
+const INSISTE_MS: u64 = 120_000;
+/// Quanto o dock espera para voltar com outro programa insistindo e o Claude trabalhando. É o que
+/// limita o pisca a um por minuto.
+const ESPERA_COM_O_CLAUDE_MS: u64 = 60_000;
+/// E sem nenhuma sessão do Claude trabalhando (o turno acabou, ou o programa é outro).
+const ESPERA_SEM_O_CLAUDE_MS: u64 = 20_000;
+
+/// O que fazer com o dock minimizado, neste ciclo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoMinimizado {
+    Restaurar,
+    /// Outro programa insiste: esperar. `anotar`: o 1º ciclo da espera (uma linha só no log).
+    Espera { anotar: bool },
+}
+
+/// O dock minimizado por outro programa, várias vezes seguidas. Com o controle da tela, o Claude
+/// minimiza as janelas que não foram liberadas a cada passo; o Chronn trazia o dock de volta em até
+/// 5 s, e ele piscava sem parar, na frente do que o Claude lia e clicava (relato de 26/12; as horas
+/// do `dock.log` batem com as do controle da tela). A 1ª vez volta logo, como sempre (US 006.2, o
+/// Win+D); minimizado de novo logo depois, ele espera.
+///
+/// As horas são de um relógio que só anda para a frente (como na `Vida`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Insistencia {
+    /// A última vez que o Chronn restaurou o dock.
+    voltou: Option<u64>,
+    /// Desde quando ele está minimizado, e se foi logo depois de voltar.
+    minimizado: Option<(u64, bool)>,
+}
+
+impl Insistencia {
+    pub const fn nova() -> Insistencia {
+        Insistencia { voltou: None, minimizado: None }
+    }
+
+    /// O dock não está minimizado (também quando quem minimizou o devolve).
+    pub fn a_vista(&mut self) {
+        self.minimizado = None;
+    }
+
+    /// O dock está minimizado neste ciclo.
+    pub fn minimizado(&mut self, agora: u64, claude_trabalhando: bool) -> DoMinimizado {
+        let anotar = self.minimizado.is_none();
+        let logo_depois = self.voltou.is_some_and(|v| agora.saturating_sub(v) < INSISTE_MS);
+        let (desde, insiste) = *self.minimizado.get_or_insert((agora, logo_depois));
+        let espera = match (insiste, claude_trabalhando) {
+            (false, _) => 0,
+            (true, true) => ESPERA_COM_O_CLAUDE_MS,
+            (true, false) => ESPERA_SEM_O_CLAUDE_MS,
+        };
+        if agora.saturating_sub(desde) < espera {
+            return DoMinimizado::Espera { anotar };
+        }
+        *self = Insistencia { voltou: Some(agora), minimizado: None };
+        DoMinimizado::Restaurar
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// O Win+D e um programa que minimiza uma vez: o dock volta no mesmo ciclo, como sempre.
+    #[test]
+    fn minimizado_uma_vez_volta_logo() {
+        for claude in [false, true] {
+            let mut i = Insistencia::nova();
+            assert_eq!(i.minimizado(5_000, claude), DoMinimizado::Restaurar);
+            i.a_vista();
+            // muito depois, de novo na hora
+            assert_eq!(i.minimizado(5_000 + INSISTE_MS, claude), DoMinimizado::Restaurar);
+        }
+    }
+
+    /// O relato de 26/12: o Claude minimiza o dock a cada passo, por 5 min. Antes, ele voltava a cada
+    /// ciclo de 5 s; agora, no máximo uma vez por minuto, e logo que o turno acaba.
+    #[test]
+    fn o_claude_no_controle_da_tela_nao_faz_o_dock_piscar() {
+        let mut i = Insistencia::nova();
+        let mut voltas = vec![];
+        let mut anotadas = 0;
+        for t in (0..300_000).step_by(5_000) {
+            match i.minimizado(t, true) {
+                DoMinimizado::Restaurar => voltas.push(t),
+                DoMinimizado::Espera { anotar } => anotadas += u32::from(anotar),
+            }
+        }
+        assert_eq!(voltas, vec![0, 65_000, 130_000, 195_000, 260_000]);
+        assert_eq!(anotadas, 5, "uma linha por espera");
+        // o turno acaba com o dock minimizado há 35 s: volta já
+        assert_eq!(i.minimizado(300_000, false), DoMinimizado::Restaurar);
+    }
+
+    /// Sem o Claude (outro programa que insiste), a espera é de 20 s. Se quem minimizou o devolve, ela
+    /// acaba; e o "Trazer o dock para cá" recomeça tudo.
+    #[test]
+    fn a_espera_acaba() {
+        let mut i = Insistencia::nova();
+        assert_eq!(i.minimizado(0, false), DoMinimizado::Restaurar);
+        assert_eq!(i.minimizado(5_000, false), DoMinimizado::Espera { anotar: true });
+        assert_eq!(i.minimizado(24_999, false), DoMinimizado::Espera { anotar: false });
+        assert_eq!(i.minimizado(25_000, false), DoMinimizado::Restaurar);
+        assert_eq!(i.minimizado(30_000, false), DoMinimizado::Espera { anotar: true });
+        i.a_vista();
+        assert_eq!(i.minimizado(40_000, false), DoMinimizado::Espera { anotar: true }, "a conta recomeça");
+        i = Insistencia::nova();
+        assert_eq!(i.minimizado(45_000, false), DoMinimizado::Restaurar);
+    }
 
     /// O setup do relato: dois monitores de 1920×1080 lado a lado, a barra de 48 px embaixo nos dois.
     fn m1() -> Monitor {

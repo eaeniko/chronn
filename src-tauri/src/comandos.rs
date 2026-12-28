@@ -716,6 +716,19 @@ pub fn nunca_contar(
     agir(&app, &estado, |n, _| n.nunca_contar(&tipo, &valor, nome.as_deref(), nunca).map(|_| vec![]))
 }
 
+/// Põe o programa ou o site na lista do vídeo sem mouse (`contar`; spec 016, US 016.6), ou tira dela.
+#[tauri::command(rename_all = "snake_case")]
+pub fn contar_sem_mouse(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    tipo: String,
+    valor: String,
+    nome: Option<String>,
+    contar: bool,
+) -> Result<Snapshot, String> {
+    agir(&app, &estado, |n, _| n.contar_sem_mouse(&tipo, &valor, nome.as_deref(), contar).map(|_| vec![]))
+}
+
 // ---- janelas e dock ----
 
 #[tauri::command(rename_all = "snake_case")]

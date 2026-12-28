@@ -376,7 +376,8 @@ test('spec 030: os campos novos gravam como os vizinhos e acompanham o snapshot 
   assert.match(a, /if \(nome === 'espera_dock_min' \|\| nome === 'espera_app_min' \|\| nome === 'pausado_dock_min' \|\| nome === 'dock_max'\) \{\n    const v = Number\(el\.value\);/);
   assert.match(a, /if \(nome === 'dock_situacao' \|\| nome === 'dock_encerrar' \|\|/);
   assert.match(a, /\['dock_tamanho', tamanhoDoDock\(snap\)\],\n    \['dock_max', maxDoDock\(snap\)\],/);
-  assert.match(a, /cx\.checked = nome === 'dock_encerrar' \? c\.dock_encerrar !== false : Boolean\(c\[nome\]\);/);
+  assert.match(a, /const porPadrao = nome === 'dock_encerrar' \|\| nome === 'dock_some_tela_cheia';/);
+  assert.match(a, /cx\.checked = porPadrao \? c\[nome\] !== false : Boolean\(c\[nome\]\);/);
   assert.match(a, /for \(const nome of \['dock_situacao', 'dock_encerrar', /);
 });
 

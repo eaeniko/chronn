@@ -6,6 +6,7 @@
 // Das duas janelas, mostra a que pedir primeiro ao núcleo (`dica_reivindicar`).
 import { ladoDoBalao } from './tour.js';
 import { TEXTOS } from './textos.js';
+import { timersDoTotal } from './espacos.js';
 import { totaisDoDia, totaisDivergem, totalAtual, TOTAL_OS_DOIS } from './formato.js';
 
 const minutos = (s) => Math.max(1, Math.round((Number(s) || 600) / 60));
@@ -62,9 +63,10 @@ function linhaCom(snap, f) {
 /**
  * As dicas que o estado de agora dispara (as coisas que estão acontecendo): o Claude contando
  * num timer, a pergunta de sessão nova ou de conversa nova, o "esperando você", a pausa por
- * inatividade e o "manual + …". O ↺ e o dock expandindo vêm das ações (`oferecer`).
+ * inatividade e o "manual + …". O ↺ e o dock expandindo vêm das ações (`oferecer`). A `aba` é a do
+ * topo (nulo: "Todos"), para os dois totais que estão à vista.
  */
-export function gatilhos(snap) {
+export function gatilhos(snap, aba = null) {
   const ids = [];
   const timers = todosTimers(snap);
   const perguntas = snap?.perguntas ?? [];
@@ -74,7 +76,7 @@ export function gatilhos(snap) {
   if (perguntas.some((p) => p.tipo === 'volta_inatividade')) ids.push('inatividade');
   if (timers.some((t) => t.situacao === 'manual' && t.situacao_claude)) ids.push('manual_mais');
   const comTrechos = timers.length > 0 && timers.every((t) => Array.isArray(t.trechos));
-  if (comTrechos && totalAtual() === TOTAL_OS_DOIS && totaisDivergem(totaisDoDia(timers, snap?.agora ?? Date.now()))) ids.push('total_dois');
+  if (comTrechos && totalAtual() === TOTAL_OS_DOIS && totaisDivergem(totaisDoDia(timersDoTotal(snap, aba), snap?.agora ?? Date.now()))) ids.push('total_dois');
   return ids;
 }
 

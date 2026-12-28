@@ -84,6 +84,8 @@ pub struct AgoraDto {
 pub struct EscondidoHojeDto {
     pub id: i64,
     pub nome: String,
+    /// O espaço dele (o do grupo, se tem): o do espaço fora do total não soma (US 016.5).
+    pub espaco_id: i64,
     pub trechos: Vec<TrechoDto>,
     pub ajustes: Vec<AjusteDto>,
     pub ajuste_ms: Ms,
@@ -117,6 +119,8 @@ pub struct EspacoDto {
     pub cor: String,
     pub ordem: i64,
     pub arquivado: bool,
+    /// Sem o "Soma no total" (spec 016, US 016.5).
+    pub fora_do_total: bool,
     /// O tempo real (a união) dos timers do espaço nos dias fechados, cada um desde o seu zerar
     /// (`Acumulado::real_por_espaco`): a tela soma o de hoje para a dica do cabeçalho do espaço.
     pub real_antes_ms: Ms,
@@ -1145,6 +1149,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
             cor: e.cor.clone(),
             ordem: e.ordem,
             arquivado: e.arquivado,
+            fora_do_total: e.fora_do_total,
             real_antes_ms: antes.real_por_espaco.get(&e.id).copied().unwrap_or(0),
             ativos: 0,
             arquivados: 0,
@@ -1180,6 +1185,7 @@ pub fn montar_em(banco: &Banco, motor: &Motor, agora: Ms, i: Idioma, varios_lido
                 .collect();
             (!meus.is_empty() || !aj.is_empty()).then(|| EscondidoHojeDto {
                 id: t.id,
+                espaco_id: espaco_de(&t),
                 nome: t.nome,
                 trechos: meus,
                 ajuste_ms: aj.iter().map(|a| a.delta_ms).sum(),
@@ -1429,7 +1435,15 @@ mod testes {
     #[test]
     fn escondidos_hoje_leva_o_tempo_do_grupo_arquivado() {
         let b = Banco::abrir_memoria().unwrap();
+        // o grupo arquivado num espaço fora do total (spec 016, US 016.5): o escondido diz o espaço
+        let lazer = b.criar_espaco("Lazer", "#222").unwrap();
+        let mut e = b.espacos().unwrap().into_iter().find(|e| e.id == lazer).unwrap();
+        e.fora_do_total = true;
+        b.editar_espaco(&e).unwrap();
         let g = b.criar_grupo("Casa", "#fff").unwrap();
+        let mut casa = b.grupos().unwrap().remove(0);
+        casa.espaco_id = lazer;
+        b.editar_grupo(&casa).unwrap();
         let obra = b.criar_timer(Some(g), "Obra", "#fff").unwrap();
         let _parado = b.criar_timer(Some(g), "Jardim", "#fff").unwrap();
         b.aplicar(&[
@@ -1446,6 +1460,8 @@ mod testes {
         assert_eq!(s.escondidos_hoje.len(), 1);
         let e = &s.escondidos_hoje[0];
         assert_eq!((e.id, e.nome.as_str(), e.trechos.len(), e.ajuste_ms), (obra, "Obra", 1, 10 * MIN));
+        assert_eq!(e.espaco_id, lazer);
+        assert_eq!(s.espacos.iter().filter(|x| x.fora_do_total).map(|x| x.id).collect::<Vec<_>>(), [lazer]);
     }
 
     #[test]

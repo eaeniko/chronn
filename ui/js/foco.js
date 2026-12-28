@@ -1,7 +1,7 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
 // Visão "Foco": a lista por grupo à esquerda e o relógio grande do timer selecionado
 // à direita, com os trechos do dia (mockup B).
-import { relogio, relogioGrande, curto, totalDoDia, horaDoDia, textoDoAjuste, minusculas, escondidosDoDia } from './formato.js';
+import { relogio, relogioGrande, curto, horaDoDia, textoDoAjuste, minusculas } from './formato.js';
 import {
   esc,
   cor,
@@ -23,7 +23,7 @@ import {
   textoLembrete,
   motivoNaTela,
 } from './componentes.js';
-import { nomeDoGrupo } from './espacos.js';
+import { nomeDoGrupo, partesDoTotalDaAba, dicaDoTotalDaAba } from './espacos.js';
 import { TEXTOS } from './textos.js';
 
 function item(timer, agora, selecionado) {
@@ -34,8 +34,8 @@ function item(timer, agora, selecionado) {
 }
 
 function lista(snap, agora, fechados, selecionado) {
-  // spec 003: pela escolha dos Ajustes (a soma, o real ou os dois)
-  const total = totalDoDia(snap.grupos.flatMap((g) => g.timers), agora, undefined, escondidosDoDia(snap));
+  // spec 003: pela escolha dos Ajustes (a soma, o real ou os dois), o mesmo do topo em "Todos"
+  const total = partesDoTotalDaAba(snap, null, agora);
   const grupos = snap.grupos
     .map((g) => {
       const aberto = !fechados.has(chaveGrupo(g));
@@ -45,7 +45,7 @@ function lista(snap, agora, fechados, selecionado) {
     .join('');
   // sem grupo nenhum, a lista fica só com o total: o bloco "Nenhum timer ainda" vem no lugar do relógio
   return `<nav class="fs" data-rolagem="foco-lista" aria-label="${TEXTOS.timersRotulo}">
-  <h4>${TEXTOS.hoje} · <span class="mono" data-total-dia title="${esc(total.dica)}">${esc(total.texto)}</span></h4>
+  <h4>${TEXTOS.hoje} · <span class="mono" data-total-dia title="${esc(dicaDoTotalDaAba(snap, null, agora))}">${esc(total.texto)}</span></h4>
   ${grupos}
 </nav>`;
 }

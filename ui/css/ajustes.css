@@ -228,6 +228,13 @@ p.pu-ok { padding: var(--e-2) var(--e-3); }
 .aj-at.arq { opacity: .6; }
 .aj-at.arq .aj-at-nome { color: var(--mu); }
 [data-bloco="atividades"] > .bt { margin-top: var(--e-2); }
+/* o "Soma no total" de cada espaço (spec 016, US 016.5), na linha dele */
+.aj-esp .chk.soma { align-items: center; gap: var(--e-1); min-height: 0; font-size: var(--f-12); color: var(--tx3); white-space: nowrap; flex-shrink: 0; }
+.aj-esp .chk.soma input { margin: 0; }
+/* na janela estreita, os botões descem juntos para a linha de baixo: o nome nunca some */
+.aj-lista .aj-esp { flex-wrap: wrap; justify-content: flex-end; }
+.aj-esp .aj-at-nome { flex: 1 1 7rem; max-width: 13.75rem; }
+.aj-esp-bts { display: flex; gap: var(--e-2); flex-shrink: 0; }
 
 /* spec 004: os arquivados (os timers de um grupo arquivado, recuados) e o Apagar */
 .aj-lista li.aj-arq-sub { margin-left: var(--e-5); padding-top: var(--e-1); padding-bottom: var(--e-1); }

@@ -30,6 +30,7 @@ pub struct Foco {
     pub site: Option<String>, // o domínio, só no navegador em foco
     pub anonima: bool,
     pub tela_cheia: bool,
+    pub coberta: bool,        // atrás de uma janela do Chronn que a esconde (só no `foco_de_fora`)
 }
 
 impl Foco {
@@ -104,6 +105,17 @@ pub struct Programas {
     pub sob_mouse: Option<FocoVisto>,
     /// Na última amostra, o Chronn estava em foco e em uso (o clique e o mouse no dock).
     pub no_chronn: bool,
+    /// A presença sem mouse nem teclado (rodada 2): até quando o controle ou o vídeo dizem que você
+    /// estava aqui (`ultimo_uso_que_vale`). Guardada: sair do jogo ou do vídeo sem tocar no mouse
+    /// não joga fora o que já contou.
+    pub presente: Option<Ms>,
+    /// A última interação de verdade: o mouse, o teclado ou o controle. O teto do vídeo conta dela.
+    pub interacao: Option<Ms>,
+    /// Na última amostra, um programa ou site da lista de vídeo estava à frente, desde uma interação
+    /// recente: ele segue valendo sem mouse. Um buraco entre as amostras (o PC dormiu) desliga.
+    pub assistindo: bool,
+    /// O motor quer saber do controle: o que está à frente tem regra ou está na lista de vídeo.
+    pub quer_controle: bool,
 }
 
 impl Programas {
@@ -145,6 +157,8 @@ impl Programas {
     pub(crate) fn relogio_voltou(&mut self) {
         self.troca = None;
         self.neutra_desde = None;
+        self.presente = None;
+        self.interacao = None;
         self.uso_acabou();
     }
 
@@ -213,6 +227,64 @@ impl Motor {
     pub fn regra_do_ultimo_foco(&self) -> Option<&RegraJanela> {
         let f = &self.programas.ultimo_foco.as_ref()?.foco;
         (!f.anonima && !self.nunca_conta(f)).then(|| self.regra_de(f)).flatten()
+    }
+
+    /// O laço deve olhar os controles de videogame? Só com um programa ou site com regra, ou da lista
+    /// de vídeo, à frente (`a_frente`).
+    pub fn quer_controle(&self) -> bool {
+        self.programas.quer_controle
+    }
+
+    /// O que está à frente de você, para a presença: a janela em foco; com o Chronn em foco (o ▶ dado
+    /// no dock, com o vídeo atrás), a última janela de fora, se ela segue à vista e não coberta pela
+    /// do Chronn. Nada no anônimo.
+    fn a_frente<'a>(&self, a: &'a Amostra) -> Option<&'a Foco> {
+        let f = a.foco.as_ref()?;
+        let f = if f.neutra { a.foco_de_fora.as_ref().filter(|x| !x.coberta)? } else { f };
+        (!f.neutra && !f.anonima).then_some(f)
+    }
+
+    /// O último uso que vale nesta amostra (spec 016, rodada 2): o do mouse e do teclado, ou a
+    /// presença, se ela foi depois. A leitura do Claude não usa isto.
+    /// - O controle (US 016.3) vale com um programa ou site com regra (e fora do "nunca conta"), ou da
+    ///   lista de vídeo, à frente (`a_frente`). É uso de verdade: não tem teto. Quem está nas duas
+    ///   listas não liga timer sozinho, mas segura o ▶ dado à mão: a de vídeo é um pedido explícito.
+    /// - O vídeo (US 016.6): com um programa ou site da lista à frente desde uma interação recente
+    ///   (`uso_ms`), a presença anda com a amostra, até `video_teto_ms` depois da última interação.
+    ///   Daí ela para, e a falta de uso de sempre fecha tudo nesse instante: o tempo até o teto fica
+    ///   contado. Sair do vídeo por menos de `uso_ms` (um aviso que abre e fecha sozinho, a barra que
+    ///   não foi lida) não encerra: a volta conta desde a última presença. Depois de um buraco entre as amostras, só com uma interação nova: o PC que acorda
+    ///   sozinho com o vídeo na tela não conta.
+    /// Com o Chronn em foco e o vídeo atrás, os 2 min da janela neutra só andam com você mexendo: o
+    /// `neutra_desde` acompanha a amostra em que nada foi tocado.
+    pub(crate) fn ultimo_uso_que_vale(&mut self, a: &Amostra, anterior: Option<Ms>) -> Ms {
+        let real = a.t - a.ocioso_ms;
+        let (com_regra, na_lista) = match self.a_frente(a) {
+            Some(f) => (
+                !self.nunca_conta(f) && self.regra_de(f).is_some(),
+                ignorado(&self.cfg.programas_video, &self.cfg.sites_video, &f.processo, f.site.as_deref()),
+            ),
+            None => (false, false),
+        };
+        let (uso_ms, teto) = (self.cfg.uso_ms, self.cfg.video_teto_ms);
+        let neutra = a.foco.as_ref().is_some_and(|f| f.neutra);
+        let p = &mut self.programas;
+        p.quer_controle = com_regra || na_lista;
+        let controle = a.controle_ms.filter(|_| p.quer_controle).map(|ms| a.t - ms);
+        let tocou = controle.map_or(real, |c| c.max(real));
+        let interacao = p.interacao.map_or(tocou, |i| i.max(tocou));
+        p.interacao = Some(interacao);
+        let visto = p.presente.map_or(interacao, |x| x.max(interacao));
+        p.presente = p.presente.max(controle);
+        let buraco = anterior.is_none_or(|x| a.t - x > uso_ms);
+        p.assistindo = na_lista && (a.t - visto <= uso_ms || (p.assistindo && !buraco));
+        if p.assistindo {
+            p.presente = p.presente.max(Some(a.t.min(interacao.saturating_add(teto))));
+            if let (true, Some(x), Some(desde)) = (neutra, anterior.filter(|x| interacao <= *x), &mut p.neutra_desde) {
+                *desde = (*desde + (a.t - x)).min(a.t);
+            }
+        }
+        p.presente.map_or(real, |x| x.max(real)).min(a.t)
     }
 
     /// A resposta à pergunta do programa novo (o app já gravou a regra, ou pôs no "nunca conta"):
@@ -1942,5 +2014,288 @@ mod testes {
         // posto no "Nunca contar" depois: sai das sugestões
         m.cfg.sites_ignorados.push("site3.exemplo.com".into());
         assert_eq!(m.sites_recentes(), esperado[1..]);
+    }
+
+    // ---- rodada 2: a presença (o controle, US 016.3, e o vídeo sem mouse, US 016.6) ----
+
+    /// A amostra em que o mouse e o teclado estão parados desde `desde`.
+    fn parado(desde: Ms, a: Amostra) -> Amostra {
+        Amostra { ocioso_ms: a.t - desde, ..a }
+    }
+    /// O jogo (`blender`, do timer 3) em foco, o mouse parado desde `desde` e o controle usado há 200 ms.
+    fn no_controle(desde: Ms) -> impl Fn(Ms) -> Amostra {
+        move |t| Amostra { controle_ms: Some(200), ..parado(desde, blender(t)) }
+    }
+    /// O curso no navegador (sem regra, na lista de vídeo), com o mouse parado desde `desde`.
+    fn curso(desde: Ms) -> impl Fn(Ms) -> Amostra {
+        move |t| parado(desde, no_site(t, "msedge", "cursos.exemplo.com"))
+    }
+    /// `exemplo.com` na lista de vídeo e ligado ao timer 2.
+    fn motor_do_curso() -> Motor {
+        let mut m = motor();
+        m.cfg.sites_video = vec!["exemplo.com".into()];
+        m.definir_regras_janela(vec![regra(1, TipoJanela::Programa, "blender", 3), regra(2, TipoJanela::Site, "exemplo.com", 2)]);
+        m
+    }
+    fn manuais(v: &[Mudanca]) -> Vec<(Ms, MotivoFim)> {
+        v.iter()
+            .filter_map(|x| match x {
+                Mudanca::Fechou { origem: Origem::Manual, fim, motivo, .. } => Some((*fim, *motivo)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// O aceite da US 016.3: 20 min só no controle não pausam; largar o controle pausa pela regra
+    /// normal, no último uso dele.
+    #[test]
+    fn jogar_no_controle_conta_e_largar_pausa() {
+        let mut m = contando_blender();
+        let parou = h(9, 10);
+        assert_eq!(seguidas(&mut m, hs(9, 10, 5), h(9, 30), no_controle(parou)), vec![]);
+        assert_eq!(m.contando_janela(3), Some(&programa("blender")));
+        assert!(m.quer_controle());
+        // largou o controle às 9:30: a contagem acaba no último uso dele
+        let largou = h(9, 30) - 200;
+        let v = seguidas(&mut m, hs(9, 30, 5), h(9, 34), |t| Amostra { controle_ms: Some(t - largou), ..parado(parou, blender(t)) });
+        assert_eq!(v, vec![fechou(3, largou, MotivoFim::SemUso)]);
+        // pegou o controle de novo: conta de novo, sem tocar no mouse
+        let volta = hs(9, 34, 5);
+        assert_eq!(seguidas(&mut m, volta, volta + S5, no_controle(parou)), vec![abriu(3, volta)]);
+    }
+
+    /// O ▶ dado à mão também não pausa jogando no controle; largado, pausa no último uso dele e
+    /// pergunta na volta, como sempre.
+    #[test]
+    fn o_play_nao_pausa_no_controle() {
+        let mut m = motor();
+        let parou = h(9, 0);
+        m.play(1, parou);
+        assert_eq!(manuais(&tudo(&mut m, hs(9, 0, 5), h(9, 40), no_controle(parou))), vec![]);
+        let largou = h(9, 40) - 200;
+        let v = tudo(&mut m, hs(9, 40, 5), h(9, 51), |t| Amostra { controle_ms: Some(t - largou), ..parado(parou, blender(t)) });
+        assert_eq!(manuais(&v), vec![(largou, MotivoFim::Inatividade)]);
+        let v = m.amostra(&blender(hs(9, 51, 5)));
+        assert!(v.iter().any(|x| matches!(x, Mudanca::Pergunta(_, Pergunta::VoltaInatividade { de, .. }) if *de == largou)));
+    }
+
+    /// O controle só vale com um programa ligado (ou da lista) à frente: noutro programa, no "nunca
+    /// contar" e na janela anônima, não; e lá o motor nem pede a leitura dele.
+    #[test]
+    fn o_controle_so_vale_com_programa_ligado_a_frente() {
+        let parou = h(9, 0);
+        let com = |a: fn(Ms) -> Amostra| move |t: Ms| Amostra { controle_ms: Some(200), ..parado(h(9, 0), a(t)) };
+        let mut m = motor();
+        m.play(1, parou);
+        let v = tudo(&mut m, hs(9, 0, 5), h(9, 11), com(explorer));
+        assert_eq!(manuais(&v), vec![(parou, MotivoFim::Inatividade)]);
+        assert!(!m.quer_controle());
+        // o "nunca contar" vence a regra
+        let mut m = motor();
+        m.cfg.programas_ignorados = vec!["blender".into()];
+        m.play(1, parou);
+        assert_eq!(manuais(&tudo(&mut m, hs(9, 0, 5), h(9, 11), com(blender))), vec![(parou, MotivoFim::Inatividade)]);
+        assert!(!m.quer_controle());
+        // sem regra, mas na lista de vídeo e jogo: vale
+        let mut m = motor();
+        m.cfg.programas_video = vec!["jogo".into()];
+        m.play(1, parou);
+        assert_eq!(manuais(&tudo(&mut m, hs(9, 0, 5), h(11, 0), com(|t| em(t, "jogo")))), vec![], "o controle não tem teto");
+        assert!(m.quer_controle());
+        // no "nunca contar" e na lista de vídeo: não conta sozinho, mas segura o ▶ dado à mão
+        let mut m = motor();
+        m.cfg.programas_ignorados = vec!["blender".into()];
+        m.cfg.programas_video = vec!["blender".into()];
+        m.play(1, parou);
+        let v = tudo(&mut m, hs(9, 0, 5), h(9, 40), com(blender));
+        assert_eq!((janela(&v), manuais(&v)), (vec![], vec![]));
+        // a janela anônima, nunca
+        let mut m = motor_do_curso();
+        m.amostra(&{
+            let mut a = no_site(h(9, 0), "msedge", "exemplo.com");
+            a.foco.as_mut().unwrap().anonima = true;
+            a
+        });
+        assert!(!m.quer_controle());
+    }
+
+    /// O controle não conta como uso para a leitura do Claude (só o mouse e o teclado).
+    #[test]
+    fn o_controle_nao_segura_a_leitura() {
+        let mut m = com_b();
+        m.definir_regras_janela(vec![regra(1, TipoJanela::Programa, "code", 1)]);
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 1), lendo_no_code), vec![]);
+        assert_eq!(m.lendo_agora(), Some("B"));
+        let ultimo = h(9, 1) - 1_000;
+        let v = tudo(&mut m, hs(9, 1, 5), h(9, 5), |t| Amostra { controle_ms: Some(0), ..parado(ultimo, lendo_no_code(t)) });
+        assert!(v.iter().any(|x| matches!(x, Mudanca::Fechou { origem: Origem::Leitura, fim, motivo: MotivoFim::SemUso, .. } if *fim == ultimo)));
+    }
+
+    /// Sair do jogo sem tocar no mouse não joga fora o tempo jogado: o ▶ só pausa depois da
+    /// inatividade contada do último uso do controle.
+    #[test]
+    fn sair_do_jogo_sem_mouse_guarda_o_jogado() {
+        let mut m = motor();
+        let parou = h(9, 0);
+        m.play(1, parou);
+        let mut v = tudo(&mut m, hs(9, 0, 5), h(9, 30), no_controle(parou));
+        // o jogo fechou sozinho: a área de trabalho, sem ninguém mexer
+        v.extend(tudo(&mut m, hs(9, 30, 5), h(9, 41), |t| parado(parou, explorer(t))));
+        assert_eq!(manuais(&v), vec![(h(9, 30) - 200, MotivoFim::Inatividade)]);
+        assert_eq!(janela(&v), vec![abriu(3, hs(9, 0, 5)), fechou(3, hs(9, 30, 5), MotivoFim::SaiuDaJanela)]);
+    }
+
+    /// O aceite da US 016.6: o curso não pausa sem mouse, e pausa no teto, com a hora contada.
+    #[test]
+    fn o_curso_conta_sem_mouse_ate_o_teto() {
+        let mut m = motor_do_curso();
+        let parou = h(9, 0);
+        assert_eq!(seguidas(&mut m, h(9, 0), h(10, 0), curso(parou)), vec![abriu(2, h(9, 0))]);
+        // depois do teto (60 min sem interação), a regra normal fecha no teto
+        assert_eq!(seguidas(&mut m, hs(10, 0, 5), h(10, 30), curso(parou)), vec![fechou(2, h(10, 0), MotivoFim::SemUso)]);
+        // uma interação recomeça a conta, com mais uma hora
+        let mexeu = hs(10, 30, 5);
+        assert_eq!(seguidas(&mut m, mexeu, h(11, 30), curso(mexeu)), vec![abriu(2, mexeu)]);
+        // fora da lista, 3 min parado fecha
+        let mut m = motor_do_curso();
+        m.cfg.sites_video.clear();
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 10), curso(parou)), vec![abriu(2, h(9, 0)), fechou(2, h(9, 0), MotivoFim::SemUso)]);
+    }
+
+    /// O ▶ dado à mão num curso sem regra: pausa no teto, a hora fica contada, e a volta pergunta
+    /// desde o teto. Uma interação no meio recomeça a hora.
+    #[test]
+    fn o_play_no_curso_pausa_no_teto() {
+        let mut m = motor();
+        m.cfg.sites_video = vec!["exemplo.com".into()];
+        m.cfg.video_teto_ms = 30 * MIN;
+        m.play(1, h(9, 0));
+        assert_eq!(manuais(&tudo(&mut m, h(9, 0), h(9, 25), curso(h(9, 0)))), vec![]);
+        // mexeu às 9:25: o teto passa para 9:55, e a inatividade (10 min) é vista às 10:05
+        assert_eq!(manuais(&tudo(&mut m, hs(9, 25, 5), hs(10, 4, 55), curso(h(9, 25)))), vec![]);
+        assert_eq!(manuais(&m.amostra(&curso(h(9, 25))(h(10, 5)))), vec![(h(9, 55), MotivoFim::Inatividade)]);
+        let v = m.amostra(&curso(h(10, 30))(h(10, 30)));
+        assert!(v.iter().any(|x| matches!(x, Mudanca::Pergunta(_, Pergunta::VoltaInatividade { de, ate, .. }) if (*de, *ate) == (h(9, 55), h(10, 30)))));
+    }
+
+    /// Uma leitura só fora do vídeo (revisão da rodada 2: um aviso que abre e fecha sozinho, o site
+    /// que não foi lido) não encerra a conta: ela segue até o teto. Mais de 3 min fora, sim.
+    #[test]
+    fn uma_leitura_fora_do_video_nao_encerra() {
+        let parou = h(9, 0);
+        let fora: [fn(Ms) -> Amostra; 4] =
+            [|t| Amostra { foco: None, ..blender(t) }, explorer, chronn, |t| em(t, "msedge")];
+        for (i, f) in fora.into_iter().enumerate() {
+            let mut m = motor_do_curso();
+            m.play(1, parou);
+            let mut v = tudo(&mut m, h(9, 0), h(9, 10), curso(parou));
+            v.extend(m.amostra(&parado(parou, f(hs(9, 10, 5)))));
+            v.extend(tudo(&mut m, hs(9, 10, 10), h(10, 0), curso(parou)));
+            assert_eq!((janela(&v), manuais(&v)), (vec![abriu(2, h(9, 0))], vec![]), "{i}");
+            // o teto é o mesmo: 60 min depois da última interação
+            let v = tudo(&mut m, hs(10, 0, 5), h(10, 30), curso(parou));
+            assert_eq!((janela(&v), manuais(&v)), (vec![fechou(2, h(10, 0), MotivoFim::SemUso)], vec![(h(10, 0), MotivoFim::Inatividade)]), "{i}");
+        }
+        let mut m = motor_do_curso();
+        let mut v = tudo(&mut m, h(9, 0), h(9, 10), curso(parou));
+        v.extend(tudo(&mut m, hs(9, 10, 5), h(9, 14), |t| parado(parou, explorer(t))));
+        v.extend(tudo(&mut m, hs(9, 14, 5), h(9, 30), curso(parou)));
+        assert_eq!(janela(&v), vec![abriu(2, h(9, 0)), fechou(2, hs(9, 10, 5), MotivoFim::SaiuDaJanela)]);
+    }
+
+    /// O teto conta do último toque, também no controle, que pode ser desligado depois; e o relógio
+    /// que volta para trás não deixa a presença no futuro.
+    #[test]
+    fn o_teto_conta_do_controle_e_a_presenca_nunca_passa_da_amostra() {
+        let mut m = motor_do_curso();
+        let parou = h(9, 0);
+        tudo(&mut m, h(9, 0), h(9, 20), |t| Amostra { controle_ms: Some(0), ..curso(parou)(t) });
+        assert_eq!(seguidas(&mut m, hs(9, 20, 5), h(10, 20), curso(parou)), vec![], "o controle desligado às 9:20: conta até 10:20");
+        assert_eq!(seguidas(&mut m, hs(10, 20, 5), h(10, 30), curso(parou)), vec![fechou(2, h(10, 20), MotivoFim::SemUso)]);
+        let mut m = motor_do_curso();
+        tudo(&mut m, h(9, 0), h(9, 20), curso(parou));
+        let volta = h(9, 5);
+        assert_eq!(m.ultimo_uso_que_vale(&curso(parou)(volta), Some(volta - S5)), volta);
+    }
+
+    /// Com a janela do Chronn cobrindo o vídeo, ninguém está assistindo: vale a regra de sempre.
+    #[test]
+    fn o_video_coberto_pelo_chronn_nao_conta() {
+        let mut m = motor_do_curso();
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 5), curso(h(9, 5))), vec![abriu(2, h(9, 0))]);
+        m.play(1, hs(9, 5, 3));
+        let coberto = |t: Ms| {
+            let video = no_site(t, "msedge", "exemplo.com").foco.map(|f| Foco { coberta: true, ..f });
+            Amostra { foco_de_fora: video, ..parado(hs(9, 5, 5), chronn(t)) }
+        };
+        let v = tudo(&mut m, hs(9, 5, 5), h(9, 20), coberto);
+        assert_eq!((janela(&v), manuais(&v)), (vec![fechou(2, hs(9, 5, 5), MotivoFim::SaiuDaJanela)], vec![(hs(9, 5, 5), MotivoFim::Inatividade)]));
+    }
+
+    /// O ▶ dado no dock com o vídeo atrás: o foco fica no Chronn, e o vídeo segue valendo; a regra do
+    /// site também não fecha aos 2 min sem ninguém mexer no Chronn. Mexendo nele por mais de 2 min, a
+    /// regra fecha, sem jogar fora o que já foi assistido.
+    #[test]
+    fn com_o_foco_no_dock_o_video_atras_segue() {
+        let dock = |parou: Ms| {
+            move |t: Ms| Amostra { foco_de_fora: no_site(t, "msedge", "exemplo.com").foco, ..parado(parou, chronn(t)) }
+        };
+        let mut m = motor_do_curso();
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 5), curso(h(9, 5))), vec![abriu(2, h(9, 0))]);
+        m.play(1, hs(9, 5, 3));
+        let v = tudo(&mut m, hs(9, 5, 5), h(9, 50), dock(hs(9, 5, 5)));
+        assert_eq!((janela(&v), manuais(&v)), (vec![], vec![]));
+        // 40 min depois, mexe no Chronn por 3 min
+        let mexendo = |t: Ms| dock(t)(t);
+        let v = seguidas(&mut m, hs(9, 50, 5), h(9, 54), mexendo);
+        assert_eq!(v.len(), 1);
+        assert!(matches!(&v[0], Mudanca::Fechou { fim, motivo: MotivoFim::SaiuDaJanela, .. } if (h(9, 49)..=h(9, 51)).contains(fim)), "{v:?}");
+        // sem a janela do vídeo à vista atrás (minimizada, fechada), a regra de sempre
+        let mut m = motor_do_curso();
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 5), curso(h(9, 5))), vec![abriu(2, h(9, 0))]);
+        m.play(1, hs(9, 5, 3));
+        let v = tudo(&mut m, hs(9, 5, 5), h(9, 20), |t| parado(hs(9, 5, 5), chronn(t)));
+        assert_eq!(janela(&v), vec![fechou(2, hs(9, 5, 5), MotivoFim::SaiuDaJanela)]);
+        assert_eq!(manuais(&v), vec![(hs(9, 5, 5), MotivoFim::Inatividade)]);
+    }
+
+    /// O PC dormiu com o vídeo na tela: o tempo dormido não conta, nem se ele acorda sozinho.
+    #[test]
+    fn o_sono_com_o_video_na_tela_nao_conta() {
+        for acordou_sozinho in [true, false] {
+            let mut m = motor_do_curso();
+            m.play(1, h(9, 0));
+            assert_eq!(seguidas(&mut m, h(9, 0), h(9, 20), curso(h(9, 0))), vec![abriu(2, h(9, 0))]);
+            let volta = h(9, 50);
+            let mut v = if acordou_sozinho { tudo(&mut m, volta, h(9, 55), curso(h(9, 0))) } else { vec![] };
+            v.extend(tudo(&mut m, h(10, 0), h(10, 0) + S5, |t| curso(t)(t)));
+            assert_eq!(janela(&v), vec![fechou(2, h(9, 20), MotivoFim::SemUso), abriu(2, h(10, 0))], "sozinho: {acordou_sozinho}");
+            assert_eq!(manuais(&v), vec![(h(9, 20), MotivoFim::Inatividade)], "sozinho: {acordou_sozinho}");
+        }
+    }
+
+    /// Um vídeo que chega à frente sozinho, com ninguém mexendo há mais de 3 min, não conta.
+    #[test]
+    fn o_video_que_aparece_sozinho_nao_conta() {
+        let mut m = motor_do_curso();
+        let saiu = h(9, 0);
+        assert_eq!(seguidas(&mut m, h(9, 0), h(9, 5), |t| parado(saiu, explorer(t))), vec![]);
+        assert_eq!(seguidas(&mut m, hs(9, 5, 5), h(9, 20), curso(saiu)), vec![]);
+        // com a pessoa de volta, conta
+        assert_eq!(seguidas(&mut m, hs(9, 20, 5), h(9, 40), curso(hs(9, 20, 5))), vec![abriu(2, hs(9, 20, 5))]);
+    }
+
+    /// O relógio que volta para trás solta a presença do relógio adiantado.
+    #[test]
+    fn o_relogio_que_volta_solta_a_presenca() {
+        let mut m = motor_do_curso();
+        m.play(1, h(12, 0));
+        tudo(&mut m, h(12, 0), h(12, 10), curso(h(12, 0)));
+        m.relogio(h(9, 0));
+        assert_eq!((m.programas.presente, m.programas.interacao), (None, None));
+        m.play(1, h(9, 0));
+        // sem o vídeo à frente, a inatividade é contada do relógio certo
+        let v = tudo(&mut m, hs(9, 0, 5), h(9, 11), |t| parado(h(9, 0), explorer(t)));
+        assert_eq!(manuais(&v), vec![(h(9, 0), MotivoFim::Inatividade)]);
     }
 }

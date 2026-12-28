@@ -1,7 +1,8 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
-//! Sinais do Windows: ociosidade, janela em foco, janela sob o mouse e a conversa aberta no
-//! app do Claude. Privacidade: títulos só são devolvidos ao chamador; nunca são logados.
+//! Sinais do Windows: ociosidade, janela em foco, janela sob o mouse, a conversa aberta no app do
+//! Claude e o controle de videogame. Privacidade: títulos só são devolvidos ao chamador; nunca são logados.
 
+pub mod controle;
 pub mod conversa;
 #[cfg(test)]
 mod sonda;

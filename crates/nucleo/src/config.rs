@@ -16,6 +16,10 @@ pub struct Ignorado {
 pub const PERGUNTAR_PROGRAMA_OPCOES: [u32; 4] = [30, 60, 120, 0];
 pub const PERGUNTAR_PROGRAMA_PADRAO_S: u32 = 60;
 
+/// Os tetos do vídeo sem mouse (Ajustes → Programas e sites; spec 016, rodada 2), em minutos.
+pub const VIDEO_TETO_OPCOES_MIN: [u32; 3] = [30, 60, 120];
+pub const VIDEO_TETO_PADRAO_MIN: u32 = 60;
+
 /// Config gravada (JSON). Campos que nao existem mais (ex.: `teto_leitura_s`, sem uso desde que a
 /// leitura passou a seguir a conversa aberta) sao ignorados ao carregar e somem ao gravar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +175,17 @@ pub struct ConfigApp {
     /// Os programas que já perguntaram "Em qual timer contar?" (spec 016, 24/12): cada um pergunta
     /// uma vez só. O navegador conta como um programa (nenhum site entra aqui).
     pub programas_perguntados: Vec<String>,
+    /// "Sites e programas que contam mesmo sem mexer no mouse ou no teclado" (spec 016, rodada 2): os programas e os sites
+    /// em que ficar parado não conta como inatividade, até o `video_teto_min`.
+    pub programas_video: Vec<Ignorado>,
+    pub sites_video: Vec<Ignorado>,
+    /// "Sem mexer em nada, pausar depois de", em minutos: 30, 60 (o padrão) ou 120. Fora de
+    /// `VIDEO_TETO_OPCOES_MIN` vira 60.
+    pub video_teto_min: u32,
+    /// "Esconder o dock em tela cheia" (Ajustes → Dock, spec 016, rodada 2): ligado por padrão,
+    /// também na config de antes. O dock some no monitor do programa em tela cheia e volta quando ele
+    /// sai dela.
+    pub dock_some_tela_cheia: bool,
     /// "Religar os hooks sozinho" (Ajustes → Claude Code, spec 036), desligada por padrão; o
     /// "Religar sempre sozinho" do dock liga. Vale só nos lugares que a pessoa ligou.
     pub religar_hooks: bool,
@@ -271,6 +286,10 @@ impl Default for ConfigApp {
             programas_ignorados: vec![],
             programas_perguntados: vec![],
             sites_ignorados: vec![],
+            programas_video: vec![],
+            sites_video: vec![],
+            video_teto_min: VIDEO_TETO_PADRAO_MIN,
+            dock_some_tela_cheia: true,
             religar_hooks: false,
             hooks_windows_ligados: false,
             hooks_religados_em: None,
@@ -462,12 +481,18 @@ impl ConfigApp {
         }
         c.programas_ignorados = ignorados_normalizados(c.programas_ignorados, crate::sites::chave_de_programa);
         c.sites_ignorados = ignorados_normalizados(c.sites_ignorados, crate::sites::dominio_de);
+        c.programas_video = ignorados_normalizados(c.programas_video, crate::sites::chave_de_programa);
+        c.sites_video = ignorados_normalizados(c.sites_video, crate::sites::dominio_de);
+        // o teto do vídeo fora da lista (config estragada): 1 h (spec 016, rodada 2)
+        if !VIDEO_TETO_OPCOES_MIN.contains(&c.video_teto_min) {
+            c.video_teto_min = VIDEO_TETO_PADRAO_MIN;
+        }
         c.programas_perguntados = c.programas_perguntados.iter().filter_map(|p| crate::sites::chave_de_programa(p)).collect();
         Ok(c.normalizada())
     }
 }
 
-/// A lista "Nunca contar" com a chave normalizada, sem as inválidas e sem repetidas (vale a primeira).
+/// A lista "Nunca contar" (ou a do vídeo sem mouse) com a chave normalizada, sem as inválidas e sem repetidas (vale a primeira).
 fn ignorados_normalizados(lista: Vec<Ignorado>, chave: fn(&str) -> Option<String>) -> Vec<Ignorado> {
     let mut vistos = std::collections::BTreeSet::new();
     lista
@@ -499,6 +524,10 @@ pub struct ConfigMotor {
     pub sites_ignorados: Vec<String>,
     /// Os programas que já tiveram a pergunta (`ConfigApp::programas_perguntados`).
     pub programas_perguntados: Vec<String>,
+    /// O vídeo, o curso e o jogo sem mouse (spec 016, rodada 2): só as chaves, e o teto.
+    pub programas_video: Vec<String>,
+    pub sites_video: Vec<String>,
+    pub video_teto_ms: Ms,
 }
 
 impl ConfigMotor {
@@ -518,6 +547,9 @@ impl ConfigMotor {
             programas_ignorados: cfg.programas_ignorados.iter().map(|i| i.valor.clone()).collect(),
             sites_ignorados: cfg.sites_ignorados.iter().map(|i| i.valor.clone()).collect(),
             programas_perguntados: cfg.programas_perguntados.clone(),
+            programas_video: cfg.programas_video.iter().map(|i| i.valor.clone()).collect(),
+            sites_video: cfg.sites_video.iter().map(|i| i.valor.clone()).collect(),
+            video_teto_ms: cfg.video_teto_min as Ms * 60_000,
         }
     }
 }
@@ -870,10 +902,34 @@ mod testes {
         assert_eq!(c2, c);
     }
 
+    /// Spec 016, rodada 2: a config de antes abre com as listas vazias, 1 h e o dock que some na tela
+    /// cheia; a lista do vídeo é normalizada como a do "Nunca contar", e o teto só vale na lista.
+    #[test]
+    fn video_sem_mouse_e_dock_na_tela_cheia() {
+        let c = ConfigApp::de_json(r#"{"modo_dev":false}"#).unwrap();
+        assert!(c.programas_video.is_empty() && c.sites_video.is_empty());
+        assert_eq!((c.video_teto_min, c.dock_some_tela_cheia), (60, true));
+        for (lido, vale) in [(30, 30), (60, 60), (120, 120), (0, 60), (45, 60)] {
+            let c = ConfigApp::de_json(&format!(r#"{{"modo_dev":false,"video_teto_min":{lido}}}"#)).unwrap();
+            assert_eq!(c.video_teto_min, vale);
+        }
+        let j = r#"{"modo_dev":false,"dock_some_tela_cheia":false,
+            "programas_video":[{"valor":"C:\\x\\VLC.exe","nome":"VLC"},{"valor":"vlc","nome":"de novo"}],
+            "sites_video":[{"valor":"https://www.exemplo.com/curso","nome":"Curso"},{"valor":"buscar algo","nome":"ruim"}]}"#;
+        let c = ConfigApp::de_json(j).unwrap();
+        assert_eq!(c.programas_video, vec![Ignorado { valor: "vlc".into(), nome: "VLC".into() }]);
+        assert_eq!(c.sites_video, vec![Ignorado { valor: "exemplo.com".into(), nome: "Curso".into() }]);
+        assert!(!c.dock_some_tela_cheia);
+        assert_eq!(ConfigApp::de_json(&serde_json::to_string(&c).unwrap()).unwrap(), c);
+    }
+
     #[test]
     fn config_motor_leva_os_ignorados_e_o_tempo() {
         let c = ConfigApp {
             perguntar_programa_s: 120,
+            programas_video: vec![Ignorado { valor: "vlc".into(), nome: "VLC".into() }],
+            sites_video: vec![Ignorado { valor: "exemplo.com".into(), nome: "exemplo.com".into() }],
+            video_teto_min: 30,
             programas_ignorados: vec![Ignorado { valor: "explorer".into(), nome: "Explorer".into() }],
             sites_ignorados: vec![Ignorado { valor: "youtube.com".into(), nome: "YouTube".into() }],
             ..ConfigApp::default()
@@ -881,6 +937,7 @@ mod testes {
         let m = ConfigMotor::de(&c, 0);
         assert_eq!(m.perguntar_programa_ms, 120_000);
         assert_eq!((m.programas_ignorados, m.sites_ignorados), (vec!["explorer".to_string()], vec!["youtube.com".to_string()]));
+        assert_eq!((m.programas_video, m.sites_video, m.video_teto_ms), (vec!["vlc".to_string()], vec!["exemplo.com".to_string()], 30 * 60_000));
         assert_eq!(ConfigMotor::de(&ConfigApp::default(), 0).perguntar_programa_ms, 60_000);
         assert_eq!(ConfigMotor::de(&ConfigApp { perguntar_programa_s: 0, ..ConfigApp::default() }, 0).perguntar_programa_ms, 0);
     }

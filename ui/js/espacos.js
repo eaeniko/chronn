@@ -5,7 +5,7 @@
 // pré-escolhido nele. Sem DOM: testado com node --test.
 import { porUso } from './ordem-uso.js';
 import { esc, cor, varsDaCor, esperaAppAtual, grupoNaLista, chaveGrupo, semTimerNenhum } from './componentes.js';
-import { curto, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce, esperaDoDock } from './formato.js';
+import { curto, msDeHoje, totalDeTimers, totalDoDia, totalDoGrupo, escondidosDoDia, etiquetaComposta, esperaVoce, esperaDoDock } from './formato.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
@@ -50,6 +50,62 @@ export const gruposDaAba = (snap, aba) => (aba === null ? snap.grupos : snap.gru
 /** Os timers da aba. */
 export const timersDaAba = (snap, aba) => gruposDaAba(snap, aba).flatMap((g) => g.timers);
 
+// ---- o espaço fora do total (spec 016, US 016.5) ----
+
+/**
+ * Os ids dos espaços sem o "Soma no total", os arquivados também. Sem nenhum espaço à vista que some
+ * (o que somava foi arquivado), todos somam: o total nunca fica preso em zero.
+ */
+export function espacosDeFora(snap) {
+  if (!espacosAtivos(snap).some((e) => !e.fora_do_total)) return new Set();
+  return new Set(snap.espacos.filter((e) => e.fora_do_total).map((e) => e.id));
+}
+
+/** Os timers que somam no total da aba: num espaço, os dele; em "Todos" (nulo), sem os espaços de fora. */
+export function timersDoTotal(snap, aba) {
+  if (aba !== null) return timersDaAba(snap, aba);
+  const fora = espacosDeFora(snap);
+  return snap.grupos.filter((g) => !fora.has(espacoDoGrupo(g))).flatMap((g) => g.timers);
+}
+
+/**
+ * O que ficou fora do total de "Todos": { texto, dica, minimo }. O texto, com o sinal de mais: "+ 1h 20min em
+ * Lazer" ou, com tempo em mais de um espaço, "+ 2h 00min fora do total". Conta os arquivados de hoje
+ * deles, como o total; a dica diz quanto é deles (a aba do espaço não os soma). O `minimo` são as
+ * letras do texto que o topo nunca corta (o tempo e o começo do nome). Vazio num espaço escolhido e com
+ * menos de 1 min.
+ */
+export function maisForaDoTotal(snap, aba, agora) {
+  const nada = { texto: '', dica: '', minimo: 0 };
+  if (aba !== null) return nada;
+  const ids = espacosDeFora(snap);
+  const arquivadosDe = (dentro) => escondidosDoDia(snap).filter((t) => dentro(espacoDoGrupo(t)));
+  const de = (dentro) => {
+    const timers = snap.grupos.filter((g) => dentro(espacoDoGrupo(g))).flatMap((g) => g.timers);
+    return totalDoDia(timers, agora, undefined, arquivadosDe(dentro)).ms;
+  };
+  const com = [...ids].filter((id) => de((x) => x === id) >= 60_000);
+  if (!com.length) return nada;
+  const dentro = (x) => com.includes(x);
+  const tempo = curto(de(dentro));
+  const texto = com.length === 1 ? TEXTOS.maisNoEspaco(tempo, espacoPorId(snap, com[0]).nome) : TEXTOS.maisForaDoTotal(tempo);
+  const arquivados = arquivadosDe(dentro).reduce((s, t) => s + msDeHoje(t, agora), 0);
+  return { texto, dica: arquivados >= 60_000 ? `${texto} (${TEXTOS.incluiArquivados(curto(arquivados))})` : texto, minimo: Math.min(texto.length, tempo.length + 10) };
+}
+
+
+/**
+ * O que gravar ao mudar a caixa "Soma no total" do espaço `id`: `[{ espaco, fora_do_total }]`. Com
+ * todos de fora (e por isso todos somando, com as caixas marcadas), desmarcar um deixa os outros
+ * somando de verdade.
+ */
+export function mudarSomaNoTotal(snap, id, soma) {
+  const e = espacoPorId(snap, id);
+  if (!e) return [];
+  const outros = soma || espacosDeFora(snap).size ? [] : espacosAtivos(snap).filter((x) => x.id !== id && x.fora_do_total);
+  return [...outros.map((x) => ({ espaco: x, fora_do_total: false })), { espaco: e, fora_do_total: !soma }];
+}
+
 /**
  * As abas "Todos · <espaço> · …" (vazio sem abas), da janela principal e do dock expandido numa
  * função só (spec 025, a sobra M5 da spec 038), no padrão de abas da WAI-ARIA: só a escolhida entra
@@ -65,12 +121,14 @@ export const timersDaAba = (snap, aba) => gruposDaAba(snap, aba).flatMap((g) => 
  * - `total` (`{ agora }`, a janela): depois do nome de cada espaço, o total do dia dele (o
  *   `totalDoEspaco`, o mesmo número grande do topo com esse espaço escolhido), que anda pelo
  *   `data-total-aba`; a dica do total fica na aba. "Todos" não tem número.
+ * O quadradinho do espaço fora do total é vazado (spec 016, US 016.5).
  */
 export function htmlAbas(snap, aba, { classe = 'abas', idDaAba = null, painel = null, numero = null, total = null } = {}) {
   if (!comAbas(snap)) return '';
+  const fora = espacosDeFora(snap);
   const botao = (id, nome, c = null) => {
     const on = id === aba;
-    const ponto = c ? `<i style="--e:${cor(c)}" aria-hidden="true"></i>` : '';
+    const ponto = c ? `<i${fora.has(id) ? ' class="fora"' : ''} style="--e:${cor(c)}" aria-hidden="true"></i>` : '';
     const num = numero ? numeroDaAba(snap, aba, id, numero.agora, numero.comSituacao ?? true) : null;
     // em "Todos", o número é o dos arquivados, e a dica diz isso (o total que roda é maior)
     const texto = num ? TEXTOS.numeroDaAba(nome, num.rodando, num.esperando) : '';
@@ -83,7 +141,8 @@ export function htmlAbas(snap, aba, { classe = 'abas', idDaAba = null, painel = 
       on && painel ? `aria-controls="${painel}"` : '',
       `tabindex="${on ? 0 : -1}"`,
       num ? `aria-label="${dicaNum}"` : '',
-      tot ? `title="${esc(tot.dica)}"` : '',
+      // sem o total (o dock), a dica do espaço de fora diz o que é o quadradinho vazado
+      tot ? `title="${esc(tot.dica)}"` : fora.has(id) ? `title="${esc(TEXTOS.soOEspacoDeFora(nome))}"` : '',
     ];
     const depois = num
       ? `<span class="ab-n${num.esperando ? ' vez' : ''}" title="${dicaNum}" aria-hidden="true">${num.n}</span>`
@@ -175,13 +234,14 @@ export function textoSemTimers(snap, aba) {
  * O total do dia de uma aba, de uma fonte só para o desenho, a dica e o relógio de 1 s: o número
  * que vale sozinho pela escolha dos Ajustes (spec 003; em "Todos", com os arquivados de hoje, spec
  * 004), o mesmo do número grande do topo com essa aba escolhida, e a dica do `dicaDoTotalDaAba`,
- * que numa aba de espaço começa por "Só Trabalho". `{ texto, dica }`. É o total de cada espaço nas
+ * que numa aba de espaço começa por "Só Trabalho" (ou "Só Lazer (fora do total)"). `{ texto, dica }`. É o total de cada espaço nas
  * abas da janela (spec 025) e o do dock.
  */
 export function totalDoEspaco(snap, aba, agora) {
   const dica = dicaDoTotalDaAba(snap, aba, agora);
   const nome = nomeDaAba(snap, aba);
-  return { texto: curto(partesDoTotalDaAba(snap, aba, agora).ms), dica: nome ? `${TEXTOS.soOEspaco(nome)}\n${dica}` : dica };
+  const so = espacosDeFora(snap).has(aba) ? TEXTOS.soOEspacoDeFora : TEXTOS.soOEspaco;
+  return { texto: curto(partesDoTotalDaAba(snap, aba, agora).ms), dica: nome ? `${so(nome)}\n${dica}` : dica };
 }
 
 /** O total do dia do dock (US 038.2): o da aba do dock. */
@@ -374,22 +434,33 @@ export const totalDaAba = (snap, aba, agora) => totalDeTimers(timersDaAba(snap, 
 
 /**
  * O total do dia da aba pela escolha dos Ajustes (spec 003: a soma, o real ou os dois), para o
- * topo: o texto inteiro e as duas partes (o número grande e, pequeno, o real ou o rótulo).
+ * topo: o texto inteiro e as duas partes (o número grande e, pequeno, o real ou o rótulo). Em
+ * "Todos", sem os espaços de fora (US 016.5): o tempo deles vai no fim do `texto` e no `fora`.
  */
-export const partesDoTotalDaAba = (snap, aba, agora) => totalDoDia(timersDaAba(snap, aba), agora, undefined, escondidosDaAba(snap, aba));
+export function partesDoTotalDaAba(snap, aba, agora) {
+  const partes = totalDoDia(timersDoTotal(snap, aba), agora, undefined, escondidosDaAba(snap, aba));
+  const fora = maisForaDoTotal(snap, aba, agora);
+  return { ...partes, texto: fora.texto ? `${partes.texto} · ${fora.texto}` : partes.texto, fora };
+}
 
-/** Spec 004: o tempo dos arquivados entra só no total geral ("Todos", ou sem abas). */
-const escondidosDaAba = (snap, aba) => (aba === null || !comAbas(snap) ? escondidosDoDia(snap) : []);
+/** Spec 004: o tempo dos arquivados entra só no total geral ("Todos", ou sem abas), menos o dos espaços de fora. */
+function escondidosDaAba(snap, aba) {
+  if (aba !== null && comAbas(snap)) return [];
+  const fora = espacosDeFora(snap);
+  return escondidosDoDia(snap).filter((t) => !fora.has(espacoDoGrupo(t)));
+}
 
 /**
  * A dica do total do dia da aba: de onde vem o número (a da rodada 12), a soma e o real (spec 003)
  * e, com abas, o total geral e o de cada espaço ("Total geral 5h 10min · Trabalho 3h · Pessoal
- * 2h 10min"), no número que vale sozinho pela escolha (a soma, ou o real no "Tempo real").
+ * 2h 10min"), no número que vale sozinho pela escolha (a soma, ou o real no "Tempo real"). Em
+ * "Todos", o que ficou fora do total, numa linha dele (US 016.5; no dock, só aqui).
  */
 export function dicaDoTotalDaAba(snap, aba, agora) {
-  const base = totalDoDia(timersDaAba(snap, aba), agora, undefined, escondidosDaAba(snap, aba)).dica;
+  const { dica, fora } = partesDoTotalDaAba(snap, aba, agora);
+  const base = fora.dica ? `${dica}\n${fora.dica}` : dica;
   if (!comAbas(snap)) return base;
-  const ms = (a) => totalDoDia(timersDaAba(snap, a), agora, undefined, escondidosDaAba(snap, a)).ms;
+  const ms = (a) => totalDoDia(timersDoTotal(snap, a), agora, undefined, escondidosDaAba(snap, a)).ms;
   const partes = [`${TEXTOS.totalGeral} ${curto(ms(null))}`].concat(espacosAtivos(snap).map((e) => `${e.nome} ${curto(ms(e.id))}`));
   return `${base}\n${partes.join(' · ')}`;
 }
