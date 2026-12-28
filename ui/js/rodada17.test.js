@@ -53,7 +53,7 @@ test('rodada 17: o tour essencial tem 5 passos e é o padrão; o completo segue 
 
 test('rodada 17: o menu do ? mostra o nome da tela atual', async () => {
   const { itensDoMenuAjuda, htmlDoMenuAjuda } = await import('./tour.js');
-  assert.deepEqual(itensDoMenuAjuda('painel').map((i) => i.rotulo), ['Como começar', 'Esta tela: Painel', 'Tour completo']);
+  assert.deepEqual(itensDoMenuAjuda('painel').map((i) => i.rotulo), ['Como começar', 'Esta tela: Painel', 'Tour completo', 'Ver com dados de exemplo']);
   assert.equal(itensDoMenuAjuda('foco')[1].rotulo, 'Esta tela: Foco');
   assert.equal(itensDoMenuAjuda('cartoes')[1].rotulo, 'Esta tela: Cartões');
   assert.equal(itensDoMenuAjuda('linha')[1].rotulo, 'Esta tela: Linha do tempo');

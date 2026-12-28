@@ -28,6 +28,8 @@ pub struct UsoDto {
     pub dias: usize,
     pub primeiro_dia: Option<String>,
     pub ultimo_dia: Option<String>,
+    /// O tempo de antes trazido para eles (spec 026): estimado, fora do `total_ms`.
+    pub estimado_ms: Ms,
     /// Algo rodando neles agora.
     pub rodando: bool,
     /// O destino sugerido para as conversas e as regras: o timer à vista do mesmo grupo com a
@@ -99,6 +101,7 @@ impl Nucleo {
             g.total_ms += t.total_ms;
             g.dias.extend(t.dias.iter().copied());
         }
+        let estimado_ms = self.banco.trazidos().map_err(texto)?.iter().filter(|t| ids.contains(&t.timer_id)).map(|t| t.ms).sum();
         let dele = |t: Option<i64>| t.is_some_and(|t| ids.contains(&t));
         let regras: Vec<String> =
             self.banco.regras_pasta().map_err(texto)?.into_iter().filter(|r| ids.contains(&r.timer_id)).map(|r| r.pasta).collect();
@@ -126,6 +129,7 @@ impl Nucleo {
             conversas: self.motor.sessoes.values().filter(|s| dele(s.timer_id)).count(),
             regras,
             total_ms: g.total_ms,
+            estimado_ms,
             dias: g.dias.len(),
             primeiro_dia: g.dias.first().map(|d| d.format("%Y-%m-%d").to_string()),
             ultimo_dia: g.dias.last().map(|d| d.format("%Y-%m-%d").to_string()),
@@ -340,7 +344,7 @@ impl Nucleo {
         // as horas que ainda esperam para ser gravadas contam no "tem horas" (A21)
         self.repetir_pendentes()?;
         let uso = self.uso(ids, None, agora)?;
-        let com_horas = uso.total_ms > 0 || uso.rodando;
+        let com_horas = uso.total_ms > 0 || uso.estimado_ms > 0 || uso.rodando;
         if com_horas {
             if !nome.is_some_and(|n| nome_confere(n, nome_certo)) {
                 return Err(ta(if nome.is_some() { "erro.nome_nao_confere" } else { "erro.tem_horas" }).into());
@@ -628,6 +632,21 @@ mod testes {
         let s = n.snapshot(h(10, 4)).unwrap();
         assert_eq!(s.grupos.iter().flat_map(|g| &g.timers).map(|t| t.id).collect::<Vec<_>>(), vec![vazio, fica]);
         assert!(s.escondidos_hoje.is_empty());
+    }
+
+    /// Spec 026: o timer que só tem o tempo de antes (estimado) também pede o nome e o backup.
+    #[test]
+    fn apagar_o_que_so_tem_tempo_de_antes_pede_o_nome() {
+        let d = tempfile::tempdir().unwrap();
+        let mut n = nucleo(h(8, 0));
+        let loja = n.banco.criar_timer(None, "Loja", "#fff").unwrap();
+        assert_eq!(n.uso_do_timer(loja, h(10, 0)).unwrap().estimado_ms, 0);
+        n.banco.trazer(&[(loja, vec![(h(6, 0), h(7, 0)), (h(7, 30), h(7, 40))])].into(), h(8, 0)).unwrap();
+        let uso = n.uso_do_timer(loja, h(10, 0)).unwrap();
+        assert_eq!((uso.total_ms, uso.estimado_ms), (0, 70 * 60_000), "o estimado fica à parte");
+        assert_eq!(n.apagar_timer(loja, None, d.path(), local(), h(10, 2)).unwrap_err(), ta("erro.tem_horas"));
+        assert!(n.apagar_timer(loja, Some("loja"), d.path(), local(), h(10, 3)).unwrap().is_none());
+        assert_eq!(nucleo::dados::listar(d.path()).len(), 1);
     }
 
     #[test]

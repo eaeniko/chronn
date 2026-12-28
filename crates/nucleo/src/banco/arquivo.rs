@@ -15,9 +15,10 @@ use crate::tempo::{dia_de, inicio_do_dia, proximo_corte, Ms};
 
 /// As tabelas que o apagar guarda e o "Desfazer" põe de volta, na ordem de pôr de volta (o grupo
 /// e o timer antes do que aponta para eles), com a coluna que liga a linha ao timer (ou ao grupo).
-const TABELAS_DO_TIMER: [(&str, &str); 7] = [
+const TABELAS_DO_TIMER: [(&str, &str); 8] = [
     ("timers", "id"),
     ("trechos", "timer_id"),
+    ("trechos_estimados", "timer_id"),
     ("ajustes", "timer_id"),
     ("regras_pasta", "timer_id"),
     ("regras_janela", "timer_id"),

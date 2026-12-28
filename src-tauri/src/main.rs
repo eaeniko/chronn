@@ -20,10 +20,12 @@ mod contagem;
 mod erro_ao_abrir;
 mod escolher_pasta;
 mod estado_app;
+mod exemplo_app;
 mod icone_janela;
 mod janelas;
 mod laco;
 mod lugar_dock;
+mod passado_app;
 mod perfil;
 mod programas;
 mod religar_app;
@@ -41,10 +43,10 @@ pub const APP_NOME: &str = nucleo::APP_NOME;
 
 /// Posto em toda página antes de qualquer script dela: os textos das páginas usam o mesmo nome
 /// (`ui/js/nome.js`).
-fn script_do_nome() -> String {
+fn script_do_nome(do_exemplo: &str) -> String {
     // o perfil de teste (rodada 17): o dock ganha a marca "teste" e a Ajuda o "Apagar o perfil…"
     format!(
-        "globalThis.NOME_APP = {}; globalThis.PERFIL_TESTE = {};",
+        "globalThis.NOME_APP = {}; globalThis.PERFIL_TESTE = {}; {do_exemplo}",
         serde_json::to_string(APP_NOME).expect("texto"),
         perfil::e_teste()
     )
@@ -75,7 +77,7 @@ fn iniciar_nucleo(app: &tauri::App) -> Result<(), ErroDosDados> {
         .map_err(|e| ErroDosDados { motivo: erro_ao_abrir::motivo_de_io(&e), erro: format!("não consegui criar {}: {e}", base.display()) })?;
     // a cópia do hook que os comandos do settings.json chamam; em uso, fica para a próxima. No
     // perfil de teste, não: o Claude Code dele é simulado (rodada 17)
-    if !perfil::e_teste() {
+    if !perfil::isolado() {
         if let Err(e) = comandos::copiar_hook() {
             log_debug!("worktimer: {e}");
         }
@@ -116,6 +118,11 @@ fn partida(
 /// O corpo do setup: os dados, a bandeja, o dock, a principal na partida, o laço e a busca de
 /// atualização. O erro volta para a `partida`.
 fn preparar(app: &tauri::App) -> Result<(), ErroAoAbrir> {
+    // o "Ver como fica" (spec 026): só a janela, com um dia inventado
+    if perfil::e_exemplo() {
+        nucleo::idioma::definir_sistema(idioma_do_windows());
+        return exemplo_app::preparar(app);
+    }
     // os dados que não abrem (o banco preso, estragado, o disco cheio): a caixa com Sim e Não
     iniciar_nucleo(app).map_err(ErroAoAbrir::Dados)?;
     // a bandeja que não nasce: a caixa só com OK
@@ -172,6 +179,14 @@ fn eventos_da_principal(janela: &Window, evento: &WindowEvent) {
     // e o ocupado não prendem a vez das dicas (re-revisão da rodada 16)
     if let WindowEvent::Destroyed = evento {
         comandos::liberar_dicas_da_janela(app, janelas::PRINCIPAL);
+    }
+    // a janela de exemplo (spec 026) não tem para onde ir: fechada por qualquer caminho, o processo
+    // acaba (e a pasta dele some); minimizada, fica na barra de tarefas
+    if perfil::e_exemplo() && !matches!(evento, WindowEvent::ScaleFactorChanged { .. }) {
+        if matches!(evento, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+            app.exit(0);
+        }
+        return;
     }
     match evento {
         // a página grava o pendente e fecha (ou pergunta); "bandeja" destrói a janela e o
@@ -239,14 +254,21 @@ fn main() {
     let mut contexto = tauri::generate_context!();
     let id = perfil::identificador(&contexto.config().identifier, perfil);
     contexto.config_mut().identifier = id;
+    // a janela de exemplo (spec 026) vem sem o dock e sem o aviso dele, e com o relógio dela
+    let mut do_exemplo = String::new();
+    if perfil::e_exemplo() {
+        contexto.config_mut().app.windows.retain(|w| w.label == janelas::PRINCIPAL);
+        do_exemplo = exemplo_app::acertar_o_relogio();
+    }
     // um pânico na partida (o Tauri cria as janelas e roda o setup dentro do `.run()`): o log, a
     // caixa só com OK e a saída com 1 (spec 008); o gancho de antes volta no fim do setup
     erro_ao_abrir::vigiar_partida();
     tauri::Builder::default()
         .manage::<comandos::EstadoDicas>(Mutex::new(nucleo::dicas::Dicas::default()))
+        .manage::<passado_app::EstadoPassado>(Mutex::new(passado_app::Lido::default()))
         .manage::<atualizar::EstadoAtualizacao>(Mutex::new(atualizar::Atualizacao::default()))
         // o nome de exibição chega às páginas (principal e dock) antes dos scripts delas
-        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("nome-app").js_init_script(script_do_nome()).build())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("nome-app").js_init_script(script_do_nome(&do_exemplo)).build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // o app saindo pela caixa de erro (spec 008): a principal não nasce sem os dados
             if erro_ao_abrir::saindo() {
@@ -369,7 +391,15 @@ fn main() {
             comandos::inicio_windows,
             comandos::conexao_claude,
             comandos::projetos_recentes,
+            passado_app::passado_ler,
+            passado_app::passado_conta,
+            passado_app::passado_trazer,
+            passado_app::passado_trazidos,
+            passado_app::passado_desfazer,
+            passado_app::passado_parar,
             comandos::abrir_link,
+            exemplo_app::exemplo_abrir,
+            exemplo_app::exemplo_fechar,
             comandos::apagar_perfil_teste,
             comandos::dicas_pagina_comecou,
             comandos::principal_ocupada,
@@ -390,6 +420,9 @@ fn main() {
         // sem pânico (spec 008): o log, a caixa só com OK e a saída com 1
         .unwrap_or_else(|e| erro_ao_abrir::nao_abriu(ErroAoAbrir::Outro(e.to_string())))
         .run(|_app, evento| {
+            if let RunEvent::Exit = evento {
+                exemplo_app::apagar_ao_sair();
+            }
             // sem janela aberta (a principal foi para a bandeja) o app continua: só sai pelo
             // "Sair" (bandeja ou diálogo), que pede a saída com código
             if let RunEvent::ExitRequested { code: None, api, .. } = evento {
@@ -427,24 +460,24 @@ mod testes {
 
     /// 0.4.1 (teste do atualizador; antes, rodada 23: 0.3.1 → 0.4.0): a versão 0.4.1 no `tauri.conf.json` e nos
     /// `Cargo.toml`, e o instalador que o `build.ps1` copia com o nome de exibição:
-    /// `Chronn_0.7.5_x64-setup.exe`.
+    /// `Chronn_0.7.6_x64-setup.exe`.
     #[test]
     fn versao_0_4_1_e_o_nome_do_instalador() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.5");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.6");
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["version"], "0.7.5");
+        assert_eq!(conf["version"], "0.7.6");
         for toml in [
             include_str!("../../crates/fila/Cargo.toml"),
             include_str!("../../crates/hook/Cargo.toml"),
             include_str!("../../crates/nucleo/Cargo.toml"),
             include_str!("../../crates/sinais/Cargo.toml"),
         ] {
-            assert!(toml.replace("\r\n", "\n").contains("\nversion = \"0.7.5\"\n"), "{toml}");
+            assert!(toml.replace("\r\n", "\n").contains("\nversion = \"0.7.6\"\n"), "{toml}");
         }
         // o Cargo.lock acompanha os pacotes do workspace
         let lock = include_str!("../../Cargo.lock").replace("\r\n", "\n");
         for nome in ["fila", "nucleo", "sinais", "work-timer", "work-timer-hook"] {
-            assert!(lock.contains(&format!("name = \"{nome}\"\nversion = \"0.7.5\"\n")), "{nome} no Cargo.lock");
+            assert!(lock.contains(&format!("name = \"{nome}\"\nversion = \"0.7.6\"\n")), "{nome} no Cargo.lock");
         }
         // o build.ps1 pega o instalador da versão do tauri.conf.json (revisão da rodada 25) e faz a
         // cópia com o nome de exibição
@@ -453,7 +486,7 @@ mod testes {
         assert!(ps1.contains(r#"(Join-Path $pasta "Work Timer_${versao}_x64-setup.exe")"#));
         assert!(ps1.contains(r#"$copia = Join-Path $pasta "${nome}_${versao}_x64-setup.exe""#));
         let versao = conf["version"].as_str().unwrap();
-        assert_eq!(format!("{APP_NOME}_{versao}_x64-setup.exe"), "Chronn_0.7.5_x64-setup.exe");
+        assert_eq!(format!("{APP_NOME}_{versao}_x64-setup.exe"), "Chronn_0.7.6_x64-setup.exe");
         // as variáveis da chave saem do ambiente no fim, com ou sem erro
         assert!(ps1.contains("Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD"));
     }

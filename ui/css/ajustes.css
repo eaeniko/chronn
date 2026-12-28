@@ -149,6 +149,10 @@ code.aj-bloco { display: block; padding: var(--e-2); }
 .aj-lista .aj-n.mono { font-size: var(--f-14); font-weight: 400; color: var(--tx2); }
 .aj-lista small { color: var(--mu); font-size: var(--f-12); white-space: nowrap; margin-right: auto; }
 .aj-lista .bt { flex-shrink: 0; }
+/* spec 026: o tempo de antes trazido; os timers podem ser muitos, então a linha quebra */
+[data-bloco="passado"] { display: flex; flex-direction: column; gap: var(--e-2); }
+[data-bloco="passado"]:empty { display: none; }
+.aj-trazidos small { white-space: normal; min-width: 0; }
 .aj-lista .aj-vazio { color: var(--mu); font-size: var(--f-14); border-style: dashed; background: none; }
 
 /* rodada 28: "Claude Code no WSL" e "Contas do Claude", embaixo do cartão do Claude Code */

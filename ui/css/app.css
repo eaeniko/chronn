@@ -703,6 +703,17 @@ body:has(> .dlg-fundo) :is(.kl.on .pt, .kc.on, .fi.run i, .kc.on .h i, .fm .why 
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
+/* spec 026: a tarja fixa da janela de exemplo, no fim da janela, na cor do perfil de teste */
+.tarja-exemplo {
+  flex-shrink: 0; display: flex; align-items: center; gap: var(--e-2);
+  padding: var(--e-2) var(--e-4); background: var(--teste); color: var(--teste-tx); font-size: var(--f-14);
+}
+.tarja-exemplo .bt {
+  margin-left: auto; padding: var(--e-1) var(--e-3); border-radius: var(--r-md); font-weight: 600; white-space: nowrap;
+  background: var(--teste-tx); color: var(--teste);
+}
+.app:has(> .tarja-exemplo) ~ .aviso { bottom: 60px; }
+
 /* aviso de erro */
 .aviso {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: 70vw;

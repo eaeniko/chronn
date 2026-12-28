@@ -1,19 +1,24 @@
 // Chronn — © 2026 Nikolai Cinotti (@eaeniko). Veja LICENSE.
-// Primeiro uso (quando não há nenhum timer): seis passos em diálogos, numerados no título
-// ("1 de 6 · Boas-vindas"; rodada 18).
-// 1 boas-vindas (o que o app é e o que ele não faz) · 2 grupo e timers · 3 conectar apps (o
+// Primeiro uso (quando não há nenhum timer): sete passos em diálogos, numerados no título
+// ("1 de 7 · Boas-vindas"; rodada 18).
+// 1 boas-vindas (o que o app é e o que ele não faz) · 2 grupo e timers (um modelo, spec 026) · 3 conectar apps (o
 // cartão do Claude Code) · 4 pastas dos projetos (os projetos recentes deste PC; só com timers) ·
-// 5 iniciar com o Windows · 6 pronto, com o resumo. Esc fecha o assistente a qualquer momento.
+// 5 o que já passou (spec 026; com um app conectado e timers) · 6 iniciar com o Windows · 7 pronto, com
+// o resumo. Esc fecha o assistente a qualquer momento.
 import { chamar, iniciarComWindows } from './api.js';
-import { esc, comOAtual } from './componentes.js';
-import { abrirDialogo, PALETA, avisoPastaMae } from './editar.js';
-import { linhas, faltamCriar } from './formato.js';
+import { esc, opcoesDosTimers } from './componentes.js';
+import { abrirDialogo, avisoPastaMae, textoDoErro } from './editar.js';
+import { linhas, curto } from './formato.js';
+import { corpoDaEscolha, corpoDoModelo, htmlDoBloco, vaiCriar, lerBlocos, conferirBlocos, criarBlocos, atividadeDoTimer } from './modelos-de-comeco.js';
+import { abrirPassado } from './passado.js';
 import { corpoPrevia, corpoInstalado, lerPrevia, gravarPastas, htmlConexaoClaude } from './ajustes.js';
-import { NOME_APP, PERFIL_TESTE } from './nome.js';
+import { icone } from './icones.js';
+import { abrirExemplo } from './exemplo.js';
+import { NOME_APP, PERFIL_EXEMPLO, PERFIL_TESTE } from './nome.js';
 import { TEXTOS, aoTrocarIdioma } from './textos.js';
 
 /** Os passos do assistente, na ordem (o das pastas só com timers criados). */
-export const PASSOS_DO_PRIMEIRO_USO = ['boas-vindas', 'timers', 'claude', 'pastas', 'windows', 'pronto'];
+export const PASSOS_DO_PRIMEIRO_USO = ['boas-vindas', 'timers', 'claude', 'pastas', 'passado', 'windows', 'pronto'];
 
 /** O nome de cada passo, no título (no idioma de agora). */
 export const NOMES_DOS_PASSOS = Object.fromEntries(
@@ -24,7 +29,7 @@ for (const id of PASSOS_DO_PRIMEIRO_USO) Object.defineProperty(NOMES_DOS_PASSOS,
 const TOTAL = PASSOS_DO_PRIMEIRO_USO.length;
 const numero = (id) => PASSOS_DO_PRIMEIRO_USO.indexOf(id) + 1;
 
-/** O título do passo, com o número: "1 de 6 · Boas-vindas". */
+/** O título do passo, com o número: "1 de 7 · Boas-vindas". */
 export const tituloDoPasso = (id) => TEXTOS.puTitulo(numero(id), TOTAL, NOMES_DOS_PASSOS[id]);
 
 /** O que o assistente ligou (para o resumo do "Pronto"). */
@@ -32,6 +37,9 @@ let feito = { timers: 0, claude: false, pastas: 0 };
 
 /** O passo "Pastas dos projetos" aparece? Com algum timer criado (com ou sem app conectado). */
 export const temPassoDasPastas = ({ timers }) => (timers?.length ?? 0) > 0;
+
+/** O passo "O que já passou" (spec 026) aparece? Com o app conectado (o histórico é dele) e timers. */
+export const temPassoDoPassado = ({ claude, timers }) => Boolean(claude) && (timers ?? 0) > 0;
 
 /** O resumo do "Pronto": "2 timers · Claude Code conectado · 1 pasta". */
 export function resumoDoPronto({ timers = 0, claude = false, pastas = 0 } = {}) {
@@ -42,7 +50,6 @@ export function resumoDoPronto({ timers = 0, claude = false, pastas = 0 } = {}) 
 // `export let` refeito a cada troca de idioma (rodada 23).
 /** As boas-vindas: o que o app é e o que ele não faz (rodada 18). */
 export let TEXTO_BOAS_VINDAS;
-export let TEXTO_LOCAL;
 /** O que é grupo e o que é timer. */
 export let TEXTO_GRUPO;
 /** O passo "Conectar apps". */
@@ -55,7 +62,6 @@ export let TEXTO_NAO_ACHOU;
 export let AVISO_PERFIL_TESTE;
 function textosDoModulo() {
   TEXTO_BOAS_VINDAS = TEXTOS.puBoasVindas(NOME_APP);
-  TEXTO_LOCAL = TEXTOS.puLocal(NOME_APP);
   TEXTO_GRUPO = TEXTOS.puGrupo;
   TEXTO_CONECTAR = TEXTOS.puConectar(NOME_APP);
   TEXTO_PASTAS = TEXTOS.puPastas;
@@ -88,8 +94,7 @@ export function linhaDoRecente(linha, i, timers, agora = Date.now()) {
   if (linha.conf?.pasta_mae && timer) avisos.push(avisoPastaMae(esc(timer.nome)));
   if (linha.conf?.outro_timer_nome && timer) avisos.push(TEXTOS.puRegraDeOutro(esc(linha.conf.outro_timer_nome), esc(timer.nome)));
   // o timer escolhido sempre marcado, mesmo fora da lista (revisão da rodada 21)
-  const lista = ['<option value="">—</option>'].concat(timers.map((t) => `<option value="${t.id}">${esc(t.nome)}</option>`)).join('');
-  const opcoes = linha.timer_id ? comOAtual(lista, linha.timer_id, TEXTOS.novoTimer) : lista.replace('<option value="">', '<option value="" selected>');
+  const opcoes = opcoesDosTimers(timers, linha.timer_id);
   return `<li class="pu-recente" data-i="${i}">
   <span class="pu-recente-nome" title="${esc(linha.pasta)}">${esc(linha.nome)}</span>
   <small class="pu-recente-uso">${esc(textoUsadoHa(linha.usado_em, agora))}</small>
@@ -164,54 +169,87 @@ export async function inicioSemTimers({ primeiroUso: comPrimeiroUso = true } = {
   return 'sem-timers';
 }
 
+/**
+ * As boas-vindas (spec 026): o que o app é, e o que ele não faz, em três pontos. O endereço do código
+ * abre pelo núcleo (a página manda só o nome do link).
+ */
+export function corpoDasBoasVindas() {
+  const link = '<button type="button" class="cx-link" data-pu="codigo">github.com/eaeniko/chronn</button>';
+  return `<p class="dlg-p">${TEXTO_BOAS_VINDAS}</p>
+<ul class="pu-pontos">
+${TEXTOS.puPontos.map(([ic, titulo, texto]) => `<li>${icone(ic)}<div><b>${titulo}</b><span>${typeof texto === 'function' ? texto(NOME_APP) : texto}${ic === 'olho' ? link : ''}</span></div></li>`).join('\n')}
+</ul>`;
+}
+
 function boasVindas(semCriarTimers = false) {
-  abrirDialogo({
+  const h = abrirDialogo({
     titulo: tituloDoPasso('boas-vindas'),
     classe: 'pu',
-    corpo: `<p class="dlg-p">${TEXTO_BOAS_VINDAS}</p>
-<p class="dlg-p pu-local">${TEXTO_LOCAL}</p>`,
+    corpo: corpoDasBoasVindas(),
+    aEsquerda: PERFIL_EXEMPLO ? '' : `<button type="button" class="bt" data-pu="exemplo">${esc(TEXTOS.verComoFica)}</button>`,
     enviar: TEXTOS.comecar,
     cancelar: TEXTOS.agoraNao,
-    aoEnviar: () => (semCriarTimers ? ligarClaude() : criarTimers()),
+    aoMontar(form) {
+      // o Enter é o "Começar", e não o link
+      form.querySelector('[type="submit"]')?.setAttribute('autofocus', '');
+      form.querySelector('[data-pu="exemplo"]')?.addEventListener('click', () => abrirExemplo().catch((e) => h.mostrarErro(textoDoErro(e))));
+      form.querySelector('[data-pu="codigo"]')?.addEventListener('click', () => chamar('abrir_link', { qual: 'codigo' }).catch((e) => console.error('worktimer: abrir_link', e)));
+    },
+    aoEnviar: () => (semCriarTimers ? ligarClaude() : escolherModelo()),
   });
 }
 
-function criarTimers() {
-  // Se um comando falhar no meio, o diálogo fica aberto: o "Criar" de novo reaproveita o grupo
-  // já criado e só cria os timers que faltam.
-  let grupoId = null;
-  const criados = [];
+/** O passo 2 (spec 026): por onde começar. O modelo só preenche o formulário do `criarTimers`. */
+function escolherModelo(modelo = undefined) {
   abrirDialogo({
     titulo: tituloDoPasso('timers'),
     classe: 'pu',
-    corpo: `<p class="dlg-p">${TEXTO_GRUPO}</p>
-<label class="campo"><span>${TEXTOS.puNomeDoGrupo}</span><input type="text" name="grupo" placeholder="${esc(TEXTOS.puGrupoPlaceholder)}" autocomplete="off" spellcheck="false" autofocus></label>
-<label class="campo"><span>${TEXTOS.timersRotulo}</span><textarea name="timers" rows="4" spellcheck="false" placeholder="${esc(TEXTOS.puTimersPlaceholder).replace(/\n/g, '&#10;')}"></textarea><small>${TEXTOS.puTimersDica}</small></label>`,
-    enviar: TEXTOS.criar,
+    corpo: corpoDaEscolha(modelo),
+    enviar: TEXTOS.continuar,
     cancelar: TEXTOS.pular,
     aoCancelar: () => ligarClaude(),
+    aoEnviar: (form) => criarTimers(form.elements.modelo.value),
+  });
+}
+
+/** O formulário do modelo escolhido: a pessoa troca o que quiser, e só o "Criar" cria. */
+function criarTimers(modelo) {
+  // Se um comando falhar no meio, o diálogo fica aberto: o "Criar" de novo reaproveita o que já foi
+  // criado e só cria o que falta.
+  const criado = { grupos: new Map(), timers: new Map() };
+  abrirDialogo({
+    titulo: tituloDoPasso('timers'),
+    classe: 'pu',
+    corpo: corpoDoModelo(modelo),
+    enviar: TEXTOS.criar,
+    aguardando: TEXTOS.criando,
+    voltar: () => escolherModelo(modelo),
+    aoMontar(form) {
+      const conta = form.querySelector('[data-vai-criar]');
+      if (conta) {
+        form.addEventListener('input', () => {
+          conta.textContent = vaiCriar(linhas(form.elements.clientes.value), linhas(form.elements.timers.value));
+          conta.hidden = !conta.textContent;
+        });
+      }
+      form.querySelector('[data-pu="mais-grupo"]')?.addEventListener('click', () => {
+        const blocos = form.querySelector('.pu-blocos');
+        const { espaco, atividade } = lerBlocos(form, modelo).at(-1);
+        blocos.insertAdjacentHTML('beforeend', htmlDoBloco({ espaco, grupo: '', timers: [], atividade }));
+        blocos.lastElementChild.querySelector('[name="grupo"]').focus();
+      });
+    },
     async aoEnviar(form) {
-      const nome = form.elements.grupo.value.trim();
-      const timers = linhas(form.elements.timers.value);
-      if (!nome) {
-        form.elements.grupo.focus();
-        throw TEXTOS.puDeUmNome;
+      if (modelo === 'freelancer' && !linhas(form.elements.clientes.value).length) {
+        form.elements.clientes.focus();
+        throw TEXTOS.puUmCliente;
       }
-      if (!timers.length) {
-        form.elements.timers.focus();
-        throw TEXTOS.puUmTimer;
+      const { erro, i, campo, blocos } = conferirBlocos(lerBlocos(form, modelo));
+      if (erro) {
+        (form.querySelectorAll('[data-bloco-comeco]')[i] ?? form).querySelector(`[name="${campo}"]`)?.focus();
+        throw erro;
       }
-      if (grupoId === null) {
-        const s = await chamar('criar_grupo', { nome, cor: PALETA[0] });
-        const g = s.grupos.filter((x) => x.id !== null).reduce((m, x) => (m === null || x.id > m.id ? x : m), null);
-        grupoId = g?.id ?? null;
-      }
-      // spec 040: cada timer novo entra no topo; de trás para a frente, a lista fica na ordem escrita
-      for (const t of faltamCriar(timers, criados).reverse()) {
-        const i = timers.indexOf(t);
-        await chamar('criar_timer', { grupo_id: grupoId, nome: t, cor: PALETA[i % PALETA.length] });
-        criados.push(t);
-      }
+      await criarBlocos(blocos, criado, chamar, atividadeDoTimer(modelo));
       await ligarClaude();
     },
   });
@@ -234,7 +272,7 @@ ${conectar ? corpoPrevia(previa, settings, pastas, estado === 'antigo') : ''}`;
 /** Os timers que existem agora (os criados no passo 2, ou antes do assistente). */
 async function timersDeAgora() {
   try {
-    return (await chamar('obter_estado')).grupos.flatMap((g) => g.timers);
+    return (await chamar('obter_estado')).grupos.flatMap((g) => g.timers.map((t) => ({ ...t, grupo: g.id === null ? TEXTOS.semGrupo : g.nome })));
   } catch (e) {
     console.error('worktimer: obter_estado', e);
     return [];
@@ -311,7 +349,7 @@ export async function pastasDosProjetos(timers, aviso = '', recentes = null) {
     corpo: `${aviso}<div class="pu-pastas-passo">${corpo()}</div>`,
     enviar: TEXTOS.continuar,
     cancelar: TEXTOS.pular,
-    aoCancelar: () => iniciarComWin(''),
+    aoCancelar: () => depoisDasPastas(),
     aoMontar(form) {
       const caixa = form.querySelector('.pu-pastas-passo');
       const desenhar = () => (caixa.innerHTML = corpo());
@@ -358,8 +396,23 @@ export async function pastasDosProjetos(timers, aviso = '', recentes = null) {
     },
     async aoEnviar() {
       feito.pastas = await criarRegrasDasPastas(linhasRecentes);
-      await iniciarComWin('');
+      await depoisDasPastas();
     },
+  });
+}
+
+/**
+ * "O que já passou" (spec 026): o tempo estimado do histórico, com os timers das pastas recém-ligadas
+ * já escolhidos. Sem nada no histórico (ou sem leitura), segue direto para o do Windows.
+ */
+async function depoisDasPastas() {
+  if (!temPassoDoPassado(feito)) return iniciarComWin('');
+  return abrirPassado({
+    titulo: tituloDoPasso('passado'),
+    timers: await timersDeAgora(),
+    aoSair: () => iniciarComWin(''),
+    aoTrazer: (total) =>
+      iniciarComWin(`<div class="pu-ok"><p class="dlg-p"><b>${esc(TEXTOS.trouxe(curto(total)))}</b> ${esc(TEXTOS.trouxeOnde)}</p></div>`),
   });
 }
 

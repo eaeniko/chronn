@@ -3,6 +3,21 @@
 Versions follow MAJOR.MINOR.PATCH. Before 1.0: MINOR goes up when something new ships, PATCH when
 there are only fixes.
 
+## [0.7.6] - 2026-12-28
+
+### Added
+- The first setup offers four starting points: a job, freelancing with clients, study and work, or
+  from scratch. Each one fills in the form, and you change what you want before anything is created.
+- "Earlier work": Chronn estimates the hours of the last 30 days from Claude Code's history, folder
+  by folder, and you choose which timer gets each one. It is in the first setup and in Settings →
+  Connections. The estimate stays out of every total, and you can undo it.
+- "See how it looks", on the welcome screen, and "See it with sample data", in the ? menu: another
+  window opens with a made-up day. Nothing in it is yours, and it is erased when you close it.
+
+### Changed
+- The welcome screen says what Chronn counts (only what you allow), what it doesn't collect, and
+  where to read its code.
+
 ## [0.7.5] - 2026-12-28
 
 ### Added

@@ -7,7 +7,7 @@ import { chamar, ouvir } from './api.js';
 import { esc, comSaibaMais } from './componentes.js';
 import { abrirDialogo, textoDoErro } from './editar.js';
 import { dataDoBackup, tamanho } from './formato.js';
-import { PERFIL_TESTE } from './nome.js';
+import { PERFIL_ISOLADO } from './nome.js';
 import { TEXTOS } from './textos.js';
 
 /**
@@ -15,7 +15,7 @@ import { TEXTOS } from './textos.js';
  * não aparece (revisão da rodada 25): ali a instalação fica desligada, porque o exe é o mesmo do
  * uso; o "Verificar" dos Ajustes mostra o resultado.
  */
-export function estadoDoIcone(novidade, teste = PERFIL_TESTE) {
+export function estadoDoIcone(novidade, teste = PERFIL_ISOLADO) {
   if (!novidade?.versao || teste) return { visivel: false, dica: '' };
   return { visivel: true, dica: TEXTOS.atualizarPara(novidade.versao) };
 }
@@ -59,7 +59,7 @@ function mostrarProgresso(form, baixado, total) {
  * progresso; no fim, o instalador passivo roda e o app reabre. Erro (rede, assinatura): a mensagem
  * no diálogo, e o app segue como está.
  */
-export function abrirAtualizar(novidade, teste = PERFIL_TESTE) {
+export function abrirAtualizar(novidade, teste = PERFIL_ISOLADO) {
   if (!novidade?.versao || teste) return;
   let parar = null;
   abrirDialogo({
@@ -97,7 +97,7 @@ export function abrirAtualizar(novidade, teste = PERFIL_TESTE) {
  * "disponivel" (com a `novidade`, e o "Atualizar" que abre o diálogo) ou "erro". No perfil de
  * teste, a versão achada vem sem o "Atualizar", com a frase de que a instalação fica desligada.
  */
-export function linhaDaVerificacao(estado, novidade = null, teste = PERFIL_TESTE) {
+export function linhaDaVerificacao(estado, novidade = null, teste = PERFIL_ISOLADO) {
   switch (estado) {
     case 'procurando':
       return `<span class="aj-atu-res procurando">${esc(TEXTOS.atuProcurando)}</span>`;

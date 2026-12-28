@@ -29,12 +29,18 @@ pub enum Perfil {
     /// O de teste: `~\.worktimer-perfil-teste`, um `settings.json` simulado dentro dele, o
     /// "Iniciar com o Windows" só na config. Nunca lê nem grava o que é do normal.
     Teste,
+    /// O "Ver como fica" (spec 026): um dia inventado, numa pasta temporária só daquela janela, que
+    /// some quando ela fecha. Nem a pasta do Claude Code é a de verdade.
+    Exemplo,
 }
 
 /// Pasta de dados do perfil de teste (dentro da pasta do usuário).
 pub const PASTA_PERFIL_TESTE: &str = ".worktimer-perfil-teste";
 /// O `settings.json` do Claude Code simulado, dentro da pasta do perfil de teste.
 pub const SETTINGS_SIMULADO: &str = "settings-claude-simulado.json";
+
+/// A pasta dos exemplos, dentro da temporária do Windows; cada janela tem a dela, pelo processo.
+pub const PASTA_PERFIL_EXEMPLO: &str = "chronn-exemplo";
 
 static PERFIL: OnceLock<Perfil> = OnceLock::new();
 
@@ -62,7 +68,8 @@ pub fn perfil_da_linha(args: impl IntoIterator<Item = String>) -> (Perfil, Optio
     match valor.as_deref() {
         None => (Perfil::Normal, None),
         Some("teste") => (Perfil::Teste, None),
-        Some(v) => (Perfil::Normal, Some(format!("perfil desconhecido \"{v}\": abrindo o perfil normal (só existe \"teste\")"))),
+        Some("exemplo") => (Perfil::Exemplo, None),
+        Some(v) => (Perfil::Normal, Some(format!("perfil desconhecido \"{v}\": abrindo o perfil normal (existem \"teste\" e \"exemplo\")"))),
     }
 }
 
@@ -78,7 +85,7 @@ pub fn pasta_do_usuario() -> PathBuf {
 /// A pasta de dados do perfil desta execução.
 pub fn base() -> PathBuf {
     match perfil() {
-        Perfil::Teste => base_do_perfil(Perfil::Teste, &pasta_do_usuario()),
+        p @ (Perfil::Teste | Perfil::Exemplo) => base_do_perfil(p, &pasta_do_usuario()),
         Perfil::Normal => {
             match std::env::var_os(VAR_BASE).filter(|p| !p.is_empty()) {
                 Some(p) => PathBuf::from(p),
@@ -94,14 +101,29 @@ pub fn base_do_perfil(p: Perfil, usuario: &Path) -> PathBuf {
     match p {
         Perfil::Normal => usuario.join(PASTA_DADOS),
         Perfil::Teste => usuario.join(PASTA_PERFIL_TESTE),
+        Perfil::Exemplo => base_do_exemplo(&std::env::temp_dir(), std::process::id()),
     }
 }
 
-/// A pasta do Claude Code deste usuário (`~\\.claude`), nos dois perfis: só para ler (se o Claude
+/// A pasta de dados da janela de exemplo do processo `pid`, dentro da pasta temporária `temp`.
+pub fn base_do_exemplo(temp: &Path, pid: u32) -> PathBuf {
+    temp.join(PASTA_PERFIL_EXEMPLO).join(pid.to_string())
+}
+
+/// A pasta do Claude Code deste usuário (`~\\.claude`), no perfil normal e no de teste: só para ler (se o Claude
 /// Code está instalado, e os projetos recentes em `projects`; rodada 18). Quem grava usa o
 /// `settings_claude()`, que no perfil de teste é o simulado.
 pub fn pasta_claude() -> PathBuf {
-    pasta_do_usuario().join(".claude")
+    pasta_claude_do_perfil(perfil(), &pasta_do_usuario())
+}
+
+/// No de exemplo, uma pasta que não existe, dentro da dele: o "Claude Code não encontrado", sem
+/// nenhum projeto da pessoa na tela.
+pub fn pasta_claude_do_perfil(p: Perfil, usuario: &Path) -> PathBuf {
+    match p {
+        Perfil::Normal | Perfil::Teste => usuario.join(".claude"),
+        Perfil::Exemplo => base_do_perfil(p, usuario).join(".claude"),
+    }
 }
 
 /// O `settings.json` do Claude Code deste perfil: o real (`~\.claude\settings.json`) ou, no de
@@ -113,7 +135,7 @@ pub fn settings_claude() -> PathBuf {
 pub fn settings_claude_do_perfil(p: Perfil, usuario: &Path) -> PathBuf {
     match p {
         Perfil::Normal => usuario.join(".claude").join("settings.json"),
-        Perfil::Teste => base_do_perfil(Perfil::Teste, usuario).join(SETTINGS_SIMULADO),
+        Perfil::Teste | Perfil::Exemplo => base_do_perfil(p, usuario).join(SETTINGS_SIMULADO),
     }
 }
 
@@ -173,12 +195,31 @@ mod testes {
         assert_eq!(settings_claude_do_perfil(Perfil::Normal, u), claude.join("settings.json"));
     }
 
+    /// Spec 026 (US 026.4): o "Ver como fica" não lê nem grava nada da pessoa. Tudo o que ele usa,
+    /// também a pasta do Claude Code (que ali não existe), fica numa pasta temporária só dele.
+    #[test]
+    fn perfil_de_exemplo_fica_todo_numa_pasta_temporaria() {
+        let temp = Path::new("C:/t");
+        let b = base_do_exemplo(temp, 4242);
+        assert_eq!(b, temp.join("chronn-exemplo").join("4242"));
+        let u = Path::new("C:/u");
+        let b = base_do_perfil(Perfil::Exemplo, u);
+        assert!(!b.starts_with(u) && b.ends_with(std::process::id().to_string()), "{b:?}");
+        assert!(settings_claude_do_perfil(Perfil::Exemplo, u).starts_with(&b));
+        assert!(pasta_claude_do_perfil(Perfil::Exemplo, u).starts_with(&b));
+        // nos outros dois, a pasta do Claude Code é a de verdade (só para ler)
+        for p in [Perfil::Normal, Perfil::Teste] {
+            assert_eq!(pasta_claude_do_perfil(p, u), u.join(".claude"));
+        }
+    }
+
     #[test]
     fn perfil_pela_linha_de_comando() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(perfil_da_linha(a(&["wt.exe"])), (Perfil::Normal, None));
         assert_eq!(perfil_da_linha(a(&["wt.exe", "--perfil", "teste"])), (Perfil::Teste, None));
         assert_eq!(perfil_da_linha(a(&["wt.exe", "--bandeja", "--perfil=teste"])), (Perfil::Teste, None));
+        assert_eq!(perfil_da_linha(a(&["wt.exe", "--perfil", "exemplo", "--idioma", "en"])), (Perfil::Exemplo, None));
         let (p, aviso) = perfil_da_linha(a(&["wt.exe", "--perfil", "outro"]));
         assert_eq!(p, Perfil::Normal, "desconhecido: o normal");
         assert!(aviso.unwrap().contains("\"outro\""));

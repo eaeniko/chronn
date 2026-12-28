@@ -157,11 +157,13 @@ export async function arquivarGrupo(snap, grupoId, depois = () => {}) {
 /** O aviso do que some: "12h 40min em 6 dias (de 03/11 a 21/11) somem do histórico…". */
 export function avisoDoApagar(uso) {
   const periodo = TEXTOS.periodoDosDias(diaCurto(uso.primeiro_dia), diaCurto(uso.ultimo_dia));
-  return TEXTOS.apagarAviso(curto(uso.total_ms), uso.dias, periodo);
+  const medidas = uso.total_ms > 0 || !uso.estimado_ms ? TEXTOS.apagarAviso(curto(uso.total_ms), uso.dias, periodo) : '';
+  // spec 026: o tempo de antes, trazido como estimativa, fica à parte e some junto
+  return [medidas, uso.estimado_ms > 0 ? TEXTOS.apagarAvisoEstimado(curto(uso.estimado_ms)) : ''].filter(Boolean).join(' ');
 }
 
 /** Com horas guardadas (ou algo rodando): o apagar pede o nome e faz o backup. */
-export const temHoras = (uso) => uso.total_ms > 0 || uso.rodando;
+export const temHoras = (uso) => uso.total_ms > 0 || uso.estimado_ms > 0 || uso.rodando;
 
 /** O nome digitado confere (sem diferenciar maiúsculas e os espaços das pontas), como no núcleo. */
 export const nomeConfere = (digitado, nome) => {

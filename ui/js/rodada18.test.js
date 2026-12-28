@@ -7,16 +7,17 @@ import { readFileSync } from 'node:fs';
 
 const fonte = (nome) => readFileSync(new URL(`./${nome}`, import.meta.url), 'utf8');
 
-test('rodada 18: os seis passos, numerados no título ("1 de 6 · Boas-vindas")', async () => {
+test('rodada 18: os passos, numerados no título ("1 de 7 · Boas-vindas"; sete desde a spec 026)', async () => {
   const { PASSOS_DO_PRIMEIRO_USO, tituloDoPasso } = await import('./primeiro-uso.js');
-  assert.deepEqual(PASSOS_DO_PRIMEIRO_USO, ['boas-vindas', 'timers', 'claude', 'pastas', 'windows', 'pronto']);
+  assert.deepEqual(PASSOS_DO_PRIMEIRO_USO, ['boas-vindas', 'timers', 'claude', 'pastas', 'passado', 'windows', 'pronto']);
   assert.deepEqual(PASSOS_DO_PRIMEIRO_USO.map(tituloDoPasso), [
-    '1 de 6 · Boas-vindas',
-    '2 de 6 · Grupo e timers',
-    '3 de 6 · Conectar apps',
-    '4 de 6 · Pastas dos projetos',
-    '5 de 6 · Iniciar com o Windows',
-    '6 de 6 · Pronto',
+    '1 de 7 · Boas-vindas',
+    '2 de 7 · Grupo e timers',
+    '3 de 7 · Conectar apps',
+    '4 de 7 · Pastas dos projetos',
+    '5 de 7 · O que já passou',
+    '6 de 7 · Iniciar com o Windows',
+    '7 de 7 · Pronto',
   ]);
   // cada passo usa o título numerado; o "Passo N de 6" solto saiu
   const pu = fonte('primeiro-uso.js');
@@ -24,23 +25,43 @@ test('rodada 18: os seis passos, numerados no título ("1 de 6 · Boas-vindas")'
   assert.doesNotMatch(pu, /Passo \$\{|pu-passo/);
 });
 
-test('rodada 18: as boas-vindas dizem o que o app é e que tudo roda neste computador', async () => {
-  const { TEXTO_BOAS_VINDAS, TEXTO_LOCAL, TEXTO_GRUPO } = await import('./primeiro-uso.js');
+test('spec 026.4: as boas-vindas: só conta o que a pessoa liberar, não coleta nada e o código é público', async () => {
+  const { corpoDasBoasVindas } = await import('./primeiro-uso.js');
+  const h = corpoDasBoasVindas();
+  assert.match(h, /<b>Só conta o que você liberar<\/b><span>Você escolhe os apps, as pastas, os programas e os sites\. O resto não conta\.<\/span>/);
+  assert.match(h, /<b>Não coleta nada do que você faz<\/b><span>Seus dados ficam só neste PC\. O Chronn vai à internet só para buscar versão nova e contar quantas cópias estão em uso, sem identificar você\. Dá para desligar em Ajustes\.<\/span>/);
+  assert.match(h, /<b>Você pode conferir<\/b><span>O código é público no GitHub: <button type="button" class="cx-link" data-pu="codigo">github\.com\/eaeniko\/chronn<\/button><\/span>/);
+  // o endereço é o do núcleo, e o clique manda só o nome dele
+  assert.match(fonte('primeiro-uso.js'), /data-pu="codigo"[\s\S]*chamar\('abrir_link', \{ qual: 'codigo' \}\)/);
+  const rust = readFileSync(new URL('../../crates/nucleo/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(rust, /LINK_CODIGO: &str = "https:\/\/github\.com\/eaeniko\/chronn"/);
+  // "open source" só depois de a licença ser decidida (US 032.1), e nada só para o Claude
+  assert.doesNotMatch(h, /open source|código aberto|Claude/i);
+});
+
+test('spec 026: o começo não promete o que não é verdade, nem fala como se o app fosse só do Claude', async () => {
+  const { DICIONARIOS } = await import('./textos.js');
+  for (const d of Object.values(DICIONARIOS)) {
+    assert.doesNotMatch(d.puWindowsTexto('Chronn'), /Claude/);
+    // desde a contagem anônima (spec 037), o app vai à internet
+    assert.doesNotMatch(JSON.stringify(d.tour ?? d, (k, v) => (typeof v === 'function' ? String(v) : v)), /para lugar nenhum|send anything anywhere/);
+  }
+});
+
+test('rodada 18: as boas-vindas dizem o que o app é', async () => {
+  const { TEXTO_BOAS_VINDAS, TEXTO_GRUPO } = await import('./primeiro-uso.js');
   assert.equal(
     TEXTO_BOAS_VINDAS,
-    'O Chronn conta o seu tempo por timer: no play, ou sozinho quando um app conectado trabalha numa pasta ligada ao timer.',
-  );
-  assert.equal(
-    TEXTO_LOCAL,
-    'Tudo roda neste computador. O Chronn não usa IA, não coleta dados e não envia nada para lugar nenhum. Você decide o que conectar e quais pastas contam. É para o seu controle pessoal.',
+    'O Chronn conta o tempo dos seus projetos: no ▶, ou sozinho, enquanto você usa o que escolheu.',
   );
   assert.equal(TEXTO_GRUPO, 'Um grupo junta timers, como um cliente ou uma área. Cada timer é um projeto ou atividade.');
-  const pu = fonte('primeiro-uso.js');
+  const { corpoDoModelo } = await import('./modelos-de-comeco.js');
+  const pu = corpoDoModelo('zero');
   // (rodada 23: os textos vêm do textos.js; a quebra de linha do placeholder vira &#10;)
   assert.equal(TEXTOS.puGrupoPlaceholder, 'Ex.: Cliente A');
-  assert.match(pu, /placeholder="\$\{esc\(TEXTOS\.puGrupoPlaceholder\)\}"/);
+  assert.match(pu, /placeholder="Ex\.: Cliente A"/);
   assert.equal(TEXTOS.puTimersPlaceholder.replace(/\n/g, '&#10;'), 'Um por linha. Ex.:&#10;Projeto X&#10;Reuniões&#10;Estudos');
-  assert.match(pu, /placeholder="\$\{esc\(TEXTOS\.puTimersPlaceholder\)\.replace\(\/\\n\/g, '&#10;'\)\}"/);
+  assert.match(pu, /placeholder="Um por linha\. Ex\.:&#10;Projeto X&#10;Reuniões&#10;Estudos"/);
 });
 
 test('rodada 18: "Conectar apps" mostra o cartão do Claude Code nos estados', async () => {

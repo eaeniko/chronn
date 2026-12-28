@@ -201,7 +201,7 @@ pub async fn atualizacao_procurar(app: AppHandle) -> Result<Option<Novidade>, St
 /// instalação de verdade mudaria, e o app reabriria no perfil de teste. A página nem oferece.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn atualizacao_instalar(app: AppHandle) -> Result<(), String> {
-    if crate::perfil::e_teste() {
+    if crate::perfil::isolado() {
         return Err(ta("erro.atualizar_teste").into());
     }
     let achada = trava(&app).achada.clone();
@@ -256,7 +256,7 @@ pub fn buscar_se_devida(app: &AppHandle) {
         cfg.atualizar_auto,
         cfg.atualizacao_ultima,
         estado_app::agora_ms(),
-        crate::perfil::e_teste(),
+        crate::perfil::isolado(),
     );
     if !devida {
         return;

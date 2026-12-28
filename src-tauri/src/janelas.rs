@@ -680,7 +680,12 @@ pub fn criar_principal(app: &AppHandle, pelo_dock: bool) -> tauri::Result<()> {
         .ok_or(tauri::Error::WindowNotFound)?;
     // o título vem do nome de exibição (no tauri.conf.json fica vazio)
     conf.title = crate::perfil::nome_na_tela();
-    let j = WebviewWindowBuilder::from_config(app, &conf)?.build()?;
+    let mut construtor = WebviewWindowBuilder::from_config(app, &conf)?;
+    // spec 026: o WebView da janela de exemplo mora na pasta dela, que some quando ela fecha
+    if let Some(p) = crate::exemplo_app::pasta_do_webview() {
+        construtor = construtor.data_directory(p);
+    }
+    let j = construtor.build()?;
     // os tamanhos do ícone desenhados à mão, e não o de 256 encolhido (spec 017)
     if let Ok(h) = j.hwnd() {
         crate::icone_janela::por(h.0);

@@ -4,9 +4,32 @@
 
 **English** · [Português](README.pt-BR.md)
 
-Timers for your working time, on Windows. Press play yourself, or let Chronn count on its own
-while a connected app works in a folder linked to the timer (today: Claude Code and Chat in the
-Claude app).
+**Know where your time went, at work and outside it.**
+
+Chronn is a timer app for your computer. **Nothing counts until you allow it:** you choose each
+program, site, folder or AI session, and which timer it goes to. The rest doesn't count. Everything
+stays on your computer, and Chronn collects nothing.
+
+What you can count:
+
+- **Any program or site:** Figma, a spreadsheet, a course, a game. Once linked to a timer, it counts
+  while you use it.
+- **Each AI session in its own timer:** three projects open in Claude Code count in three timers,
+  even while you do something else. Today this works with Claude (Claude Code and Chat in the Claude
+  app). Other AIs count as a program or site, while you use them.
+- **What happens away from the computer:** a meeting or a call, with ▶.
+
+When a new program or session shows up, Chronn asks which timer to count it in. You can answer that
+it doesn't count, or turn off the question for programs.
+
+What it's for:
+
+- End the day knowing how much went to each client, project or course, without trying to remember.
+- Bill or log hours with the right number.
+- See how much the AI worked while you did something else.
+- Keep work, study and leisure apart, each with its own total.
+
+**Where it runs:** Windows today. Linux and macOS are planned.
 
 > **Alpha.** Chronn is in early development: expect rough edges, and back up your data before
 > updating. Feedback is welcome in [Issues](../../issues).
@@ -16,7 +39,6 @@ Claude app).
   on each new version, to download an empty file from GitHub: that file's download count tells how
   many copies are in use. Nothing identifies you or your copy. You can turn off the count, or the
   whole check, in Settings → About.
-- **You decide** which apps to connect, which folders count and in which timer.
 - **For your personal tracking**, not for company monitoring.
 
 ## What it does
@@ -24,6 +46,11 @@ Claude app).
 - Groups of timers with ▶ / ⏸ / ■ and activities (Work, Meeting, Study...).
 - A small dock, always in view, showing what is running.
 - Pauses by itself when you are away from the computer.
+- Programs and sites count once linked to a timer: it runs while that program or site has the
+  focus and you are using the computer. For now, Chronn reads the site only in Microsoft Edge;
+  any other browser counts as a whole, like any program. Edge's InPrivate windows never count.
+  Chronn keeps only the program or the site you choose and the names of the programs it already
+  asked about, never the page title or address.
 - With Claude Code connected (hooks), each conversation counts in its folder's timer; a new
   conversation asks which timer to use, showing its name, where it comes from and its folder.
   Work Claude keeps doing in the background (subagents, tests, builds) counts until it's done;
@@ -31,11 +58,6 @@ Claude app).
 - Chat conversations in the Claude app count too, once linked to a timer: Chronn sees the open
   conversation (reading and writing) and when Claude is answering. It keeps only the
   conversation's code, never its title or messages.
-- Programs and sites count too, once linked to a timer: it runs while that program or site has the
-  focus and you are using the computer. For now, Chronn reads the site only in Microsoft Edge;
-  any other browser counts as a whole, like any program. Edge's InPrivate windows never count.
-  Chronn keeps only the program or the site you choose and the names of the programs it already
-  asked about, never the page title or address.
 - Claude Code in the terminal counts too: Windows Terminal, VS Code and WSL. For WSL, link each
   distro under Settings ("Claude Code in WSL"): a small Linux hook writes the events inside the
   distro and Chronn reads them from Windows, so it works with interop turned off. Chronn never
@@ -46,8 +68,12 @@ Claude app).
   program's hooks, and just lets you know.
 - Claude accounts: with two or more spaces, Chronn asks once which space an account belongs to,
   showing its name, a masked e-mail and the plan. It keeps only a short digest of the account id.
+- "Earlier work": an estimate of the hours of your last 30 days, folder by folder, from Claude Code's
+  history. You choose which timer gets each one. It stays out of every total, and you can undo it.
 - Reset without deleting: the day's history stays.
-- A 1-minute tour, per-screen help and first-time tips.
+- A first setup with starting points (a job, freelancing, study and work, or from scratch), a
+  1-minute tour, per-screen help and first-time tips.
+- "See how it looks": another window opens with a made-up day, and is erased when you close it.
 - English and Portuguese (Brazil), following Windows or chosen in Settings.
 - Updates from inside the app: an icon shows up when a new version is out, and one click
   downloads, verifies the signature, installs and reopens.

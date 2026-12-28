@@ -248,6 +248,7 @@ pub fn criar_timer(
     cor: String,
     espaco_id: Option<i64>,
     sigla: Option<String>,
+    atividade_id: Option<i64>,
 ) -> Result<Snapshot, String> {
     agir(&app, &estado, |n, agora| {
         // o timer novo começa zerado no início do dia de trabalho (a sessão ligada a ele "desde o
@@ -267,6 +268,11 @@ pub fn criar_timer(
         // a sigla escrita (spec 039); sem ela, a tela usa as iniciais do nome
         if let Some(s) = nucleo::modelo::sigla_guardada(sigla.as_deref()) {
             n.banco.guardar_sigla(id, Some(&s)).map_err(texto)?;
+        }
+        // a atividade do ▶ (spec 026: a Reunião e os estudos dos modelos); uma apagada ou arquivada não
+        // trava a criação: o timer fica com a de sempre, Trabalho
+        if let Some(a) = atividade_id.filter(|a| n.checar_atividade(*a).is_ok()) {
+            n.banco.guardar_atividade_padrao(id, a).map_err(texto)?;
         }
         Ok(vec![])
     })
@@ -694,6 +700,10 @@ pub fn remover_regra_janela(app: AppHandle, estado: State<'_, Estado>, id: i64) 
 /// lista e os ícones são montados fora da thread da interface, sem a trava.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn programas_abertos() -> Result<Vec<crate::programas::ProgramaAberto>, String> {
+    // a janela de exemplo não mostra os programas da pessoa (spec 026)
+    if crate::perfil::e_exemplo() {
+        return Ok(vec![]);
+    }
     tauri::async_runtime::spawn_blocking(crate::programas::programas_abertos).await.map_err(texto)
 }
 
@@ -1205,7 +1215,7 @@ pub fn hooks_instalar(estado: State<'_, Estado>) -> Result<String, String> {
 
 fn instalar_hooks_do_windows() -> Result<String, String> {
     // o perfil de teste não copia o exe do hook: o Claude Code dele é simulado (rodada 17)
-    if !crate::perfil::e_teste() {
+    if !crate::perfil::isolado() {
         if let Err(e) = copiar_hook() {
             if !fila::caminhos::hook_exe().is_file() {
                 return Err(e);
@@ -1267,7 +1277,7 @@ fn explorador() -> PathBuf {
 
 /// O PowerShell do Windows, pelo caminho completo (US 013.3).
 #[cfg(windows)]
-fn powershell() -> PathBuf {
+pub fn powershell() -> PathBuf {
     crate::wsl_real::programa_do_windows(&["System32", "WindowsPowerShell", "v1.0", "powershell.exe"])
 }
 

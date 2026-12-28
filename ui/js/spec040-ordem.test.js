@@ -530,7 +530,8 @@ test('spec 040 (US 040.3): o Painel não se redesenha debaixo do que está sendo
 });
 
 test('spec 040 (US 040.3): o primeiro uso cria de trás para a frente, para a lista ficar na ordem escrita', () => {
-  assert.match(fonte('./primeiro-uso.js'), /of faltamCriar\(timers, criados\)\.reverse\(\)\)/);
+  // (spec 026: a criação mora nos modelos de começo; o teste de lá confere a ordem na lista)
+  assert.match(fonte('./modelos-de-comeco.js'), /of faltamCriar\(b\.timers, criados\)\.reverse\(\)\)/);
 });
 
 // ---- US 040.4: usados por último ----

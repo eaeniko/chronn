@@ -127,6 +127,12 @@ test('spec 004.5: o apagar com horas diz o total, os dias e o período; o nome c
   assert.ok(temHoras(uso));
   assert.ok(temHoras({ total_ms: 0, rodando: true }), 'rodando também pede o nome');
   assert.ok(!temHoras({ total_ms: 0, rodando: false }));
+  // spec 026: o tempo de antes, trazido como estimativa, também some e também pede o nome
+  const antes = { total_ms: 0, estimado_ms: 43 * H + 25 * M, dias: 0, primeiro_dia: null, ultimo_dia: null, rodando: false };
+  assert.ok(temHoras(antes));
+  assert.equal(avisoDoApagar(antes), 'As 43h 25min de antes, trazidas como estimativa, somem.');
+  assert.match(avisoDoApagar({ ...uso, estimado_ms: 20 * M }), /deixa de bater\. As 20min de antes, trazidas como estimativa, somem\.$/);
+  em('en', () => assert.equal(avisoDoApagar(antes), 'The 43h 25m from before, brought in as an estimate, go away.'));
 });
 
 test('spec 004.4: a lista dos arquivados, com os grupos e os timers dentro deles', () => {

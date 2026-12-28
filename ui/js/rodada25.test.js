@@ -145,9 +145,9 @@ test('rodada 25: as chaves novas existem nos dois idiomas', () => {
 test('revisão da rodada 25: no perfil de teste, o "Verificar" mostra a versão, e nada instala', () => {
   // a linha do "Verificar": a versão achada, sem o "Atualizar", com a frase
   const t = linhaDaVerificacao('disponivel', NOVA, true);
-  assert.equal(t, '<span class="aj-atu-res nova">Versão 0.4.1 disponível · no perfil de teste, a instalação fica desligada</span>');
+  assert.equal(t, '<span class="aj-atu-res nova">Versão 0.4.1 disponível · neste perfil, a instalação fica desligada</span>');
   assert.doesNotMatch(t, /atu-instalar/);
-  em('en', () => assert.match(linhaDaVerificacao('disponivel', NOVA, true), />Version 0\.4\.1 available · installing is turned off in the test profile</));
+  em('en', () => assert.match(linhaDaVerificacao('disponivel', NOVA, true), />Version 0\.4\.1 available · installing is turned off in this profile</));
   // fora do perfil de teste, o "Atualizar" de sempre
   assert.match(linhaDaVerificacao('disponivel', NOVA, false), /data-aj="atu-instalar"/);
   // os outros estados não mudam
@@ -156,8 +156,8 @@ test('revisão da rodada 25: no perfil de teste, o "Verificar" mostra a versão,
   assert.deepEqual(estadoDoIcone(NOVA, true), { visivel: false, dica: '' });
   assert.equal(estadoDoIcone(NOVA, false).visivel, true);
   // o diálogo também não abre, e o núcleo recusa a instalação
-  assert.match(fonte('atualizacao.js'), /export function abrirAtualizar\(novidade, teste = PERFIL_TESTE\) \{\s*if \(!novidade\?\.versao \|\| teste\) return;/);
+  assert.match(fonte('atualizacao.js'), /export function abrirAtualizar\(novidade, teste = PERFIL_ISOLADO\) \{\s*if \(!novidade\?\.versao \|\| teste\) return;/);
   const rs = readFileSync(new URL('../../src-tauri/src/atualizar.rs', import.meta.url), 'utf8');
-  assert.match(rs, /if crate::perfil::e_teste\(\) \{\s*return Err\(ta\("erro\.atualizar_teste"\)\.into\(\)\);\s*\}/);
+  assert.match(rs, /if crate::perfil::isolado\(\) \{\s*return Err\(ta\("erro\.atualizar_teste"\)\.into\(\)\);\s*\}/);
   for (const d of [DICIONARIOS['pt-BR'], DICIONARIOS.en]) assert.ok(d.atuSoNoUso);
 });

@@ -104,7 +104,7 @@
   padding: var(--e-2); border: 1px solid var(--bd); border-radius: var(--r-md);
 }
 .pu-recente-nome { font-weight: 600; font-size: var(--f-14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pu-recente-uso { color: var(--mu); font-size: var(--f-12); white-space: nowrap; }
+.pu-recente-uso { color: var(--mu); font-size: var(--f-12); white-space: nowrap; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
 .pu-recente select {
   font: inherit; font-size: var(--f-14); color: var(--tx); background: var(--bg); border: 1px solid var(--bd); border-radius: var(--r-md);
   padding: var(--e-1) var(--e-2); min-width: 0; width: 100%;
@@ -112,6 +112,24 @@
 .pu-recente .dlg-aviso, .pu-recente .pu-pasta-erro { grid-column: 1 / -1; margin: 0; }
 .pu-pasta-erro { margin: 0; color: var(--perigo); font-size: var(--f-14); }
 .pu-nao-achou { margin: 0; font-size: var(--f-12); color: var(--mu); }
+/* spec 026: o tempo de antes, com o total aproximado e o "Procurando…" */
+.pu-soma { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--e-1) var(--e-2); margin: 0; color: var(--tx2); font-size: var(--f-14); }
+.pu-total { font-size: var(--f-28); font-weight: 500; line-height: 1.2; letter-spacing: -.02em; color: var(--tx); }
+.pu-procurando { display: flex; align-items: center; }
+/* spec 026: o "Ver como fica", sozinho à esquerda dos botões */
+.dlg-pe [data-pu="exemplo"] { margin-right: auto; }
+/* spec 026: os três pontos das boas-vindas */
+.pu-pontos { list-style: none; margin: 0; padding: var(--e-2) 0 0; display: flex; flex-direction: column; gap: var(--e-4); font-size: var(--f-14); }
+.pu-pontos li { display: flex; gap: var(--e-3); align-items: flex-start; }
+.pu-pontos .ico { flex-shrink: 0; width: var(--ic-16); height: var(--ic-16); margin-top: 2px; color: var(--tx); }
+.pu-pontos div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pu-pontos b { font-weight: 600; color: var(--tx); }
+.pu-pontos span { color: var(--tx2); line-height: 1.45; }
+/* spec 026: os modelos de começo; um bloco por espaço no "Estudo e trabalho" */
+.pu-um, .pu-blocos { display: flex; flex-direction: column; gap: var(--e-3); }
+.pu-bloco { display: flex; flex-direction: column; gap: var(--e-2); margin: 0; padding: var(--e-3); border: 1px solid var(--bd); border-radius: var(--r-md); min-width: 0; }
+.dlg .bt.mini:has(> .ico) { display: inline-flex; align-items: center; gap: var(--e-1); }
+.pu-dois { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-2); }
 .pu-local { color: var(--tx2); }
 .pu-resumo {
   margin: 0; padding: var(--e-2) var(--e-3); border-radius: var(--r-md); font-size: var(--f-14); font-weight: 600;

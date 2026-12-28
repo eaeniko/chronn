@@ -96,7 +96,8 @@ import {
 } from './editar.js';
 import { montarAjustes, atualizarAjustes, esperarGravacoes, ligarAoClaude, faixaDosHooks, faixaDoWsl, ligarDistro, irParaSecao, seguirAtualizacao } from './ajustes.js';
 import { inicioSemTimers, semTimers, primeiroUso } from './primeiro-uso.js';
-import { NOME_APP, nomearPagina, linhaDoConsole } from './nome.js';
+import { abrirExemplo, porTarja } from './exemplo.js';
+import { NOME_APP, PERFIL_EXEMPLO, nomearPagina, linhaDoConsole } from './nome.js';
 import { vigiarTitulos, trocarTitulo } from './titulos.js';
 import { iniciarTour, mostrarFaixaTour, tourAtivo, passosDoTour, htmlDoMenuAjuda, redesenharTour } from './tour.js';
 import { DICAS, gatilhos, criarFila, balaoDeDica, fecharDicaAVista } from './dicas.js';
@@ -1325,7 +1326,8 @@ function alternarMenuTelas(botao, foco = null) {
 /** O menu do ? (abre e fecha; Esc e o clique fora fecham). */
 function alternarMenuAjuda(botao) {
   abrirMenu(botao, htmlDoMenuAjuda(visao), 'esquerda', (b) => {
-    if (b.dataset.ajuda) verTour(b.dataset.ajuda);
+    if (b.dataset.ajuda === 'exemplo') abrirExemplo().catch((e) => avisar(typeof e === 'string' ? e : TEXTOS.naoDeuCerto));
+    else if (b.dataset.ajuda) verTour(b.dataset.ajuda);
   });
 }
 
@@ -1691,6 +1693,7 @@ definirIdioma(idiomaInicial(lerLocal(CHAVE_IDIOMA, null), navigator.language));
 aplicarTextos(document);
 // os ícones do cabeçalho e das faixas (spec 017, US 017.4): o HTML só marca o lugar (`data-ic`)
 preencherIcones(document);
+if (PERFIL_EXEMPLO) porTarja($('.app'));
 document.addEventListener('click', aoClicar);
 document.addEventListener('keydown', aoTeclar);
 vigiarAtualizacao();
@@ -1724,6 +1727,7 @@ function seguirIdioma(s) {
   gravarLocal(CHAVE_IDIOMA, id);
   if (!definirIdioma(id)) return;
   aplicarTextos(document);
+  if (PERFIL_EXEMPLO) porTarja($('.app'));
   // o nome da tela no botão do menu só muda com a tela: aqui, com o idioma
   trocarTexto($('#bt-telas .tn'), rotuloDaTela(visao ?? 'painel'));
   menuAberto?.fechar();

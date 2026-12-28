@@ -58,7 +58,7 @@ fn cripto() {
 fn pedidos_agora(app: &AppHandle, cfg: &ConfigApp) -> Vec<Pedido> {
     let semana = contagem::semana_iso(estado_app::agora_ms(), estado_app::fuso_local().0);
     let versao = app.package_info().version.to_string();
-    contagem::pedidos_devidos(cfg, &semana, &versao, crate::perfil::e_teste())
+    contagem::pedidos_devidos(cfg, &semana, &versao, crate::perfil::isolado())
 }
 
 /// Os pedidos em ordem, em `base` (`contagem::BASE`; nos testes, um servidor local); para cada

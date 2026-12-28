@@ -329,7 +329,7 @@ pub fn religar_distro<W: Wsl>(w: &W, distro: &str, ligadas: &[String], sozinho: 
 /// Começa o laço do WSL numa thread própria (o perfil de teste nunca toca no WSL). A cada
 /// `CONSULTA_WSL` (com uma distro quente, `LEITURA_RAPIDA`), um `passo`; o que mudou avisa as janelas.
 pub fn iniciar(app: AppHandle) {
-    if crate::perfil::e_teste() {
+    if crate::perfil::isolado() {
         return;
     }
     let r = std::thread::Builder::new().name("worktimer-wsl".into()).spawn(move || {
@@ -382,7 +382,7 @@ pub fn iniciar(app: AppHandle) {
 /// Sem resposta do WSL, erro: a tela diz que não deu para ler.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn wsl_estado(app: AppHandle, estado: State<'_, Estado>) -> Result<Vec<DistroDto>, String> {
-    if crate::perfil::e_teste() {
+    if crate::perfil::isolado() {
         return Ok(vec![]);
     }
     let ligadas = trava(&estado).banco.config_app().map_err(texto)?.wsl_distros;
@@ -400,7 +400,7 @@ pub struct PreviaWsl {
 }
 
 fn so_no_normal() -> Result<(), String> {
-    if crate::perfil::e_teste() {
+    if crate::perfil::isolado() {
         Err(nucleo::idioma::ta("erro.so_perfil_normal").into())
     } else {
         Ok(())
@@ -467,7 +467,7 @@ pub async fn wsl_desligar(estado: State<'_, Estado>, distro: String) -> Result<(
 /// As pastas ignoradas mudaram: o `hook.json` das distros ligadas e rodando é regravado (fora da
 /// trava; os erros vão só para o log). As paradas recebem quando voltarem (o ciclo, revisão M5).
 pub fn regravar_hook_json_das_distros(ligadas: Vec<String>, ignoradas: Vec<String>) {
-    if crate::perfil::e_teste() || ligadas.is_empty() {
+    if crate::perfil::isolado() || ligadas.is_empty() {
         return;
     }
     std::thread::spawn(move || {

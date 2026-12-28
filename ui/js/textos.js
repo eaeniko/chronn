@@ -739,7 +739,7 @@ const PT = {
   avisoContagem: (app) =>
     `Novo: uma vez por semana e a cada versão nova, o ${app} baixa do GitHub um arquivo vazio, só para contar quantas cópias estão em uso. Nada identifica você nem esta cópia. Dá para desligar aqui ou em Ajustes → Sobre.`,
   desligarContagem: 'Desligar a contagem',
-  atuSoNoUso: 'no perfil de teste, a instalação fica desligada',
+  atuSoNoUso: 'neste perfil, a instalação fica desligada',
   atuUltima: (data) => `Última verificação: ${data}`,
   atuNunca: 'Ainda não houve verificação',
   min: 'min',
@@ -885,6 +885,7 @@ const PT = {
   periodoDosDias: (de, ate) => (de === ate ? `em ${de}` : `de ${de} a ${ate}`),
   apagarAviso: (total, dias, periodo) =>
     `${total} em ${dias} ${pl(dias, 'dia', 'dias')} (${periodo}) somem do histórico. Os totais desses dias mudam, e o que já foi lançado deixa de bater.`,
+  apagarAvisoEstimado: (total) => `As ${total} de antes, trazidas como estimativa, somem.`,
   apagarArquiveAntes: 'Se a ideia é só tirar da frente, arquive: as horas ficam guardadas e ele volta quando você quiser.',
   conversasFicamSemTimer: (n) => (n === 1 ? 'A sessão fica sem timer.' : `As ${n} sessões ficam sem timer.`),
   regraSai: (pasta) => `A regra da pasta ${pasta} sai.`,
@@ -1098,7 +1099,7 @@ const PT = {
       ajuda: [
         'Mais ajuda',
         (app) =>
-          `Em cada tela, o ? explica o que ela mostra. O tour completo fica em Ajustes → Ajuda. Tudo roda neste computador: o ${app} não envia nada para lugar nenhum.`,
+          `Em cada tela, o ? explica o que ela mostra. O tour completo fica em Ajustes → Ajuda. Tudo roda neste computador: nada do que você faz sai dele.`,
       ],
     },
     mini: {
@@ -1144,6 +1145,7 @@ const PT = {
     timers: 'Grupo e timers',
     claude: 'Conectar apps',
     pastas: 'Pastas dos projetos',
+    passado: 'O que já passou',
     windows: 'Iniciar com o Windows',
     pronto: 'Pronto',
   },
@@ -1151,10 +1153,12 @@ const PT = {
   puNTimers: (n) => (n === 0 ? 'nenhum timer' : `${n} ${pl(n, 'timer', 'timers')}`),
   puNPastas: (n) => (n === 0 ? 'nenhuma pasta' : `${n} ${pl(n, 'pasta', 'pastas')}`),
   puNenhumApp: 'nenhum app conectado',
-  puBoasVindas: (app) =>
-    `O ${app} conta o seu tempo por timer: no play, ou sozinho quando um app conectado trabalha numa pasta ligada ao timer.`,
-  puLocal: (app) =>
-    `Tudo roda neste computador. O ${app} não usa IA, não coleta dados e não envia nada para lugar nenhum. Você decide o que conectar e quais pastas contam. É para o seu controle pessoal.`,
+  puBoasVindas: (app) => `O ${app} conta o tempo dos seus projetos: no ▶, ou sozinho, enquanto você usa o que escolheu.`,
+  puPontos: [
+    ['ok', 'Só conta o que você liberar', 'Você escolhe os apps, as pastas, os programas e os sites. O resto não conta.'],
+    ['laptop', 'Não coleta nada do que você faz', (app) => `Seus dados ficam só neste PC. O ${app} vai à internet só para buscar versão nova e contar quantas cópias estão em uso, sem identificar você. Dá para desligar em Ajustes.`],
+    ['olho', 'Você pode conferir', 'O código é público no GitHub: '],
+  ],
   puGrupo: 'Um grupo junta timers, como um cliente ou uma área. Cada timer é um projeto ou atividade.',
   puConectar: (app) => `Conecte os apps que você usa e o ${app} conta sozinho enquanto eles trabalham. Por enquanto: Claude Code.`,
   puPastas:
@@ -1179,7 +1183,7 @@ const PT = {
   puNaoConectou: (erro) => `Não deu para conectar o Claude Code agora (${erro}). Dá para tentar depois em Ajustes → Conexões.`,
   continuar: 'Continuar',
   puPastaDeUmProjeto: 'Pasta de um projeto',
-  puWindowsTexto: (app) => `Aberto desde o começo do dia, o ${app} não perde nenhuma sessão do Claude.`,
+  puWindowsTexto: (app) => `Aberto desde o começo do dia, o ${app} não perde nada do que você liberou.`,
   sim: 'Sim',
   nao: 'Não',
   puSimDica: 'Abre na bandeja quando você entra no Windows.',
@@ -1188,6 +1192,71 @@ const PT = {
   puProntoTexto: (app) => `O ${app} fica na bandeja do Windows, e o dock mostra o que está rodando. Quer ver o essencial? O tour leva 1 minuto.`,
   puProntoMuda: 'Tudo isso muda depois em Ajustes (⚙).',
   puFazerTour: 'Fazer o tour (1 min)',
+  // ---- o tempo de antes (spec 026) ----
+  puPassadoHoras: (h) => `≈ ${h}h`,
+  puPassadoAchei: (n) => `Achei ${n} ${pl(n, 'dia', 'dias')} de trabalho nos apps que você conectou.`,
+  puPassadoSomando: (n, dias) => `somando ${n} ${pl(n, 'pasta', 'pastas')}, ${dias <= 1 ? 'de hoje' : `nos últimos ${dias} dias`}`,
+  puPassadoJaTem: 'já está no timer',
+  puPassadoJaVeio: (nome) => `já veio para ${nome}`,
+  puPassadoEscolha: 'Escolha um timer nas pastas que quer trazer',
+  puPassadoOutras: (n) => `Ver as outras ${n} pastas`,
+  puPassadoNota: (app) =>
+    `É uma estimativa: o ${app} guarda só os horários, nunca o texto nem a pasta, e conta pausas de até 5 min. Por enquanto, ele lê o histórico do Claude Code. Leitura e pausas daquele tempo não aparecem.`,
+  puPassadoProcurando: 'Procurando o trabalho dos últimos 30 dias…',
+  puPassadoDemora: (app) => `Com muito histórico, pode levar um minuto. O resto do ${app} segue contando.`,
+  puTrazer: 'Trazer',
+  puTrazerTempo: (t) => `Trazer ${t}`,
+  puTrazendo: 'Trazendo…',
+  trouxe: (t) => `Trouxe ${t} de antes.`,
+  trouxeOnde: 'Fica à parte, em Ajustes → Conexões: não entra no total do dia nem no número do timer.',
+  tempoDeAntes: 'Tempo de antes',
+  tempoDeAntesProcurar: 'Procurar…',
+  tempoDeAntesProcurando: 'Procurando…',
+  tempoDeAntesDica: 'Uma estimativa do que você já trabalhou nos últimos 30 dias. Fica à parte: não entra no total do dia, no número do timer nem no lançado.',
+  tempoDeAntesNada: 'Não achei trabalho de antes nos últimos 30 dias',
+  trazidoEm: (q) => `trazido em ${q}`,
+  tirarTrazidoTitulo: (t) => `Tirar ${t} do tempo de antes?`,
+  tirarTrazidoTexto: 'O que o Chronn mediu não muda. Dá para trazer de novo enquanto o Claude Code guardar o histórico daqueles dias.',
+  tirarTrazido: 'Tirar',
+  tirandoTrazido: 'Tirando…',
+  // ---- os modelos de começo (spec 026) ----
+  puPorOnde: 'Por onde você quer começar?',
+  puModelos: {
+    emprego: {
+      nome: 'Emprego',
+      dica: 'Um espaço Trabalho, com grupos por projeto e as atividades Trabalho e Reunião.',
+      blocos: [{ espaco: 'Trabalho', grupo: 'Meu projeto', timers: ['Projeto', 'Reunião', 'Administrativo'] }],
+    },
+    freelancer: { nome: 'Freelancer com clientes', dica: 'Um grupo por cliente, cada um com os timers Projeto e Reunião.', timers: ['Projeto', 'Reunião'] },
+    estudo: {
+      nome: 'Estudo e trabalho',
+      dica: 'Dois espaços, Trabalho e Estudos, cada um com o total dele.',
+      blocos: [
+        { espaco: 'Trabalho', grupo: 'Meu projeto', timers: ['Projeto', 'Reunião'] },
+        { espaco: 'Estudos', grupo: 'Meu curso', timers: ['Aulas', 'Exercícios'] },
+      ],
+    },
+    zero: { nome: 'Do zero', dica: 'Eu escrevo o grupo e os timers.' },
+  },
+  puTimerReuniao: 'Reunião',
+  puEspaco: 'Espaço',
+  puModeloDica: 'Um por linha. Dá para mudar tudo depois.',
+  puModeloDicaBlocos: 'Timers: um por linha. Dá para mudar tudo depois.',
+  puClientes: 'Clientes',
+  puClientesDica: 'Um por linha. Cada cliente vira um grupo.',
+  puClientesPlaceholder: 'Ex.:\nPadaria\nEscritório de design\nLoja de bicicletas',
+  puTimersDoCliente: 'Timers de cada cliente',
+  puMaisUmGrupo: 'Mais um grupo',
+  puVaiCriar: (g, t) => `Vai criar ${g} ${pl(g, 'grupo', 'grupos')}, com ${t} ${pl(t, 'timer', 'timers')}${g > 1 ? ' em cada um' : ''}.`,
+  puDeUmEspaco: 'Dê um nome ao espaço.',
+  puUmCliente: 'Escreva pelo menos um cliente.',
+  criando: 'Criando…',
+  // ---- o "Ver como fica" (spec 026) ----
+  verComoFica: 'Ver como fica',
+  verExemplo: 'Ver com dados de exemplo',
+  exemploTitulo: 'Dados de exemplo',
+  exemploTexto: 'Nada aqui é seu, e nada fica guardado.',
+  exemploSair: 'Sair do exemplo',
   // ⟨fim pt⟩
 };
 
@@ -1863,7 +1932,7 @@ const EN = {
   avisoContagem: (app) =>
     `New: once a week and on each new version, ${app} downloads an empty file from GitHub, only to count how many copies are in use. Nothing identifies you or this copy. You can turn it off here or in Settings → About.`,
   desligarContagem: 'Turn off the count',
-  atuSoNoUso: 'installing is turned off in the test profile',
+  atuSoNoUso: 'installing is turned off in this profile',
   atuUltima: (data) => `Last checked: ${data}`,
   atuNunca: 'Not checked yet',
   min: 'min',
@@ -2006,6 +2075,7 @@ const EN = {
   periodoDosDias: (de, ate) => (de === ate ? `on ${de}` : `from ${de} to ${ate}`),
   apagarAviso: (total, dias, periodo) =>
     `${total} over ${dias} ${pl(dias, 'day', 'days')} (${periodo}) leave the history. The totals of those days change, and what was already logged will no longer match.`,
+  apagarAvisoEstimado: (total) => `The ${total} from before, brought in as an estimate, go away.`,
   apagarArquiveAntes: 'If you only want it out of the way, archive it: the hours stay saved and it comes back whenever you want.',
   conversasFicamSemTimer: (n) => (n === 1 ? 'The session will have no timer.' : `The ${n} sessions will have no timer.`),
   regraSai: (pasta) => `The rule for the folder ${pasta} goes away.`,
@@ -2210,7 +2280,7 @@ const EN = {
       ajuda: [
         'More help',
         (app) =>
-          `On each screen, the ? explains what it shows. The full tour is in Settings → Help. Everything runs on this computer: ${app} doesn’t send anything anywhere.`,
+          `On each screen, the ? explains what it shows. The full tour is in Settings → Help. Everything runs on this computer: nothing you do leaves it.`,
       ],
     },
     mini: {
@@ -2256,6 +2326,7 @@ const EN = {
     timers: 'Group and timers',
     claude: 'Connect apps',
     pastas: 'Project folders',
+    passado: 'Earlier work',
     windows: 'Start with Windows',
     pronto: 'Done',
   },
@@ -2263,10 +2334,12 @@ const EN = {
   puNTimers: (n) => (n === 0 ? 'no timers' : `${n} ${pl(n, 'timer', 'timers')}`),
   puNPastas: (n) => (n === 0 ? 'no folders' : `${n} ${pl(n, 'folder', 'folders')}`),
   puNenhumApp: 'no app connected',
-  puBoasVindas: (app) =>
-    `${app} counts your time per timer: with play, or on its own when a connected app works in a folder linked to the timer.`,
-  puLocal: (app) =>
-    `Everything runs on this computer. ${app} doesn’t use AI, doesn’t collect data and doesn’t send anything anywhere. You decide what to connect and which folders count. It’s for your own personal tracking.`,
+  puBoasVindas: (app) => `${app} counts the time of your projects: with ▶, or on its own, while you use what you chose.`,
+  puPontos: [
+    ['ok', 'Only counts what you allow', 'You choose the apps, the folders, the programs and the sites. The rest doesn’t count.'],
+    ['laptop', 'Collects nothing about what you do', (app) => `Your data stays only on this PC. ${app} uses the internet only to look for a new version and count how many copies are in use, without identifying you. You can turn it off in Settings.`],
+    ['olho', 'You can check', 'The code is public on GitHub: '],
+  ],
   puGrupo: 'A group gathers timers, like a client or an area. Each timer is a project or activity.',
   puConectar: (app) => `Connect the apps you use and ${app} counts on its own while they work. For now: Claude Code.`,
   puPastas:
@@ -2291,7 +2364,7 @@ const EN = {
   puNaoConectou: (erro) => `Couldn’t connect Claude Code now (${erro}). You can try later in Settings → Connections.`,
   continuar: 'Continue',
   puPastaDeUmProjeto: 'A project’s folder',
-  puWindowsTexto: (app) => `Open from the start of the day, ${app} doesn’t miss any Claude session.`,
+  puWindowsTexto: (app) => `Open from the start of the day, ${app} doesn’t miss anything you allowed.`,
   sim: 'Yes',
   nao: 'No',
   puSimDica: 'Opens in the tray when you sign in to Windows.',
@@ -2300,6 +2373,71 @@ const EN = {
   puProntoTexto: (app) => `${app} stays in the Windows tray, and the dock shows what’s running. Want to see the essentials? The tour takes 1 minute.`,
   puProntoMuda: 'All of this can change later in Settings (⚙).',
   puFazerTour: 'Take the tour (1 min)',
+  // ---- the earlier time (spec 026) ----
+  puPassadoHoras: (h) => `≈ ${h}h`,
+  puPassadoAchei: (n) => `Found ${n} ${pl(n, 'day', 'days')} of work in the apps you connected.`,
+  puPassadoSomando: (n, dias) => `across ${n} ${pl(n, 'folder', 'folders')}, ${dias <= 1 ? 'from today' : `in the last ${dias} days`}`,
+  puPassadoJaTem: 'already in the timer',
+  puPassadoJaVeio: (nome) => `already in ${nome}`,
+  puPassadoEscolha: 'Choose a timer for the folders you want to bring in',
+  puPassadoOutras: (n) => `See the other ${n} folders`,
+  puPassadoNota: (app) =>
+    `It’s an estimate: ${app} keeps only the times, never the text or the folder, and counts breaks of up to 5 min. For now, it reads Claude Code’s history. Reading and breaks from that time don’t show.`,
+  puPassadoProcurando: 'Looking for work from the last 30 days…',
+  puPassadoDemora: (app) => `With a lot of history, it can take a minute. The rest of ${app} keeps counting.`,
+  puTrazer: 'Bring in',
+  puTrazerTempo: (t) => `Bring in ${t}`,
+  puTrazendo: 'Bringing in…',
+  trouxe: (t) => `Brought in ${t} from before.`,
+  trouxeOnde: 'It stays apart, in Settings → Connections: it doesn’t go into the day’s total or the timer’s number.',
+  tempoDeAntes: 'Earlier time',
+  tempoDeAntesProcurar: 'Look for it…',
+  tempoDeAntesProcurando: 'Looking…',
+  tempoDeAntesDica: 'An estimate of what you already worked in the last 30 days. It stays apart: it doesn’t go into the day’s total, the timer’s number or what was logged.',
+  tempoDeAntesNada: 'Didn’t find earlier work in the last 30 days',
+  trazidoEm: (q) => `brought in on ${q}`,
+  tirarTrazidoTitulo: (t) => `Remove ${t} of earlier time?`,
+  tirarTrazidoTexto: 'What Chronn measured doesn’t change. You can bring it in again while Claude Code keeps the history of those days.',
+  tirarTrazido: 'Remove',
+  tirandoTrazido: 'Removing…',
+  // ---- the starter templates (spec 026) ----
+  puPorOnde: 'Where do you want to start?',
+  puModelos: {
+    emprego: {
+      nome: 'A job',
+      dica: 'A Work space, with a group per project and the Work and Meeting activities.',
+      blocos: [{ espaco: 'Work', grupo: 'My project', timers: ['Project', 'Meeting', 'Admin'] }],
+    },
+    freelancer: { nome: 'Freelancer with clients', dica: 'A group per client, each with the Project and Meeting timers.', timers: ['Project', 'Meeting'] },
+    estudo: {
+      nome: 'Study and work',
+      dica: 'Two spaces, Work and Studies, each with its own total.',
+      blocos: [
+        { espaco: 'Work', grupo: 'My project', timers: ['Project', 'Meeting'] },
+        { espaco: 'Studies', grupo: 'My course', timers: ['Classes', 'Exercises'] },
+      ],
+    },
+    zero: { nome: 'From scratch', dica: 'I write the group and the timers.' },
+  },
+  puTimerReuniao: 'Meeting',
+  puEspaco: 'Space',
+  puModeloDica: 'One per line. You can change everything later.',
+  puModeloDicaBlocos: 'Timers: one per line. You can change everything later.',
+  puClientes: 'Clients',
+  puClientesDica: 'One per line. Each client becomes a group.',
+  puClientesPlaceholder: 'E.g.:\nBakery\nDesign studio\nBike shop',
+  puTimersDoCliente: 'Timers for each client',
+  puMaisUmGrupo: 'One more group',
+  puVaiCriar: (g, t) => `This will create ${g} ${pl(g, 'group', 'groups')}, with ${t} ${pl(t, 'timer', 'timers')}${g > 1 ? ' in each' : ''}.`,
+  puDeUmEspaco: 'Give the space a name.',
+  puUmCliente: 'Write at least one client.',
+  criando: 'Creating…',
+  // ---- "See how it looks" (spec 026) ----
+  verComoFica: 'See how it looks',
+  verExemplo: 'See it with sample data',
+  exemploTitulo: 'Sample data',
+  exemploTexto: 'Nothing here is yours, and nothing is kept.',
+  exemploSair: 'Leave the example',
   // ⟨fim en⟩
 };
 

@@ -445,12 +445,21 @@ pub fn trava(e: &Estado) -> MutexGuard<'_, Nucleo> {
 }
 
 pub fn agora_ms() -> Ms {
-    chrono::Utc::now().timestamp_millis()
+    chrono::Utc::now().timestamp_millis() + DESLOCAMENTO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Quanto o relógio deste processo anda à frente do de verdade: zero, menos na janela de exemplo
+/// (spec 026), que está sempre na mesma hora do dia.
+static DESLOCAMENTO: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Só no começo do `main` da janela de exemplo.
+pub fn deslocar_o_relogio(ms: Ms) {
+    DESLOCAMENTO.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Fuso do Windows em minutos (ex.: -180) e o dia local de hoje.
 pub fn fuso_local() -> (i32, NaiveDate) {
-    let agora = chrono::Local::now();
+    let agora = chrono::Local::now() + chrono::Duration::milliseconds(DESLOCAMENTO.load(std::sync::atomic::Ordering::Relaxed));
     (agora.offset().local_minus_utc() / 60, agora.date_naive())
 }
 

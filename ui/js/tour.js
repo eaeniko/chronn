@@ -5,7 +5,7 @@
 // sozinho. Sem a parte na tela (sem timer, sem pergunta, painel fechado), o passo aparece no
 // centro, com a mesma explicação: o tour nunca quebra nem pula sozinho.
 import { chamar } from './api.js';
-import { NOME_APP } from './nome.js';
+import { NOME_APP, PERFIL_EXEMPLO } from './nome.js';
 import { TEXTOS } from './textos.js';
 import { icone } from './icones.js';
 
@@ -140,13 +140,14 @@ export const MINI_TOURS = {
   ],
 };
 
-/** Os itens do menu do ? para a tela `visao`. */
-export function itensDoMenuAjuda(visao) {
+/** Os itens do menu do ? para a tela `visao` (o exemplo, só fora dele). */
+export function itensDoMenuAjuda(visao, noExemplo = PERFIL_EXEMPLO) {
   const nome = NOMES_DAS_TELAS[visao] ?? NOMES_DAS_TELAS.painel;
   return [
     { id: 'essencial', rotulo: TEXTOS.comoComecar },
     { id: 'tela', rotulo: TEXTOS.estaTela(nome) },
     { id: 'completo', rotulo: TEXTOS.tourCompleto },
+    ...(noExemplo ? [] : [{ id: 'exemplo', rotulo: TEXTOS.verExemplo }]),
   ];
 }
 

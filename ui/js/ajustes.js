@@ -25,6 +25,7 @@ import { podeApagarEspaco, textoAoApagar, espacosAtivos, espacosDeFora, mudarSom
 import { htmlArquivados, cliqueNosArquivados, arquivarGrupo } from './arquivados.js';
 import { htmlAtualizacao, textoDaVersao, linhaDaVerificacao, textoDaUltima, abrirAtualizar } from './atualizacao.js';
 import { icone, ICONE_DO_ESTADO } from './icones.js';
+import { htmlTrazidos, procurarOPassado, desfazerOPassado } from './passado.js';
 
 // Os textos fixos que outros módulos (e os testes) leem daqui, no idioma de agora: refeitos a cada
 // troca de idioma (rodada 23; os `export let` acompanham, pelo vínculo vivo dos módulos).
@@ -541,6 +542,29 @@ function desenharReligados(snap) {
   if (b.textContent !== novo) b.textContent = novo;
 }
 
+/** Os timers à vista, com o nome do grupo (o quadro do tempo de antes separa os de nome igual). */
+const timersComGrupo = (snap) => snap.grupos.flatMap((g) => g.timers.map((t) => ({ ...t, grupo: g.id === null ? TEXTOS.semGrupo : g.nome })));
+
+/** Ajustes → Conexões (spec 026): o tempo de antes, para procurar e desfazer. */
+const blocoDoPassado = (snap) =>
+  htmlTrazidos(dados.trazidos, { conectado: dados.hooks === 'ligado' || dados.hooks === 'antigo', temTimers: snap.grupos.some((g) => g.timers.length) });
+
+function desenharPassado() {
+  const b = raiz?.querySelector('[data-bloco="passado"]');
+  const snap = lerSnap();
+  if (b && snap) redesenharBloco(b, blocoDoPassado(snap));
+}
+
+/** Lê de novo o que foi trazido (ou usa a lista que o núcleo devolveu) e redesenha. */
+async function recarregarPassado(lista = null) {
+  try {
+    dados.trazidos = lista ?? (await chamar('passado_trazidos'));
+  } catch (e) {
+    console.error('worktimer: passado_trazidos', e);
+  }
+  desenharPassado();
+}
+
 function desenharLeituraApp() {
   const b = raiz?.querySelector('[data-bloco="leitura-app"]');
   const snap = lerSnap();
@@ -930,6 +954,7 @@ ${campoDockEspaco(c.dock_espaco)}`,
     TEXTOS.secoes.claude,
     `<div data-bloco="hooks">${htmlConexaoClaude(dados.hooks, dados.encontrado !== false, dados.info?.settings)}</div>
 <div data-bloco="leitura-app">${htmlLeituraApp(snap.leitura_app, snap.dia_inicio)}</div>
+<div data-bloco="passado">${blocoDoPassado(snap)}</div>
 <div data-bloco="wsl">${htmlWsl(dados.wsl, true)}</div>
 ${htmlReligar(c, snap.dia_inicio)}
 <div data-bloco="contas">${htmlContas(snap.contas, snap.espacos)}</div>
@@ -1220,7 +1245,7 @@ async function verificarAtualizacoes() {
 }
 
 async function carregar() {
-  const [info, conexao, regras, autostart, backups, arquivados, regrasJanela] = await Promise.allSettled([
+  const [info, conexao, regras, autostart, backups, arquivados, regrasJanela, trazidos] = await Promise.allSettled([
     chamar('ajustes_info'),
     chamar('conexao_claude'),
     chamar('regras_pasta'),
@@ -1230,6 +1255,8 @@ async function carregar() {
     chamar('arquivados'),
     // spec 016: as regras de programa e site (os ícones delas chegam depois, no `montarAjustes`)
     chamar('regras_janela'),
+    // spec 026: o tempo de antes que já foi trazido
+    chamar('passado_trazidos'),
   ]);
   const val = (r, padrao) => {
     if (r.status === 'fulfilled') return r.value;
@@ -1245,6 +1272,7 @@ async function carregar() {
     backups: val(backups, []),
     arquivados: val(arquivados, { erro: true }),
     regrasJanela: val(regrasJanela, []),
+    trazidos: val(trazidos, []),
     // o WSL chega depois (`atualizarWsl`), sem prender os Ajustes (revisão I2)
     wsl: undefined,
   };
@@ -1314,6 +1342,7 @@ async function atualizarHooks() {
   }
   const b = raiz?.querySelector('[data-bloco="hooks"]');
   if (b) b.innerHTML = htmlConexaoClaude(dados.hooks, dados.encontrado !== false, dados.info?.settings);
+  desenharPassado();
   // a faixa da janela principal acompanha
   document.dispatchEvent(new CustomEvent('hooks-mudaram', { detail: dados.hooks }));
 }
@@ -1328,6 +1357,8 @@ async function recarregarArquivados() {
   }
   const b = raiz?.querySelector('[data-bloco="arquivados"]');
   if (b) b.innerHTML = htmlArquivados(dados.arquivados, lerSnap()?.espacos ?? []);
+  // spec 026: apagar um timer leva o tempo de antes dele
+  await recarregarPassado();
 }
 
 function desenharGrupos() {
@@ -1799,6 +1830,21 @@ async function aoClicar(ev) {
       await removerHooks();
       await atualizarHooks();
       break;
+    case 'passado': {
+      const snap = lerSnap();
+      const soltar = ocupar(alvo, TEXTOS.tempoDeAntesProcurando);
+      try {
+        await procurarOPassado(timersComGrupo(snap), recarregarPassado);
+      } finally {
+        soltar();
+      }
+      break;
+    }
+    case 'passado-desfazer': {
+      const t = dados.trazidos.find((x) => x.importado_em === id);
+      if (t) desfazerOPassado(t, recarregarPassado);
+      break;
+    }
     case 'wsl-ligar': {
       // a distro parada leva uns segundos para subir: o botão fica ocupado ("Ligando…", com o
       // spinner; spec 025, D36) até a prévia chegar, e não aceita outro clique
@@ -1981,6 +2027,7 @@ export function atualizarAjustes(snap) {
   desenharAtividades();
   desenharContas();
   desenharLeituraApp();
+  desenharPassado();
   desenharReligados(snap);
   desenharProgramas();
   if (pendentes > 0) return;

@@ -12,6 +12,8 @@ use crate::relatorio::{acumulado, Acumulado, Zerados};
 use crate::tempo::{dia_de, inicio_do_dia, Ms};
 
 mod arquivo;
+mod estimado;
+pub use estimado::Trazido;
 pub use arquivo::{lugar_ocupado, recusa_definitiva, Apagado, Linhas, TempoGuardado};
 
 /// Esquema da versão 1 (o banco novo passa por ele e depois pelas migrações).
@@ -78,7 +80,7 @@ const COLUNAS_V5: [(&str, &str); 3] =
 pub const CHAVE_ENCERRADOS: &str = "encerrados";
 
 /// Versão do esquema que este código conhece.
-pub const VERSAO_ESQUEMA: i64 = 15;
+pub const VERSAO_ESQUEMA: i64 = 16;
 
 /// A versão 15 (spec 016, US 016.5): `espacos.fora_do_total`, o espaço sem o "Soma no total". Zero em
 /// todos os de antes (somam). Rodar de novo não muda nada; um app da versão 14 abre o banco (a coluna
@@ -452,6 +454,7 @@ impl Banco {
             migrar_v13(&tx)?;
             migrar_v14(&tx)?;
             migrar_v15(&tx)?;
+            estimado::migrar_v16(&tx)?;
             tx.commit()?;
         }
         marcar_application_id(&conn)?;
@@ -846,6 +849,12 @@ impl Banco {
         Ok(())
     }
 
+    /// A atividade em que o ▶ do timer conta.
+    pub fn guardar_atividade_padrao(&self, id: i64, atividade_id: i64) -> Result<()> {
+        self.conn.execute("UPDATE timers SET atividade_padrao_id = ?2 WHERE id = ?1", params![id, atividade_id])?;
+        Ok(())
+    }
+
     /// O instante do último "Zerar" de cada timer (os arquivados também).
     pub fn zerados(&self) -> Result<BTreeMap<i64, Ms>> {
         let mut st = self.conn.prepare("SELECT id, zerado_em FROM timers")?;
@@ -1203,6 +1212,9 @@ impl Banco {
                         params![timer_id, sessao_id],
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
+                    if let Some(t) = timer_id {
+                        estimado::tirar_o_medido(&tx, *t, sessao_id)?;
+                    }
                 }
                 // as linhas abertas da sessão mudam também, mesmo as de antes do `desde` (spec 007):
                 // o motor muda o timer de todos os abertos dela
@@ -1214,6 +1226,7 @@ impl Banco {
                         params![timer_id, sessao_id, desde],
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
+                    estimado::tirar_o_medido(&tx, *timer_id, sessao_id)?;
                 }
                 // só os sem timer (N20); as linhas abertas da sessão mudam também, como no motor
                 Mudanca::ReatribuirSemTimer { sessao_id, timer_id } => {
@@ -1224,6 +1237,7 @@ impl Banco {
                         params![timer_id, sessao_id],
                     )?;
                     tx.execute("UPDATE sessoes SET timer_id = ?1 WHERE id = ?2", params![timer_id, sessao_id])?;
+                    estimado::tirar_o_medido(&tx, *timer_id, sessao_id)?;
                 }
                 Mudanca::Sessao(s) => salvar_sessao_em(&tx, s)?,
                 Mudanca::Encerrados { dia, timers } => {
@@ -2312,6 +2326,9 @@ mod testes {
         let t = b.criar_timer(None, "A", "#111").unwrap();
         assert_eq!(b.timers().unwrap()[0].atividade_padrao_id, ATIVIDADE_TRABALHO);
         assert_eq!(b.atividades_padrao().unwrap()[&t], ATIVIDADE_TRABALHO);
+        b.guardar_atividade_padrao(t, ATIVIDADE_ESTUDO).unwrap();
+        assert_eq!(b.atividades_padrao().unwrap()[&t], ATIVIDADE_ESTUDO);
+        b.guardar_atividade_padrao(t, ATIVIDADE_TRABALHO).unwrap();
         // rodada 20: o banco novo nasce com o espaço "Geral"
         assert_eq!(
             b.espacos().unwrap(),
@@ -3349,7 +3366,7 @@ mod testes {
             // a 2ª abertura não muda nada
             let b = Banco::abrir_em(&p, h(9, 0), F).unwrap();
             let v: i64 = b.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!((v, VERSAO_ESQUEMA), (15, 15));
+            assert_eq!(v, VERSAO_ESQUEMA);
             assert_eq!((b.espacos().unwrap(), b.timers().unwrap()), antes);
             assert!(b.espacos().unwrap().iter().all(|e| !e.fora_do_total));
         }

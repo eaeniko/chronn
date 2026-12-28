@@ -139,7 +139,7 @@ fn religar_pelo_clique(app: &AppHandle, estado: &Estado, lugar: &str) -> Result<
         let caminho = crate::comandos::caminho_settings()?;
         nucleo::religar::religar_se_igual(&caminho, &crate::comandos::comando_hook(), false, None).map(|_| ())
     } else {
-        if crate::perfil::e_teste() {
+        if crate::perfil::isolado() {
             return Err(ta("erro.so_perfil_normal").into());
         }
         crate::wsl_app::religar_distro(&crate::wsl_real::WslReal, lugar, &cfg.wsl_distros, false, None).map(|_| ())

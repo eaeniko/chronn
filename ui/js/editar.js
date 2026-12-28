@@ -143,6 +143,7 @@ function montarDialogo(
     cancelar = voltar ? TEXTOS.voltarBt : TEXTOS.cancelar,
     aoCancelar = voltar,
     classe = '',
+    aEsquerda = '',
     protegido = false,
     aoEnviar,
     aoMontar,
@@ -161,6 +162,7 @@ function montarDialogo(
   <div class="dlg-corpo">${corpo}</div>
   <p class="dlg-erro" role="alert" hidden></p>
   <div class="dlg-pe">
+    ${aEsquerda}
     ${cancelar ? `<button type="button" class="bt" data-cancelar>${cancelar}</button>` : ''}
     ${enviar ? `<button type="submit" class="bt ${perigo ? 'perigo' : 'pri'}">${enviar}</button>` : ''}
   </div>

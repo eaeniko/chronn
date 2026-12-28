@@ -24,6 +24,14 @@ pub const CONFERIR_HOOK: Duration = Duration::from_secs(30 * 60);
 /// A conferência dos trechos abertos, banco × motor (spec 007, `Nucleo::conferir_abertos`).
 pub const CONFERIR_ABERTOS_A_CADA: Duration = Duration::from_secs(60);
 pub const EVENTO_MUDOU: &str = "estado-mudou";
+/// O executável do Chronn, normalizado (o `mainBinaryName` do `tauri.conf.json`).
+const PROCESSO_DO_CHRONN: &str = "work-timer";
+
+/// A janela é do Chronn? A deste processo ou a de outro: a de exemplo (spec 026) e a do perfil de
+/// teste ficam abertas ao lado do de uso, que não pode perguntar "Em qual timer contar?" por elas.
+fn e_do_chronn(j: &JanelaInfo, proprio_pid: u32) -> bool {
+    j.pid == proprio_pid || j.processo == PROCESSO_DO_CHRONN
+}
 
 /// A amostra do motor a partir da janela em uso. As janelas do próprio app (principal e dock)
 /// são neutras; no app do Claude, a conversa aberta e o "escrevendo" (o foco na caixa de mensagem
@@ -41,7 +49,7 @@ pub fn amostra_de(
     let Some(j) = janela else {
         return Amostra { t: agora, ocioso_ms, ..Default::default() };
     };
-    let neutra = j.pid == std::process::id();
+    let neutra = e_do_chronn(&j, std::process::id());
     let (conversa, escrevendo) = if !neutra && e_app_do_claude(&j) {
         // o elemento com foco só é consultado com a janela do Claude em foco
         let lida = ler_conversa(j.hwnd, j.em_foco);
@@ -97,7 +105,7 @@ pub fn foco_de(
     ler_site: impl FnOnce(&JanelaInfo) -> Option<String>,
 ) -> Option<Foco> {
     let j = j?;
-    if j.pid == proprio_pid {
+    if e_do_chronn(&j, proprio_pid) {
         return Some(Foco { processo: j.processo, janela: j.hwnd, neutra: true, ..Default::default() });
     }
     let anonima = janela_anonima(&j.processo, &j.titulo);
@@ -115,7 +123,7 @@ pub fn janelas_do_agora(
     janela: impl Fn(isize) -> Option<JanelaInfo>,
     proprio_pid: u32,
 ) -> (Option<JanelaInfo>, Option<JanelaInfo>) {
-    let fora = |j: &JanelaInfo| crate::programas::do_shell(&j.classe) || j.processo == "msedgewebview2";
+    let fora = |j: &JanelaInfo| crate::programas::do_shell(&j.classe) || j.processo == "msedgewebview2" || e_do_chronn(j, proprio_pid);
     sinais::janelas_de_fora(foco, em_uso, ultima, janela, proprio_pid, fora)
 }
 
@@ -1368,6 +1376,23 @@ mod testes {
 
     fn janela_titulo(processo: &str, titulo: &str, pid: u32) -> Option<JanelaInfo> {
         Some(JanelaInfo { processo: processo.into(), titulo: titulo.into(), classe: "Chrome_WidgetWin_1".into(), pid, hwnd: 42, em_foco: true })
+    }
+
+    /// Spec 026: a janela de exemplo é outro processo do Chronn, e o de uso ao lado dela não a conta
+    /// nem pergunta por ela.
+    #[test]
+    fn a_janela_de_outro_chronn_tambem_e_neutra() {
+        let c = Chamadas::novas();
+        let f = c.foco(janela("work-timer", "Tauri Window", 9), 7).unwrap();
+        assert!(f.neutra);
+        assert_eq!(c.contagem(), (0, 0, 0), "nada dela é lido");
+        assert!(!c.foco(janela("blender", "GHOST_WindowClass", 9), 7).unwrap().neutra);
+        let a = amostra_de(1, 0, janela("work-timer", "Tauri Window", std::process::id() + 1), |_, _| panic!("não lê"), sem_metadados);
+        assert!(a.neutra);
+        // e não vira a "última janela" da linha "agora"
+        let chronn = janela("work-timer", "Tauri Window", 7).unwrap();
+        let (ultima, _) = janelas_do_agora(Some(&chronn), None, || Some(1), |_| janela("work-timer", "Tauri Window", 9), 7);
+        assert!(ultima.is_none());
     }
 
     #[test]

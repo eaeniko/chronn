@@ -20,6 +20,12 @@ export const linhaDoConsole = () => `${NOME_APP} · © 2026 ${AUTOR} · eaeniko.
  */
 export const PERFIL_TESTE = globalThis.PERFIL_TESTE === true;
 
+/** Esta é a janela de exemplo (o "Ver como fica", spec 026)? Quem diz é o `exemplo_app.rs`. */
+export const PERFIL_EXEMPLO = globalThis.PERFIL_EXEMPLO === true;
+
+/** Nem o de teste nem o de exemplo instalam versão nova: o exe é o mesmo do de uso. */
+export const PERFIL_ISOLADO = PERFIL_TESTE || PERFIL_EXEMPLO;
+
 /** A marca pequena do perfil de teste (o dock). */
 export const marcaDeTeste = (teste = PERFIL_TESTE) => (teste ? `<span class="dteste" title="${TEXTOS.perfilDeTeste}">${TEXTOS.marcaTeste}</span>` : '');
 

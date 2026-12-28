@@ -230,9 +230,10 @@ test('spec 017: a paleta dos timers é a nova, sem o coral e longe dele (ΔE CIE
     }
   }
   // o primeiro uso escolhe da mesma paleta, sem cor própria
-  const pu = ler('./primeiro-uso.js');
+  const pu = ler('./modelos-de-comeco.js');
   assert.match(pu, /import \{[^}]*PALETA[^}]*\} from '\.\/editar\.js';/);
-  assert.match(pu, /cor: PALETA\[0\]/);
+  assert.match(pu, /=> PALETA\[i % PALETA\.length\]/);
+  assert.doesNotMatch(ler('./primeiro-uso.js'), /#[0-9a-f]{6}\b/i);
   assert.doesNotMatch(pu, /#[0-9a-f]{6}\b/i);
 });
 

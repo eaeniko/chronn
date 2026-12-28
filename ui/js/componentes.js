@@ -434,6 +434,22 @@ export function comOAtual(ops, valor, rotuloFora) {
   return `<option value="${v}" selected>${esc(rotuloFora)}</option>${desmarcadas}`;
 }
 
+/**
+ * As opções de um seletor de timer, com o "—" primeiro e o `escolhido` marcado. Com nomes repetidos
+ * (os modelos da spec 026 criam "Projeto" em cada cliente), os timers vêm dentro do grupo deles
+ * (`timer.grupo`).
+ */
+export function opcoesDosTimers(timers, escolhido) {
+  const op = (t) => `<option value="${t.id}">${esc(t.nome)}</option>`;
+  let ops = timers.map(op).join('');
+  if (new Set(timers.map((t) => t.nome)).size < timers.length) {
+    const grupos = new Map();
+    for (const t of timers) grupos.set(t.grupo ?? '', [...(grupos.get(t.grupo ?? '') ?? []), t]);
+    ops = [...grupos].map(([g, l]) => `<optgroup label="${esc(g)}">${l.map(op).join('')}</optgroup>`).join('');
+  }
+  return escolhido ? comOAtual(`<option value="">—</option>${ops}`, escolhido, TEXTOS.novoTimer) : `<option value="" selected>—</option>${ops}`;
+}
+
 /** O ⋯ de um timer, na linha do Painel e no cartão dos Cartões (rodada 21): Editar e "Mover para…". */
 export const botaoMenuTimer = (timer) =>
   `<button class="km" data-acao="menu-timer" data-timer="${timer.id}" title="${esc(TEXTOS.mais)}" aria-label="${esc(TEXTOS.mais)}: ${esc(timer.nome)}" aria-haspopup="menu" aria-expanded="false">${icone('pontos')}</button>`;

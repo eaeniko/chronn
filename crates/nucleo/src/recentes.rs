@@ -63,7 +63,7 @@ pub fn cwd_do_transcript(arquivo: &Path, limite: u64) -> Option<String> {
     })
 }
 
-fn modificado_em(p: &Path) -> Option<Ms> {
+pub(crate) fn modificado_em(p: &Path) -> Option<Ms> {
     let m = std::fs::metadata(p).ok()?.modified().ok()?;
     Some(m.duration_since(UNIX_EPOCH).ok()?.as_millis() as Ms)
 }

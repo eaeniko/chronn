@@ -18,6 +18,21 @@ pub fn e_teste() -> bool {
     atual() == Perfil::Teste
 }
 
+/// É a janela de exemplo (o "Ver como fica", spec 026)?
+pub fn e_exemplo() -> bool {
+    atual() == Perfil::Exemplo
+}
+
+/// Este perfil não é o de uso (o de teste, o de exemplo): sem busca de versão nem contagem, sem o
+/// WSL e sem a cópia do hook.
+pub fn isolado() -> bool {
+    isolado_o(atual())
+}
+
+pub fn isolado_o(p: Perfil) -> bool {
+    p != Perfil::Normal
+}
+
 /// O nome na bandeja e nos títulos das janelas: "Chronn (teste)" no perfil de teste.
 pub fn nome_na_tela() -> String {
     nome_na_tela_de(atual())
@@ -27,6 +42,7 @@ pub fn nome_na_tela_de(p: Perfil) -> String {
     match p {
         Perfil::Normal => APP_NOME.to_string(),
         Perfil::Teste => format!("{APP_NOME} (teste)"),
+        Perfil::Exemplo => format!("{APP_NOME} ({})", nucleo::idioma::ta("perfil.exemplo")),
     }
 }
 
@@ -37,6 +53,7 @@ pub fn identificador(base: &str, p: Perfil) -> String {
     match p {
         Perfil::Normal => base.to_string(),
         Perfil::Teste => format!("{base}.perfil-teste"),
+        Perfil::Exemplo => format!("{base}.perfil-exemplo"),
     }
 }
 
@@ -60,7 +77,7 @@ pub enum Inicio {
 pub fn inicio_do_perfil(p: Perfil) -> Inicio {
     match p {
         Perfil::Normal => Inicio::Registro,
-        Perfil::Teste => Inicio::Config,
+        Perfil::Teste | Perfil::Exemplo => Inicio::Config,
     }
 }
 
@@ -98,6 +115,18 @@ mod testes {
         let teste = chave_de_instancia(&identificador(id, Perfil::Teste));
         assert_eq!(normal, "io.github.eaeniko.worktimer-sim");
         assert_ne!(normal, teste, "as duas instâncias rodam juntas");
+    }
+
+    /// Spec 026: o de exemplo tem a instância e o nome dele, nunca liga o "Iniciar com o Windows", e
+    /// o que não pode sair dali (a internet, o WSL, o hook) olha para o `isolado`.
+    #[test]
+    fn o_de_exemplo_e_isolado_como_o_de_teste() {
+        let id = "io.github.eaeniko.worktimer";
+        assert_eq!(identificador(id, Perfil::Exemplo), "io.github.eaeniko.worktimer.perfil-exemplo");
+        assert_eq!(nome_na_tela_de(Perfil::Exemplo), format!("{APP_NOME} (exemplo)"));
+        assert_eq!(inicio_do_perfil(Perfil::Exemplo), Inicio::Config);
+        assert!(isolado_o(Perfil::Exemplo) && isolado_o(Perfil::Teste) && !isolado_o(Perfil::Normal));
+        assert!(!isolado() && !e_exemplo(), "sem definir, o normal");
     }
 
     #[test]
